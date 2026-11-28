@@ -8,13 +8,12 @@ written as::
     r1: A{pY10} phosphorylates B at S10
     r2: A{-pY10, ~C} is degraded
     v1: A{-mod"P1"} + B -> A{mod"P1"} by E
-    m1: E phosphorylates S at T20, inhibited by C # [curated] Doe et al. 2000
+    m1: E phosphorylates S at T20 # [curated] Doe et al. 2000
 
 ``<prefix>: <statement> # [source] text`` — the row's prefix, its statement, and the statement's
 evidence: one ``source_api`` and text, both optional (``# Author et al. 2000``). The statement
-ends with the agents that regulate its rate, each kind once: ``, inhibited by C and D``,
-``, activated by A``, ``, modulated by B`` (:data:`statements.REGULATORS`). That is the claim, in
-words. The maths behind it, the mechanism and its parameter bindings (:func:`mechanisms.bind`), is
+is the claim, in words; what regulates its rate is a row of its own, joined to it by one binding
+(``bindings={"x+m1": ...}``). The maths behind it, the mechanism and its parameter bindings (:func:`mechanisms.bind`), is
 the row's binding, ``<policy> <kind>=<binding> ...``, given apart under its prefix::
 
     r1: two_step kf=k_on kr=k_off kc=k_cat
@@ -193,27 +192,9 @@ def evidence_text(st: dict[str, Any]) -> str:
     return f" # {source}{text}".rstrip()
 
 
-def statement_text(st: dict[str, Any], derived: dict[str, str] | None = None) -> str:
-    """The statement part of a row, its regulators last, each one its rate records as another kind
-    (``derived``, :func:`statements.signed`) marked with it, ``C (inhibits, from its rate)``,
-    which :func:`parse` reads back as stated. Raises ``ValueError`` for what the notation lacks."""
-    from .statements import REGULATORS
-
-    def marked(kind: str, i: int, agent: dict[str, Any]) -> str:
-        shown = (derived or {}).get(f"{kind}_{i}")
-        return agent_text(agent) + (f" ({_SHOWN[shown]}, from its rate)" if shown else "")
-
-    text = _action_text(st)
-    for kind, words in REGULATORS.items():
-        if st.get(kind):
-            text += f", {words} " + " and ".join(
-                marked(kind, i, a) for i, a in enumerate(st[kind])
-            )
-    return text
-
-
-#: How the kind a regulator's rate records is marked in a row (:func:`statement_text`).
-_SHOWN = {"inhibited_by": "inhibits", "activated_by": "activates", "modulated_by": "modulates"}
+def statement_text(st: dict[str, Any]) -> str:
+    """The statement part of a row. Raises ``ValueError`` for what the notation lacks."""
+    return _action_text(st)
 
 
 def _action_text(st: dict[str, Any]) -> str:
@@ -281,14 +262,13 @@ def _number(text: str) -> bool:
     return True
 
 
-def render(row: dict[str, Any], derived: dict[str, str] | None = None) -> str | None:
+def render(row: dict[str, Any]) -> str | None:
     """``row`` (``{prefix, statement}``) as one line, or ``None`` when the notation cannot write it
-    losslessly (keep it as JSON). ``derived`` marks the regulators whose kind the row's rate proves
-    (:func:`statement_text`)."""
+    losslessly (keep it as JSON)."""
     try:
         if set(row) - {"statement", "prefix"} or not _ROW_PREFIX.fullmatch(row["prefix"] + ":"):
             return None
-        line = f"{row['prefix']}: {statement_text(row['statement'], derived)}"
+        line = f"{row['prefix']}: {statement_text(row['statement'])}"
         return line + evidence_text(row["statement"])
     except ValueError:
         return None
@@ -618,8 +598,6 @@ def parse(text: str, groundings: dict[str, dict] | None = None) -> dict[str, Any
     """One row from ``text``: ``{prefix, statement (INDRA JSON)}``. ``groundings`` (agent name to
     ``db_refs``) ground the agents. A row with its binding after a ``|`` is refused saying how it
     splits (:class:`InlineBinding`)."""
-    from .statements import REGULATORS
-
     groundings = groundings or {}
     refuse_control("row", text)
     m = _ROW_PREFIX.match(text)
@@ -629,24 +607,11 @@ def parse(text: str, groundings: dict[str, dict] | None = None) -> dict[str, Any
     head, comment = _split_comment(text[m.end() :])
     r = _Reader(head, groundings)
     st = statement(r)
-    while r.take(","):
-        kind = next((k for k, words in REGULATORS.items() if r.take(words)), None)
-        if kind is None or kind in st:
-            r.fail(
-                f"expected one of {', '.join(map(repr, REGULATORS.values()))}, each once: several "
-                "of one kind are one clause joined by `and` (`, inhibited by C and D`), and in a "
-                "JSON row a list (`inhibited_by: [{name: 'C'}, {name: 'D'}]`)"
-            )
-        st[kind] = [r.agent()]
-        while True:
-            # What get_model marks a recorded kind with (`statement_text`): the row states it as is.
-            if r.take("("):
-                if not any(r.take(f"{words}, from its rate)") for words in _SHOWN.values()):
-                    r.fail("expected `(inhibits, from its rate)`, `(activates, ...)` or "
-                           "`(modulates, ...)`")
-            if not r.take("and"):
-                break
-            st[kind].append(r.agent())
+    if re.match(r"\s*,\s*(?:activated|inhibited|modulated) by\b", r.text[r.pos:]):
+        r.fail(
+            "a row states no regulator: write it as a row of its own (`x: C inhibits E`) and join "
+            "the two in one binding (`bindings={\"x+p\": ...}`), which folds them into one rate law"
+        )
     if not r.done():
         r.fail("unexpected text")
     if comment is not None:
@@ -684,9 +649,8 @@ def parse_binding(
         key = t.name()
         if t.peek(":="):
             t.fail(
-                f"`{key}:=` names no regulator: the agents that regulate a row's rate are in its "
-                "statement, `<statement>, inhibited by C` (activated by, modulated by), read in "
-                "its mechanism's rate as `inhibited_by`"
+                f"`{key}:=` binds nothing: a binding is `<kind>=<value>`, and what regulates a "
+                "row's rate is a row of its own joined to it (`bindings={\"x+p\": ...}`)"
             )
         t.expect("=")
         t.space()

@@ -1,13 +1,14 @@
-"""Whether a row's rate moves with each regulator its statement states, as the statement claims.
+"""Whether a chain's rate moves with each regulator it implies, as the chain's signs claim.
 
-A regulator ("RAF phosphorylates MEK, inhibited by sorafenib") is a claim about the statement's own
-reaction: which way the rate at which it makes its products moves as the regulator rises. That rate
+A regulator a chain implies ("sorafenib inhibits RAF" folded into "RAF phosphorylates MEK":
+inhibited by sorafenib, :attr:`mechanisms.Emission.implied`) is a claim about the reaction of its
+last row: which way the rate at which it makes its products moves as the regulator rises. That rate
 is the row's net rate J (:func:`net_rate`), read off the model the rows build, BioNetGen's expansion
 of every row's rules from the seeds (:func:`problem_sbml.to_antimony`), on the reactions the row's
 own rules make. So it is the rate of the row as built: its own agents in the states the model gives
 them, its bindings, and every species a regulator's pattern reads, however the mechanism spells
-it. Two names for one agent, an agent stated twice, an agent that is also a role: each reads the
-same species, so each is one amount in J.
+it. Two names for one agent, an agent that is also a role: each reads the same species, so each is
+one amount in J.
 
 J is the reaction's initial rate, the way an enzymologist measures inhibition: the row's
 intermediates at steady state, its products absent. Which species are which is the statement's to
@@ -79,8 +80,8 @@ ROW_SECONDS = 30.0
 #: How many points :func:`sampled` reads J at.
 SAMPLES = 256
 
-#: An observable a row's rate reads a stated regulator by: named after the name the rate reads it
-#: by (``r1_inhibited_by``, ``r1_rate0_0_inhibited_by_1``).
+#: An observable a row's rate reads an implied regulator by: named after its kind and position
+#: (``r1_r2_inhibited_by_0``, ``r1_r2_rate0_0_amount0_inhibited_by_1``).
 _READ = re.compile(rf"_({REGULATOR_NAME.pattern})$")
 
 #: ``time``, never negative.
@@ -89,7 +90,7 @@ TIME = sympy.Symbol("time", nonnegative=True)
 
 @dataclass(frozen=True)
 class NetRate:
-    """A row's net rate J and, for each regulator its statement states (by kind and position,
+    """A row's net rate J and, for each regulator its chain implies (by kind and position,
     ``inhibited_by_0``), the amounts in J its pattern reads: none where nothing in the model forms
     it."""
 
@@ -464,15 +465,15 @@ def _own_form(model: pysb.Model, stated_at: str, observables, inside: list[int])
                       - mine)
     alone = any(len(model.species[i].monomer_patterns) == 1 for i in inside)
     hint = (
-        "state the agent with no state or bond, every form of it" if alone or not partners
+        "the input's agent with no state or bond, every form of it" if alone or not partners
         else f"write on it the bond it lacks there (`~{partners[0]}`, not bound to {partners[0]})"
     )
     return (
-        f"the regulator stated at `{stated_at}` reads "
+        f"the regulator implied at `{stated_at}` reads "
         f"{', '.join(str(model.species[i]) for i in inside)}, a form this row makes and uses on "
         "its way, which the net rate solves for rather than holds: a regulator reads an amount "
         "held apart from the reaction, or a total the row's steps conserve (its enzyme, free and "
-        f"bound), so state one that reads either ({hint})"
+        f"bound), so read one that reads either ({hint})"
     )
 
 
@@ -815,28 +816,26 @@ RECORDED = {-1: "inhibited_by", 1: "activated_by", None: "modulated_by"}
 
 
 def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
-    """Each row's emission with the kind its net rate shows for each regulator its statement
-    states (``derived``, where it differs from the kind stated: ``inhibited_by`` where J never
-    rises with it, ``activated_by`` where it never falls, ``modulated_by`` where neither is shown)
+    """Each row's emission with the kind its net rate shows for each regulator its chain implies
+    (:attr:`mechanisms.Emission.implied`; ``derived``, where it differs from the kind implied:
+    ``inhibited_by`` where J never rises with it, ``activated_by`` where it never falls,
+    ``modulated_by`` where neither is shown)
     and J itself (``rate``, :func:`stored`), for :func:`resign` to sign again on a version's
     bounds. Each name ranges as its assumptions allow here: a parameter is positive, or never
     negative where a comparison reads it (:func:`_named`).
 
     Refused only on what is shown: a regulator nothing in the model forms, and one J does not
     change with, which acts only on a step J cannot see (:func:`_unseen`). A row with no one net
-    rate, or whose J cannot be read, claims no direction: each regulator it states is
+    rate, or whose J cannot be read, claims no direction: each regulator it implies is
     ``modulated_by``; so does one whose J can go negative or pass a pole (:func:`_well_posed`). A
     ``modulated_by`` that also acts on a step taking the product away (:func:`_consuming`) is not
     signed. ``rows`` are :func:`mechanisms.assemble`'s, ``model`` expanded, ``time`` over
     ``times`` (:func:`times`)."""
     out = []
-    for (stmt, policy, prefix, *rest), emission in zip(rows, emissions):
-        stated = (rest[1] if len(rest) > 1 else None) or {
+    for (stmt, policy, prefix, *_), emission in zip(rows, emissions):
+        stated = {
             kind: [Agent._from_json(a) for a in given] for kind, given in emission.implied.items()
         }
-        # What the agent rewrites to leave a regulator out: the row, or the rows folded into it.
-        where = (f"rewrite the rows folded into its rate ({', '.join(emission.folded)})"
-                 if emission.implied else "leave it out of this statement and its rate")
         positions = [f"{kind}_{i}" for kind, agents in stated.items() for i in range(len(agents))]
         if not positions:
             out.append(emission)
@@ -857,7 +856,8 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
                 raise MechanismError(
                     f"row {prefix!r}: its rate reads `{_said(s, stated)}`, but nothing in the model "
                     f"forms {_agent(stated, s)}, so the rate does not change with it. Add the "
-                    f"statement that forms it, declare it present in `seeds`, or {where}"
+                    "statement that forms it, declare it present in `seeds`, or rewrite the rows "
+                    f"folded into its rate ({', '.join(emission.folded)})"
                 )
         signed, domain = _timed(rate, times)
         ill = not _well_posed(signed.value)
@@ -1249,9 +1249,8 @@ def resign(record: dict, problem) -> tuple[dict, int, list[str]]:
 
 def _unseen(model, emission, stmt, policy, prefix, stated, s: str) -> str:
     """The refusal of a regulator J does not change with: the steps that read it, and, where one
-    step does and it is a degradation or a dissociation, the row that step is."""
-    from .mechanisms import _direction
-
+    step does and a statement makes it alone (a degradation, a dissociation, a way back), that
+    step's row."""
     observables = {
         o for name in emission.rules
         for o in _observables(model.rules[name].rate_forward)
@@ -1267,52 +1266,46 @@ def _unseen(model, emission, stmt, policy, prefix, stated, s: str) -> str:
                     rule.reactant_pattern, rule.product_pattern)
                 steps.append((*sides, rate))
     agent = _agent(stated, s)
+    rewrite = f"Or rewrite the rows folded into its rate ({', '.join(emission.folded)})"
     molecule = bound(emission, stated).get(s)
     if molecule is not None and not observables:
-        from .schemes import role_agents
-
         binding = " and ".join(
             f"`{_side(rule.reactant_pattern)} {'|' if rule.is_reversible else '>>'} "
             f"{_side(rule.product_pattern)}`"
             for rule in (model.rules[name] for name in emission.rules) if _binds(rule, molecule)
         )
-        read_as = next(n for n in emission.regulator_molecules if position(n) == s)
         return (
-            f"row {prefix!r}: {policy!r} binds `{_said(s, stated)}` in {binding}, and its "
-            "statement's own reaction rate, its products absent, does not change with it: a "
-            "statement's regulator is about its own reaction. Bound, a regulator changes that rate "
-            "where a form it binds reacts otherwise than the free one, as where a step takes only "
-            f"the free form (`{next(iter(role_agents(stmt)), 'enz')}({read_as}=None)`); bound to a "
-            "reactant it does not, since that rate holds the free reactant at its amount. Or leave "
-            f"{agent} out of this statement and its scheme"
+            f"row {prefix!r}: {policy!r} binds `{_said(s, stated)}` in {binding}, and the net rate "
+            "of its reaction, its products absent, does not change with it. Bound, an input changes "
+            "that rate where a form it binds reacts otherwise than the free one, as where a step "
+            "takes only the free enzyme; bound to a reactant it does not, since that rate holds the "
+            f"free reactant at its amount. {rewrite}"
         )
     shown_steps = " and ".join(f"`{_side(before)} >> {_side(after)}`" for before, after, _ in steps)
-    if (needed := _product_needed(model, emission, _reaction_of(stmt, emission),
-                                  observables)) is not None:
+    if _product_needed(model, emission, _reaction_of(stmt, emission), observables) is not None:
         return (
             f"row {prefix!r}: {policy!r} reads `{_said(s, stated)}` only in {shown_steps}, where "
-            f"what it does needs the product present, and its statement's own reaction rate holds "
-            f"its products at 0 (absent), so that rate does not change with it. "
-            f"{_with_the_product(stmt, stated, s, *needed)}Or leave {agent} out of this "
-            "statement and its rate"
+            "what it does needs the product present, and the net rate of its reaction holds its "
+            "products at 0 (absent), so that rate does not change with it. Put that step on a row "
+            f"of its own. {rewrite}"
         )
     advice = ""
     if len(steps) == 1:
+        from .mechanisms import _direction
+
         before, after, rate = steps[0]
         x = sympy.Symbol("__x", nonnegative=True)
         moves = _direction(_step_rate(rate, observables, x), x)
-        kind = {1: "activated_by", -1: "inhibited_by"}.get(moves, "modulated_by")
         kind_, i = s.rpartition("_")[0], int(s.rpartition("_")[2])
-        found = _step_row(stmt, before, after, kind, stated[kind_][i])
-        if found is not None:
-            what, row, mechanism = found
+        if (found := _step_row(stmt, before, after, moves, stated[kind_][i])) is not None:
+            what, row, on = found
             shown_steps += f", {what}"
-            advice = f"State it on a row of that step instead, `{row}`, bound to {mechanism}. "
+            advice = f"That step is a row of its own, `{row}`" + (
+                f": join a row of {agent} acting on {on} to it instead. " if on else ". ")
     return (
-        f"row {prefix!r}: {policy!r} reads `{_said(s, stated)}` only in {shown_steps}, and its "
-        "statement's own reaction rate, its products absent, does not change with it: a "
-        f"statement's regulator is about its own reaction. {advice}Or leave {agent} out of this "
-        "statement and its rate"
+        f"row {prefix!r}: {policy!r} reads `{_said(s, stated)}` only in {shown_steps}, and the net "
+        "rate of its reaction, its products absent, does not change with it: a chain's input is "
+        f"about the reaction of its last row. {advice}{rewrite}"
     )
 
 
@@ -1363,69 +1356,11 @@ def _product_needed(model, emission, stmt, observables) -> tuple[str, int | None
     return None
 
 
-def _with_the_product(stmt, stated: dict, s: str, how: str, way: int | None, product) -> str:
-    """The two rows a regulator that acts only with the ``product`` present can be stated on,
-    each written out for ``stmt`` where the notation can: the product stated as a regulator too,
-    read by position where the step read it; and that step alone on its own row so, its way back
-    a statement of its own."""
-    from .notation import agent_text, statement_text
-
-    kind = {1: "activated_by", -1: "inhibited_by"}.get(way, "modulated_by")
-    regulators = {k: list(agents) for k, agents in stated.items()}
-    regulators.setdefault(kind, []).append(product)
-    own_kind, i = s.rpartition("_")[0], int(s.rpartition("_")[2])
-
-    def read(k: str, j: int) -> str:
-        return f"amount({k}_{j})" if len(regulators[k]) > 1 else f"amount({k})"
-
-    try:
-        row = "`" + statement_text(
-            stmt.to_json() | {k: [a.to_json() for a in v] for k, v in regulators.items()}
-        ) + "`"
-    except ValueError:  # a statement type the notation lacks: the regulator alone
-        try:
-            row = f"`{REGULATORS[kind]} {agent_text(product.to_json())}` on it"
-        except ValueError:
-            row = f"`{REGULATORS[kind]} {product.name}` on it"
-    product_at = read(kind, len(regulators[kind]) - 1)
-    where = ("where it reads the product's amount" if how == "amount" else
-             "for the product it takes as a reactant, the step written without it")
-    back = _way_back(stmt)
-    return (
-        f"State the product as a regulator too, {row}, its binding's rate reading it as "
-        f"`{product_at}` {where}, and {_agent(stated, s)} as `{read(own_kind, i)}`. Or put that "
-        "step on a row of its own so, bound to a one-rule mechanism (another step of the same "
-        "reaction a term of its rate), and its way back, where the mechanism has one, on a row of "
-        "its own" + (f", `{back}`. " if back else ". ")
-    )
-
-
-def _way_back(stmt) -> str | None:
-    """``stmt``'s reaction run backwards, as a statement in the notation, where the notation has
-    one: a conversion's outputs back to its inputs, what a synthesis makes degraded, a
-    modification taken off."""
-    from .notation import statement_text
-
-    if isinstance(stmt, Conversion):
-        back = Conversion(None, list(stmt.obj_to), list(stmt.obj_from))
-    elif isinstance(stmt, IncreaseAmount):
-        back = DecreaseAmount(None, stmt.obj)
-    elif isinstance(stmt, DecreaseAmount):
-        back = IncreaseAmount(None, stmt.obj)
-    elif isinstance(stmt, Modification) and stmt.sub is not None:
-        back = modclass_to_inverse[type(stmt)](None, stmt.sub, stmt.residue, stmt.position)
-    else:
-        return None
-    try:
-        return statement_text(back.to_json())
-    except ValueError:  # what the notation cannot write
-        return None
-
-
-def _step_row(stmt, before, after, kind: str, regulator) -> tuple[str, str, str] | None:
-    """A step of row ``stmt``'s rules as a row of its own, ``regulator`` stated on it as ``kind``
-    (what the step's own rate does with it): what the step is, the row's statement in the notation,
-    and the mechanism its binding needs. ``None`` for a step no statement makes alone."""
+def _step_row(stmt, before, after, moves: int | None, regulator) -> tuple[str, str, str] | None:
+    """A step of row ``stmt``'s rules as a row of its own: what the step is, the row's statement in
+    the notation, and the agent a row of ``regulator`` joined to it acts on, ``""`` where the row
+    names ``regulator`` itself (its subject); ``None`` for a step no statement makes alone.
+    ``moves`` is the way the step's own rate moves with ``regulator``."""
     from indra.assemblers.pysb.sites import get_mod_site_name
 
     from .notation import agent_text, statement_text
@@ -1439,26 +1374,20 @@ def _step_row(stmt, before, after, kind: str, regulator) -> tuple[str, str, str]
         except ValueError:  # what the notation cannot write
             return None
 
-    factor = {"inhibited_by": f"/(1 + {kind}/K)"}.get(kind, f"*(1 + {kind}/K)")
-    clause = f", {REGULATORS[kind]} {_agent({kind: [regulator]}, f'{kind}_0')}"
     left = [cp.monomer_patterns for cp in before.complex_patterns if cp is not None]
     right = [cp.monomer_patterns for cp in after.complex_patterns if cp is not None]
     if len(left) == 1 and len(left[0]) == 1 and not right and agent(left[0][0]) is not None:
         gone = agent(left[0][0])
         row = text(DecreaseAmount(None, gone))
-        return row and (
-            f"{agent_text(gone.to_json())}'s degradation", row + clause,
-            f"a DecreaseAmount mechanism that reads it, a written `rate` `kd{factor}` with "
-            "`parameters` [kd, K]",
-        )
+        return row and (f"{agent_text(gone.to_json())}'s degradation", row, gone.name)
     if not left and len(right) == 1 and len(right[0]) == 1 and agent(right[0][0]) is not None:
+        # A synthesis takes nothing a row could act on: what speeds it is its subject, and nothing
+        # states what slows it.
+        if moves == -1:
+            return None
         made = agent(right[0][0])
-        row = text(IncreaseAmount(None, made))
-        return row and (
-            f"{agent_text(made.to_json())}'s synthesis", row + clause,
-            f"an IncreaseAmount mechanism that reads it, a written `rate` `ks{factor}` with "
-            "`parameters` [ks, K]",
-        )
+        row = text(IncreaseAmount(regulator, made))
+        return row and (f"{agent_text(made.to_json())}'s synthesis", row, "")
     if (len(left) == 1 and len(left[0]) == 2 and len(right) == 2 and all(len(c) == 1 for c in right)
             and sorted(m.monomer.name for m in left[0]) == sorted(c[0].monomer.name for c in right)
             and None not in (agent(m) for m in left[0])):
@@ -1466,13 +1395,7 @@ def _step_row(stmt, before, after, kind: str, regulator) -> tuple[str, str, str]
         bound = deepcopy(first)
         bound.bound_conditions = [*bound.bound_conditions, BoundCondition(second)]
         row = text(Conversion(None, [bound], [first, second]))
-        amount = factor.replace(kind, f"amount({kind})")
-        return row and (
-            "the dissociation", row + clause,
-            "a Conversion scheme that breaks the bond and reads it, `obj_from_0(obj_to_1=1) % "
-            "obj_to_1(obj_to_0=1) >> obj_to_0(obj_to_1=None) + obj_to_1(obj_to_0=None) @ "
-            f"kr{amount}` with `parameters` [kr, K]",
-        )
+        return row and ("the dissociation", row, first.name)
     if not (len(left) == len(right) == 1 and len(left[0]) == len(right[0]) == 1
             and left[0][0].monomer is right[0][0].monomer):
         return None
@@ -1483,19 +1406,12 @@ def _step_row(stmt, before, after, kind: str, regulator) -> tuple[str, str, str]
         if changed == {get_mod_site_name(stmt._get_mod_condition())}:
             inverse = modclass_to_inverse[type(stmt)]
             row = text(inverse(None, stmt.sub, stmt.residue, stmt.position))
-            return row and (
-                "the way back of its modification", row + clause,
-                f"a {inverse.__name__} mechanism, based on `basal`, that reads it, a written "
-                f"`rate` `k{factor}` with `parameters` [k, K]",
-            )
+            return row and ("the way back of its modification", row, stmt.sub.name)
     if (isinstance(stmt, RegulateActivity) and molecule is stmt.obj
-            and changed == {stmt.obj_activity} and kind == "activated_by"):
+            and changed == {stmt.obj_activity} and moves == 1):
         back = Inhibition if stmt.is_activation else Activation
         row = text(back(regulator, stmt.obj, stmt.obj_activity))
-        return row and (
-            "the way back of its activity", row,
-            "`default`, INDRA's own",
-        )
+        return row and ("the way back of its activity", row, "")
     return None
 
 

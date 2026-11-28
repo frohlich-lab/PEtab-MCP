@@ -661,53 +661,44 @@ def _library_with(definition):
 
 
 _DIVISIVE = {
-    "statement_type": "PopulationTransition",
+    "statement_type": "Inhibition+PopulationTransition",
     "policy": "inhibited",
     "based_on": "mass_action",
-    "rate": "k * Ki / (Ki + inhibited_by)",
+    "rate": "k * Ki / (Ki + subj)",
     "parameters": ["k", "Ki"],
 }
-#: "naive becomes effector, inhibited by drug": the regulator its statement states.
-_BY_DRUG = {"inhibited_by": [Agent("drug")]}
+_DRUG = Inhibition(Agent("drug"), Agent("naive"))
 
 
-def test_a_written_rate_reads_a_regulator_its_statement_states():
-    """A drug that slows a reaction without taking part in it: the rate reads the amount of an
-    agent no role holds, which the statement states inhibits it."""
-    library = _library_with(_DIVISIVE)
-    model, _ = M.assemble([(_TRANSITION, "inhibited", "r1", None, _BY_DRUG)], library=library)
-    assert "drug" in model.monomers.keys()
-    assert "r1_inhibited_by" in str(model.expressions["r1_rate"].expr)
-    assert model.observables["r1_inhibited_by"].reaction_pattern.complex_patterns[
+def test_a_written_rate_reads_an_input_joined_to_its_row():
+    """A drug that slows a transition without taking part in it is a row of its own, joined: the
+    rate reads it by its role, the regulator of the transition the chain implies."""
+    model, (_, end) = M.assemble(
+        [(_DRUG, "inhibited", "d", None, "d+r1"), (_TRANSITION, "inhibited", "r1", None, "d+r1")],
+        library=_library_with(_DIVISIVE),
+    )
+    assert [a["name"] for a in end.implied["inhibited_by"]] == ["drug"]
+    assert "d_r1_inhibited_by_0" in str(model.expressions["d_r1_rate"].expr)
+    assert model.observables["d_r1_inhibited_by_0"].reaction_pattern.complex_patterns[
         0
     ].monomer_patterns[0].monomer.name == "drug"
 
 
-def test_a_rate_reading_a_regulator_its_statement_does_not_state_is_refused():
-    """PEtab-MCP#122: `naive becomes effector` with a rate reading a drug read, in English, as a
-    transition nothing slows."""
-    with pytest.raises(MechanismError, match=r"reads \['inhibited_by'\], which its statement does "
-                       r"not state.*`<statement>, inhibited by X`"):
-        M.assemble([(_TRANSITION, "inhibited", "r1")], library=_library_with(_DIVISIVE))
+def test_a_rate_reads_no_regulator_by_its_kind():
+    with pytest.raises(MechanismError, match=r"it names \['inhibited_by'\]"):
+        _library_with(_DIVISIVE | {"statement_type": "PopulationTransition",
+                                   "rate": "k * Ki / (Ki + inhibited_by)"})
 
 
-def test_a_regulator_its_rate_does_not_read_is_refused():
-    """A statement claiming the drug slows the transition, built at a rate the drug does not
-    touch, says what the maths does not do."""
-    with pytest.raises(MechanismError, match=r"states drug \(inhibited_by\), which the rate of "
-                       r"\('PopulationTransition', 'mass_action'\) does not read"):
-        M.assemble([(_TRANSITION, "mass_action", "r1", None, _BY_DRUG)])
-
-
-def test_several_regulators_of_a_kind_are_read_by_position():
-    library = _library_with(_DIVISIVE | {"policy": "two", "rate": "k/(1 + inhibited_by_0/Ki + "
-                                         "inhibited_by_1/Ki)"})
-    both = {"inhibited_by": [Agent("drug"), Agent("other")]}
-    model, _ = M.assemble([(_TRANSITION, "two", "r1", None, both)], library=library)
-    assert {"r1_inhibited_by_0", "r1_inhibited_by_1"} <= set(model.observables.keys())
-    with pytest.raises(MechanismError, match=r"states several \['inhibited_by'\]: read each by "
-                       r"position"):
-        M.assemble([(_TRANSITION, "inhibited", "r1", None, both)], library=_library_with(_DIVISIVE))
+def test_several_inputs_are_read_by_position():
+    library = _library_with(_DIVISIVE | {
+        "statement_type": "Inhibition+Inhibition+PopulationTransition",
+        "rate": "k/(1 + subj_0/Ki + subj_1/Ki)"})
+    model, _ = M.assemble(
+        [(_DRUG, "inhibited", "d", None, "d+o+r1"),
+         (Inhibition(Agent("other"), Agent("naive")), "inhibited", "o", None, "d+o+r1"),
+         (_TRANSITION, "inhibited", "r1", None, "d+o+r1")], library=library)
+    assert {"d_o_r1_inhibited_by_0", "d_o_r1_inhibited_by_1"} <= set(model.observables.keys())
 
 
 def test_a_written_rate_reads_a_list_role():

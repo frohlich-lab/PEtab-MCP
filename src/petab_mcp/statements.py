@@ -28,25 +28,12 @@ A row's statement arrives as INDRA's JSON, whose reader skips what it does not k
 what is missing ``None``; :func:`problems` reads it first, so a misspelt or missing field is
 refused by name, with what it takes, instead of building a different model or crashing.
 
-A statement may also name the agents that regulate its rate without taking part in it, a field
-INDRA does not have: ``inhibited_by``, ``activated_by`` and ``modulated_by`` (:data:`REGULATORS`),
-each a list of agents. "RAF phosphorylates MEK, inhibited by sorafenib" is a claim about that one
-reaction at the population level: sorafenib slows it, whatever binds what. INDRA can say neither
-part of that. A bound condition (``RAF{~sorafenib}``) claims a complex the rule never forms, and
-an ``Inhibition(sorafenib, RAF)`` claims every reaction RAF catalyses, since an INDRA statement
-names agents and never another statement. The mechanism reads each regulator, in its rate or as a
-molecule its scheme binds (:mod:`mechanisms`, :mod:`schemes`), so sorafenib sequestering RAF
-keeps the claim. Each is recorded as the kind the row's net rate shows, read off the
-model the rows build (:mod:`regulation`): inhibited where it never rises, activated where it never
-falls, modulated where neither can be shown. Where that differs from the statement, it is kept
-beside it (:attr:`mechanisms.Emission.derived`), reported to the agent, and shown as the rate's.
-The net rate is the reaction's initial rate, since where a step sits decides which way its own
-rate moves the reaction. A regulator that rate does not change with acts on a step it cannot see,
-a product's degradation, and is that step's, stated on its own row: each claim keeps one meaning,
-and :func:`as_indra` never puts a regulator on another reaction. INDRA's
-reader and assemblers skip the fields, so :func:`english` writes them, :func:`indra_part` is
-what INDRA reads, and :func:`as_indra` projects each signed regulator onto a statement INDRA can
-read, for a causal graph built from INDRA statements.
+A row's statement is INDRA's own; what regulates a reaction is a row of its own joined to it
+(``sorafenib inhibits RAF`` before ``RAF phosphorylates MEK``), the chain folded into one rate law
+(:mod:`mechanisms`), which implies each input a regulator of the kind the signs along the chain give
+(:attr:`mechanisms.Emission.implied`). Each is recorded as the kind the reaction's net rate shows,
+read off the model the rows build (:mod:`regulation`): inhibited where it never rises, activated
+where it never falls, modulated where neither can be shown.
 """
 
 from __future__ import annotations
@@ -59,18 +46,15 @@ from dataclasses import dataclass
 from typing import Any
 
 from indra.statements import (
-    Activation,
     ActivityCondition,
     Agent,
     BoundCondition,
     Complex,
     Conversion,
     DecreaseAmount,
-    Evidence,
     Gap,
     Gef,
     IncreaseAmount,
-    Inhibition,
     ModCondition,
     Modification,
     MutCondition,
@@ -85,7 +69,6 @@ from indra.statements import (
     get_all_descendants,
     get_statement_by_name,
     modtype_conditions,
-    stmts_from_json,
 )
 from indra.statements import statements as _indra_statements
 from indra.statements.resources import InvalidResidueError, get_valid_residue
@@ -132,12 +115,12 @@ class PopulationTransition(Statement):
 setattr(_indra_statements, PopulationTransition.__name__, PopulationTransition)
 
 
-#: The statement fields naming what regulates its rate, beside INDRA's own (module docstring),
-#: each with the words the notation and :func:`english` use.
+#: The kinds of regulator a chain implies of the reaction it folds into
+#: (:attr:`mechanisms.Emission.implied`), each with the words a message says it in.
 REGULATORS = {"inhibited_by": "inhibited by", "activated_by": "activated by",
               "modulated_by": "modulated by"}
-#: The name a mechanism's rate reads a regulator by: its kind, and its position where the statement
-#: states several of that kind (``inhibited_by_1``), as a list role is read.
+#: The name a chain's rate and its net rate read an implied regulator by: its kind and position
+#: (``inhibited_by_1``).
 REGULATOR_NAME = re.compile(rf"(?:{'|'.join(REGULATORS)})(?:_\d+)?")
 #: What a joint binding joins its rows' prefixes by, and a joint mechanism its statement types, in
 #: the same order (``bindings={"r1+r2": ...}`` for a ``Phosphorylation+Phosphorylation``): one
@@ -192,18 +175,9 @@ def problems(statement: Any) -> list[str]:
     takes = roles(kind)
     given = takes + [name for name in fields(cls) if name not in ("evidence", *takes)]
     out = [
-        f"{kind} has no field {field!r}{_close(field, [*given, *REGULATORS])}, its fields are "
-        f"{given}"
-        for field in sorted(set(statement) - set(given) - set(_COMMON) - set(REGULATORS))
+        f"{kind} has no field {field!r}{_close(field, given)}, its fields are {given}"
+        for field in sorted(set(statement) - set(given) - set(_COMMON))
     ]
-    for field in REGULATORS:
-        value = statement.get(field)
-        if value is not None and not isinstance(value, list):
-            out.append(f"`{field}` is a list of agents: [{{\"name\": \"A\"}}, ...]")
-        else:
-            out += [
-                p for i, a in enumerate(value or []) for p in agent_problems(a, f"{field}[{i}]")
-            ]
     for role in takes:
         value = statement.get(role)
         if role in _LIST_ROLES:
@@ -277,121 +251,12 @@ def with_defaults(statement: dict) -> dict:
     return statement
 
 
-def indra_part(statement: dict) -> dict:
-    """``statement`` without its :data:`REGULATORS`: what INDRA's reader reads."""
-    return {k: v for k, v in statement.items() if k not in REGULATORS}
-
-
-def regulators(statement: dict) -> dict[str, list[Agent]]:
-    """The agents ``statement`` (INDRA's JSON) states regulate its rate, by kind; the kinds it
-    states none of left out."""
-    return {
-        kind: [Agent._from_json(a) for a in statement[kind]]
-        for kind in REGULATORS if statement.get(kind)
-    }
-
-
 def row_regulators(row: dict) -> dict[str, list[Agent]]:
-    """The regulators a statements record's ``row`` is signed on, by kind: those its statement
-    states, or, for the row a coarse-grained chain ends with, those the rows folded into its rate
-    imply (:attr:`mechanisms.Emission.implied`)."""
+    """The regulators a statements record's ``row`` is signed on, by kind: for the row a
+    coarse-grained chain ends with, those the rows folded into its rate imply
+    (:attr:`mechanisms.Emission.implied`); none for any other."""
     implied = (row.get("emission") or {}).get("implied") or {}
-    return regulators(row["statement"]) or {
-        kind: [Agent._from_json(a) for a in given] for kind, given in implied.items()
-    }
-
-
-def by_name(stated: dict[str, list[Agent]]) -> dict[str, Agent]:
-    """Each regulator ``stated`` (kind to agents, :func:`regulators`) by every name a mechanism may
-    read it by (:data:`REGULATOR_NAME`): its kind and position, and its kind alone where it is the
-    one of its kind."""
-    out: dict[str, Agent] = {}
-    for kind, given in stated.items():
-        out |= {f"{kind}_{i}": agent for i, agent in enumerate(given)}
-        if len(given) == 1:
-            out[kind] = given[0]
-    return out
-
-
-def signed(statement: dict, derived: dict[str, str] | None = None) -> list[tuple[str, Agent, bool]]:
-    """Each regulator ``statement`` states, with the kind it is recorded as and whether its rate
-    gave that kind: as stated, or the kind its rate shows instead, from ``derived`` (kind stated and
-    position -> kind recorded, a row's :attr:`mechanisms.Emission.derived`)."""
-    out = []
-    for kind, agents in regulators(statement).items():
-        for i, agent in enumerate(agents):
-            shown = (derived or {}).get(f"{kind}_{i}")
-            out.append((shown or kind, agent, shown is not None))
-    return out
-
-
-def english(statement: dict, derived: dict[str, str] | None = None) -> str:
-    """``statement`` (INDRA's JSON) in English: INDRA's own sentence and the regulators it states,
-    which INDRA's assembler does not read. "RAF phosphorylates MEK, inhibited by sorafenib." A
-    regulator its rate records as another kind (``derived``, :func:`signed`) reads as that kind,
-    marked so: "inhibited by sorafenib (from its rate)"."""
-    from indra.assemblers.english import EnglishAssembler
-    from indra.assemblers.english.assembler import _assemble_agent_str
-
-    def text(agent: Agent) -> str:
-        return _assemble_agent_str(agent).agent_str
-
-    (stmt,) = stmts_from_json([with_defaults(indra_part(statement))])
-    if isinstance(stmt, PopulationTransition):  # a type INDRA's assembler does not know
-        sentence = f"{text(stmt.source)} becomes {text(stmt.target)}"
-    else:
-        sentence = EnglishAssembler([stmt]).make_model().rstrip(".")
-    clauses: dict[tuple[str, bool], list[Agent]] = {}
-    for kind, agent, from_rate in signed(statement, derived):
-        clauses.setdefault((kind, from_rate), []).append(agent)
-    for (kind, from_rate), agents in clauses.items():
-        sentence += f", {REGULATORS[kind]} " + " and ".join(map(text, agents))
-        sentence += " (from its rate)" if from_rate else ""
-    return sentence + "."
-
-
-def as_indra(statement: dict, derived: dict[str, str] | None = None) -> list[Statement]:
-    """``statement`` (a row's, INDRA's JSON) as INDRA statements: its own, then one for each signed
-    regulator it states, which a causal graph assembled from INDRA statements would otherwise drop.
-
-    INDRA's statements name agents, never another statement, so each projection claims less than
-    the regulator it comes from, and more widely. A regulator of a reaction with a catalyst
-    regulates the catalyst's activity there: "RAF phosphorylates MEK, inhibited by sorafenib" gives
-    ``Inhibition(sorafenib, RAF, 'kinase')``, which a reader takes to slow RAF's other kinase
-    reactions too. One of a reaction without a catalyst changes the amount of what the reaction
-    makes, signed by the claim and by what the reaction does to it: "SKI is produced, inhibited by
-    X" gives ``DecreaseAmount(X, SKI)``, "SKI is degraded, inhibited by X" ``IncreaseAmount(X,
-    SKI)``. ``modulated_by`` claims no direction, and INDRA has no unsigned statement over agents,
-    so it is not projected. Each regulator projects as the kind its rate records (``derived``,
-    :func:`signed`), so a claim the rate reverses projects reversed and one it cannot sign not at
-    all.
-    Each projection carries the statement's evidence, annotated with the claim it comes from
-    (:func:`english`) under ``regulates``, and one whose kind its rate gave with ``from_rate``."""
-    (stmt,) = stmts_from_json([with_defaults(indra_part(statement))])
-    claim = english(statement, derived)
-
-    def evidence(from_rate: bool) -> list[Evidence]:
-        marked = {"from_rate": True} if from_rate else {}
-        return [
-            Evidence(source_api=ev.source_api or "petab_mcp", text=ev.text,
-                     annotations={**ev.annotations, "regulates": claim, **marked})
-            for ev in stmt.evidence or [Evidence()]
-        ]
-
-    catalyst, activity = _catalyst(stmt)
-    out = [stmt]
-    for kind, regulator, from_rate in signed(statement, derived):
-        if kind == "modulated_by":
-            continue
-        sign = -1 if kind == "inhibited_by" else 1
-        if catalyst is not None:
-            cls = Inhibition if sign < 0 else Activation
-            out.append(cls(regulator, catalyst, activity, evidence=evidence(from_rate)))
-            continue
-        for product, effect in _products(stmt):
-            cls = IncreaseAmount if sign * effect > 0 else DecreaseAmount
-            out.append(cls(regulator, product, evidence=evidence(from_rate)))
-    return out
+    return {kind: [Agent._from_json(a) for a in given] for kind, given in implied.items()}
 
 
 def _catalyst(stmt: Statement) -> tuple[Agent | None, str]:

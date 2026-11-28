@@ -36,67 +36,55 @@ Principles to hold onto when extending this package.
   `parameter_scales`, which puts AMICI's simulator on it too — every pyPESTO problem is built
   through `fitting.pypesto_problem`, never handed to pyPESTO linear. A problem that states a
   prior is refused at load: the objective is the likelihood the criterion scores.
-- **A statement says everything its rate reads.** On the `statements` route a row's statement is
-  the claim and its binding the maths behind it, the two given apart under the row's prefix
-  (`statements=["r1: RAF phosphorylates MEK"], bindings={"r1": "two_step kf=k_on"}`), so a rate (a
-  written `rate`, a `scheme`) reads only the agents the statement names: its roles, the partners they are written bound or not
-  bound to, and the agents it states regulate its rate without taking part, `inhibited_by`,
-  `activated_by` or `modulated_by` ("RAF phosphorylates MEK, inhibited by sorafenib"). One binding
-  may join rows that link up (`bindings={"r1+r2": ...}`), one mechanism over their statements that
-  reads only what they name and makes every row's claim, unless the row drives one joined after it:
-  "RAF phosphorylates MEK" and "MEK phosphorylates ERK" coarse-grain into one rate law of ERK's
-  phosphorylation: ERK, its output, a reactant; MEK, which a folded row changes, folded away, read
-  in the rate or not at all; RAF, the input, in the rate or a reactant. A driver the rate reads,
-  and an input it takes as a reactant, is a regulator of that reaction of the kind the signs along
-  the chain give ("sorafenib inhibits RAF" before "RAF phosphorylates MEK": inhibited by
-  sorafenib), signed and traced as a stated one, and a rate shown to move against it is refused:
-  a reactant raises the rate, so an input that lowers it is read in it. Joined rows state no
-  regulator; a regulator is a row of the chain, so the rows stay plain INDRA statements. A scheme
-  reads one by its kind, in a rate or as a molecule its rules bind (sorafenib sequestering RAF),
-  on sites named after each other, so the complex is the one the partner notation writes
-  (`RAF{!sorafenib}`) and the claim stays on the statement. Each is
-  recorded as the kind the reaction's rate shows for every value of its names within their
-  bounds: inhibited where it never rises with it, activated where it never falls, modulated where
-  neither can be shown. That rate is the row's net rate as the model builds it, read off the
-  reactions its rules make in the whole model's expansion: the row's own agents, the states other
-  rows give them and its bindings, its intermediates steady and its products absent, since where a
-  step sits decides which way its own rate moves the reaction. A direction counts where sympy
-  proves it and the rate, read at points across its names' ranges, moves no other way; it is
-  signed again whenever a row, a binding or a bound changes. A regulator that rate does not change
-  with, acting only on a step it cannot see (a product's degradation, a complex coming apart), is
-  refused, pointing to that step's own row: a regulator is a claim about its statement's own
-  reaction, so each claim keeps one meaning and a causal graph never puts it on another reaction.
-  Products stay absent in that rate, so a regulator that acts only with the product present
-  (feedback through it, autoregulation, autocatalysis) does not move it either: its refusal names
-  the rows that state it, the product stated as a regulator too, or that step on a row of its own
-  so.
-  Any other claim the maths does not bear out is recorded as what it does show, beside what was
-  stated, never refused: the edit reports it and asks the agent to reconsider, and `get_model` and
-  the English mark it ("activated by sorafenib (from its rate)")
-  ([`statements`](../src/petab_mcp/statements.py), [`regulation`](../src/petab_mcp/regulation.py)).
-  INDRA has no statement about a
-  reaction, so a causal graph gets the nearest one it has, wider than the claim
-  (`statements.as_indra`: "inhibited by sorafenib" on RAF's step is `Inhibition(sorafenib, RAF)`).
+- **A statement says everything its rate reads.** On the `statements` route a row is a plain INDRA
+  statement, the claim, and its binding the maths behind it, the two given apart under the row's
+  prefix (`statements=["r1: RAF phosphorylates MEK"], bindings={"r1": "two_step kf=k_on"}`), so a
+  rate (a written `rate`, a `scheme`) reads only the agents the statements name: their roles and the
+  partners they are written bound or not bound to. What drives a reaction without taking part in it
+  is a row of its own, joined: one binding over rows that link up (`bindings={"s+r1": ...}`) folds
+  them into one rate law of the row joined last. A row that changes an activity (an activation, an
+  inhibition, a GEF, a GAP) is read as an input of that reaction, its state left off, and signed as
+  INDRA signs it along the chain ("sorafenib inhibits RAF" before "RAF phosphorylates MEK":
+  inhibited by sorafenib), whether it acts on the reaction's enzyme or on what the reaction takes;
+  any other row is a step of the reaction it feeds: "RAF phosphorylates MEK" and "MEK
+  phosphorylates ERK" coarse-grain into ERK's phosphorylation, MEK folded away, read in the rate or
+  not at all, RAF in the rate or a reactant; "A becomes B" and "B becomes C" into A becoming C; two
+  phosphorylations of one molecule, or their removal, into one step. A form a chain folds away is
+  formed nowhere, so nothing else in the model may take, make or read it; an input folds nothing
+  away. A scheme folds a row it writes no step for, reading its input as an amount or binding it as
+  a molecule (sorafenib sequestering RAF). Each input is recorded as the kind the reaction's rate
+  shows for every value of its names within their bounds: inhibited where it never rises with it,
+  activated where it never falls, modulated where neither can be shown; a rate shown to move against
+  the chain's sign is refused, since a reactant raises the rate and an input that lowers it is read
+  in it. That rate is the row's net rate as the model builds it, read off the reactions its rules
+  make in the whole model's expansion: the row's own agents, the states other rows give them and its
+  bindings, its intermediates steady and its products absent, since where a step sits decides which
+  way its own rate moves the reaction. A direction counts where sympy proves it and the rate, read
+  at points across its names' ranges, moves no other way; it is signed again whenever a row, a
+  binding or a bound changes. An input that rate does not change with, acting only on a step it
+  cannot see (a product's degradation, a complex coming apart), is refused, pointing to that step's
+  own row: an input is a claim about the reaction of its chain's last row, so each claim keeps one
+  meaning. Products stay absent in that rate, so an input that acts only with the product present
+  (feedback through it, autoregulation, autocatalysis) does not move it either, and is refused
+  saying so
+  ([`statements`](../src/petab_mcp/statements.py), [`mechanisms`](../src/petab_mcp/mechanisms.py),
+  [`regulation`](../src/petab_mcp/regulation.py)).
   A condition input the entity map
   does not map to an agent is no agent, so a row's binding may read it (`kf="k*dose"`) and the
   condition table says what it is, unless a seed of an agent at its id alone makes it that agent.
   Which inputs are agents is the problem author's call, made in the entity map, or the modeller's,
   made by such a seed; one mapped either way is read only as the agent it is.
 - **A constraint is a claim the model must make.** A session may start with causal constraints
-  (`--constraints`), statements rows without bindings that each end `, directly` (one row's claim
-  entails it) or `, indirectly` (the network the rows expand to carries it, with its sign), with
-  `not ..., directly` and `X does not affect Y` forbidding what they name; `make_changes` refuses a
-  model that breaks one, a parameter edit included, since a bound can turn a regulator. Each claim
-  is a row's own, its regulators as their rates record them, so a constraint rests on the maths,
-  never on what the agent wrote: a chain folded into one rate claims its last row's reaction alone,
-  driven by the regulators the chain implies; `activates` is about the forms the constraints
-  declare active, never inferred from the agent's rows. An indirect constraint is traced, as the
-  MSB 2023 paper traces a signal: every molecule gets a tag site, and BioNetGen expands the rows'
-  model with the subject's molecules tagged and each rule handing a driver's tag to what it changes
-  or makes
-  ([`tracing`](../src/petab_mcp/tracing.py)). Which way a model moves an object is not decidable from
-  its structure once it has feedback, so an indirect constraint holds wherever the trace moves it as
-  claimed, whatever else the trace finds: that sign is the fit's to say
+  (`--constraints`), statements rows without bindings, with `X does not affect Y` forbidding what it
+  names; `make_changes` refuses a model that breaks one, a parameter edit included, since a bound
+  can turn a regulator. Each is traced on the network the rows expand to, so a constraint rests on
+  the maths, never on what the agent wrote, as the MSB 2023 paper traces a signal: every molecule
+  gets a tag site, and BioNetGen expands the rows' model with the subject's molecules tagged and
+  each rule handing a driver's tag to what it changes or makes, an input a chain implies as the
+  kind its rate records ([`tracing`](../src/petab_mcp/tracing.py)); `activates` is about the forms
+  the constraints declare active, never inferred from the agent's rows. Which way a model moves an
+  object is not decidable from its structure once it has feedback, so a constraint holds wherever
+  the trace moves it as claimed, whatever else the trace finds: that sign is the fit's to say
   ([`constraints`](../src/petab_mcp/constraints.py)). With `--constraint-updates any`,
   `set_constraints` replaces them for whoever drives the session, logged with whether it loosens or
   tightens them; a version a new set breaks keeps the verdicts it was committed under, but is

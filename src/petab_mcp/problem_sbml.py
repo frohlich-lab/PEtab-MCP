@@ -213,8 +213,7 @@ def to_antimony(
     # copies it.
     as_written = (
         deepcopy(model, {id(time): time})
-        if reduce and (any(row[4:5] and row[4] for row in rows)
-                       or any(e.implied for e in emissions)) else None
+        if reduce and any(e.implied for e in emissions) else None
     )
     if as_written is not None:
         # The copy builds each expression again, evaluated, over parameters sympy takes as
@@ -949,9 +948,8 @@ def _stateless_catalysts(rows, emissions, constant: set[str]) -> list[str]:
             named.mods, named.activity = list(active.mods), active.activity
             written = deepcopy(stmt)
             setattr(written, next(k for k, v in vars(stmt).items() if v is enzyme), named)
-            regulators = {k: [a.to_json() for a in v] for k, v in (row[4:5] or [{}])[0].items()}
             try:
-                example = f": `{statement_text({**written.to_json(), **regulators})}`"
+                example = f": `{statement_text(written.to_json())}`"
             except ValueError:
                 example = f": `{agent_text(named.to_json())}`"
         text = (

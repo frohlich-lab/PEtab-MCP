@@ -17,9 +17,9 @@ network forms them. Each rule keeps its untagged form and gets one variant per d
   catalytic subunit; L's receptor autophosphorylating);
 - a regulator a rate reads by an observable, which no pattern holds, joins the variant's pattern
   and hands ``s`` times the kind its row records (:attr:`mechanisms.Emission.derived`, as
-  :func:`regulation.resign` signed it): ``inhibited_by`` flips it. A chain folded into one rate
-  reads so each driver its rate reads (:attr:`mechanisms.Emission.implied`); an input it takes as
-  a reactant is a catalyst of the rule. ``modulated_by`` claims no direction, so its variant
+  :func:`regulation.resign` signed it): ``inhibited_by`` flips it. Those are the drivers a chain
+  folded into one rate reads (:attr:`mechanisms.Emission.implied`); an input it takes as a
+  reactant is a catalyst of the rule. ``modulated_by`` claims no direction, so its variant
   exists only where any effect counts (``unsigned``).
 
 Which tagged species and reactions exist is then what BioNetGen's matching allows, never a

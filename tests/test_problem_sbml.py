@@ -7,9 +7,11 @@ import libsbml
 import pytest
 import sympy
 from indra.statements import (
+    Activation,
     Agent,
     BoundCondition,
     Dephosphorylation,
+    Inhibition,
     ModCondition,
     Phosphorylation,
     Translocation,
@@ -197,24 +199,24 @@ def test_a_rate_may_switch_with_piecewise():
         },
         library,
     )
-    library[("PopulationTransition", "while_dosed")] = M.written(
+    library[("Activation+PopulationTransition", "while_dosed")] = M.written(
         {
-            "statement_type": "PopulationTransition",
+            "statement_type": "Activation+PopulationTransition",
             "policy": "while_dosed",
             "based_on": "mass_action",
-            "rate": "k*piecewise(1, modulated_by > 0, 0)",
+            "rate": "k*piecewise(1, subj > 0, 0)",
             "parameters": ["k"],
         },
         library,
     )
     rows = [
         (_TRANSITION, "stepped", "r1"),
-        (PopulationTransition(Agent("A"), Agent("B")), "while_dosed", "r2", None,
-         {"modulated_by": [Agent("D")]}),
+        (Activation(Agent("D"), Agent("A")), "while_dosed", "d", None, "d+r2"),
+        (PopulationTransition(Agent("A"), Agent("B")), "while_dosed", "r2", None, "d+r2"),
     ]
     antimony, _ = PS.to_antimony(rows, {}, library)
     sbml = SbmlModel.from_antimony(antimony).sbml_model
-    for rate in ("r1_rate", "r2_rate"):
+    for rate in ("r1_rate", "d_r2_rate"):
         math = sbml.getAssignmentRuleByVariable(rate).getMath()
         assert "piecewise" in libsbml.formulaToL3String(math), rate
 
@@ -222,7 +224,7 @@ def test_a_rate_may_switch_with_piecewise():
 def test_a_piecewise_condition_must_compare():
     """A condition that is no comparison, or a comparison outside `piecewise`, is refused with how
     to write one, rather than read as sympy's truth value of a symbol."""
-    for rate in ("k*piecewise(1, modulated_by, 0)", "k*(time < t_1)"):
+    for rate in ("k*piecewise(1, source, 0)", "k*(time < t_1)"):
         with pytest.raises(M.MechanismError, match="compare only in a piecewise condition"):
             M.written(
                 {
@@ -878,17 +880,17 @@ def _odes(antimony: str) -> dict[str, sympy.Expr]:
     return {k: sympy.simplify(v) for k, v in odes.items() if sympy.simplify(v) != 0}
 
 
-def test_a_stated_inhibitor_builds_the_modifier_odes():
-    """PEtab-MCP#122: fiedler's sorafenib factor, its statement now "RAF phosphorylates MEK,
-    inhibited by sorafenib", builds the ODEs main's modifier route built for the row that named
+def test_an_inhibitor_joined_to_its_row_builds_the_modifier_odes():
+    """PEtab-MCP#122: fiedler's sorafenib factor, now "sorafenib inhibits RAF" joined to "RAF
+    phosphorylates MEK", builds the ODEs main's modifier route built for the row that named
     sorafenib only in its modifier (cdc68cc): `k3*K_2/(K_2 + sorafenib)` times RAF{pS338} and MEK,
-    sorafenib held to its condition."""
+    sorafenib held to its condition. RAF, folded out of the rule, is read in the rate."""
     library = dict(M.REGISTRY)
-    library[("Phosphorylation", "divisive_inhibition")] = M.written(
+    library[("Inhibition+Phosphorylation", "divisive_inhibition")] = M.written(
         {
-            "statement_type": "Phosphorylation",
+            "statement_type": "Inhibition+Phosphorylation",
             "policy": "divisive_inhibition",
-            "rate": "k*Ki/(Ki + inhibited_by)",
+            "rate": "k*enz*Ki/(Ki + subj)",
             "parameters": ["k", "Ki"],
         },
         library,
@@ -896,13 +898,10 @@ def test_a_stated_inhibitor_builds_the_modifier_odes():
     raf = Agent("RAF", mods=[ModCondition("phosphorylation", "S", "338")])
     rows = [
         (Phosphorylation(None, Agent("RAF"), "S", "338"), "basal", "r1", {"k": "k1"}),
-        (
-            Phosphorylation(raf, Agent("MEK"), "S", "217"),
-            "divisive_inhibition",
-            "r3",
-            {"k": "k3", "Ki": "K_2"},
-            {"inhibited_by": [Agent("sorafenib")]},
-        ),
+        (Inhibition(Agent("sorafenib"), Agent("RAF"), "kinase"), "divisive_inhibition", "s",
+         {"k": "k3", "Ki": "K_2"}, "s+r3"),
+        (Phosphorylation(raf, Agent("MEK"), "S", "217"), "divisive_inhibition", "r3",
+         {"k": "k3", "Ki": "K_2"}, "s+r3"),
     ]
     antimony, _ = PS.to_antimony(
         rows, {"sorafenib": Agent("sorafenib")}, library, targets=frozenset({"sorafenib"})
@@ -926,28 +925,29 @@ def test_a_stated_inhibitor_builds_the_modifier_odes():
 @pytest.mark.parametrize(
     "rate",
     [
-        "k*Ki/(Ki + {kind}_by)",  # upgraded from modulated, reversed from activated
-        "(k + Ki*{kind}_by)/(1 + {kind}_by)",  # downgraded from inhibited or activated
+        "k*Ki/(Ki + subj)",  # inhibited, so reversed from activated
+        "(k + Ki*subj)/(1 + subj)",  # signed neither way
     ],
 )
 def test_the_kind_a_rate_records_leaves_the_odes_as_they_are(rate):
-    """Recording a regulator as the kind its rate shows reads the model, never changes it: the
-    row builds the same ODEs whichever kind it states."""
+    """Recording an input as the kind its rate shows reads the model, never changes it: the chain
+    builds the same ODEs whichever kind its row implies."""
     library = dict(M.REGISTRY)
-    kinds = ("inhibited", "activated", "modulated")
-    for kind in kinds:
-        library[("PopulationTransition", kind)] = M.written(
-            {"statement_type": "PopulationTransition", "policy": kind, "based_on": "mass_action",
-             "rate": rate.format(kind=kind), "parameters": ["k", "Ki"]},
+    for cls in (Inhibition, Activation):
+        stype = f"{cls.__name__}+PopulationTransition"
+        library[(stype, "fold")] = M.written(
+            {"statement_type": stype, "policy": "fold", "based_on": "mass_action", "rate": rate,
+             "parameters": ["k", "Ki"]},
             library,
         )
     odes = [
         _odes(PS.to_antimony(
-            [(_TRANSITION, kind, "r1", None, {f"{kind}_by": [Agent("drug")]})], {}, library
+            [(cls(Agent("drug"), Agent("naive")), "fold", "d", None, "d+r1"),
+             (_TRANSITION, "fold", "r1", None, "d+r1")], {}, library
         )[0])
-        for kind in kinds
+        for cls in (Inhibition, Activation)
     ]
-    assert odes[0] == odes[1] == odes[2]
+    assert odes[0] == odes[1]
 
 
 def test_a_written_rate_leaves_no_unread_rules():

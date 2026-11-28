@@ -1243,14 +1243,7 @@ def statements_to_antimony(
     from indra.statements.validate import InvalidStatement, assert_valid_statement_semantics
 
     from . import mechanisms, problem_sbml, regulation
-    from .statements import (
-        agent_problems,
-        indra_part,
-        problems,
-        regulators,
-        ungrounded,
-        with_defaults,
-    )
+    from .statements import agent_problems, problems, ungrounded, with_defaults
 
     definitions = dict(session.mechanisms)
     for definition in written or []:
@@ -1313,14 +1306,14 @@ def statements_to_antimony(
         )
     for row in rows:
         row["statement"] = with_defaults(row["statement"])
-    stmts = stmts_from_json([indra_part(row["statement"]) for row in rows])
+    stmts = stmts_from_json([row["statement"] for row in rows])
     # INDRA drops a statement it cannot read with only a logged warning; refuse instead, naming
     # each one: a bare count of unread entries leaves the caller probing the schema call by call.
     if len(stmts) != len(rows):
         unread = [
             f"`{row['prefix']}` ({json.dumps(row['statement'])[:160]})"
             for row in rows
-            if not stmts_from_json([indra_part(row["statement"])])
+            if not stmts_from_json([row["statement"]])
         ]
         raise OperationError(
             f"make_changes: {len(rows) - len(stmts)} of {len(rows)} `statements` entries are "
@@ -1357,7 +1350,6 @@ def statements_to_antimony(
                 row["policy"],
                 row["prefix"],
                 row.get("parameters"),
-                regulators(row["statement"]),
                 row.get("joint"),
             )
             for stmt, row in zip(stmts, rows)
@@ -1461,9 +1453,7 @@ def bound_rows(
     from .statements import JOIN
 
     rows = [
-        notation.parse(row, groundings) if isinstance(row, str)
-        # What `get_model` shows a row's rate records is the server's, not the row's.
-        else {k: v for k, v in dict(row).items() if k != "derived"}
+        notation.parse(row, groundings) if isinstance(row, str) else dict(row)
         for row in rows
     ]
     prefixes = [row["prefix"] for row in rows]
@@ -1581,8 +1571,7 @@ def _statements_base(session, rebuilt: bool) -> dict | None:
 def refuse_reversed_chains(record: dict) -> None:
     """Refuse a row whose rate moves against a regulator the rows folded into it imply
     (:attr:`mechanisms.Emission.implied`): that sign is the folded rows' statements', which the
-    rate law keeps. A direction the rate cannot show stays ``modulated by``, said as a stated
-    regulator's is."""
+    rate law keeps. A direction the rate cannot show stays ``modulated by``."""
     from .statements import REGULATORS
 
     opposite = {"inhibited_by": "activated_by", "activated_by": "inhibited_by"}
@@ -1597,14 +1586,15 @@ def refuse_reversed_chains(record: dict) -> None:
                     f"rate implies `{REGULATORS[kind]} {agent}`, but its rate never "
                     f"{'falls' if kind == 'inhibited_by' else 'rises'} as {agent} rises. A "
                     "chain's signs hold in the rate law it folds into: rewrite the rate, reading "
-                    "an input that lowers it (`k/(1 + subj_0/K)`), which a reactant would raise"
+                    "an input that lowers it (`k/(1 + subj_0/K)`, in a scheme `amount(subj_0)`), "
+                    "which a reactant would raise"
                 )
 
 
 def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -> str | None:
-    """What ``record``'s rows' rates record otherwise than their statements state, for the rows the
+    """What ``record``'s rows' rates record otherwise than their chains imply, for the rows the
     edit touched: each new or changed since ``base`` (the record the edit started from), or whose
-    recorded kinds changed (a bound did it), back to what was stated too. A row with no one net
+    recorded kinds changed (a bound did it), back to what was implied too. A row with no one net
     rate says why; the rows ``unsigned`` (built before their net rate was kept) say they kept the
     kinds they had; the rows the check ``failed`` on (a bug of the server's) say so, never as a
     reason to change their mechanism. A row whose rate law can go negative or pass a pole says
@@ -1620,11 +1610,10 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
             return agent["name"]
 
     def said(row: dict, name: str) -> tuple[str, str]:
-        """The kind and agent of regulator ``name`` (``inhibited_by_1``): stated, or implied by
-        the rows a chain folds into ``row``'s rate."""
+        """The kind and agent of regulator ``name`` (``inhibited_by_1``) the rows a chain folds
+        into ``row``'s rate imply."""
         stated, _, position = name.rpartition("_")
-        implied = (row.get("emission") or {}).get("implied") or {}
-        return stated, text((row["statement"].get(stated) or implied[stated])[int(position)])
+        return stated, text(((row.get("emission") or {}).get("implied") or {})[stated][int(position)])
 
     before = {row["prefix"]: row for row in (base or {}).get("rows", [])}
     now = {row["prefix"]: row for row in record.get("rows", [])}
@@ -1652,8 +1641,7 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
             and bound_before.get(JOIN.join(joint)) == bound.get(JOIN.join(joint))
         )
         was = (old.get("emission") or {}).get("derived") or {} if same else {}
-        folded = emission.get("folded")
-        how = f"folding `{'`, `'.join(folded)}` into its rate implies" if folded else "you stated"
+        how = f"folding `{'`, `'.join(emission.get('folded') or ())}` into its rate implies"
         if not same:
             for name, steps in (rate.get("consumes") or {}).items():
                 stated, agent = said(row, name)
@@ -1699,7 +1687,7 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
         for (stated, agent, steps), prefixes in taking.items()
     ]
     parts += [
-        f"`{', '.join(prefixes)}`: `{REGULATORS[stated]} {agent}` reads as {how} it again"
+        f"`{', '.join(prefixes)}`: its rate shows `{REGULATORS[stated]} {agent}` again, as {how} it"
         for (how, stated, agent), prefixes in restored.items()
     ]
     if broken:
@@ -1722,8 +1710,8 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
            "reaction" if split else "")
         + ("; a rate law that can go negative is one to rewrite (`k/(1 + X/K)`, not "
            "`k*(1 - X)`)" if negative else "")
-        + ". The statements stay as you wrote them; the model as text marks each regulator with "
-        "the kind its rate shows (`(inhibits, from its rate)`)." if changed or negative else ""
+        + ". The statements stay as you wrote them; the model as text marks each binding's input "
+        "with the kind its rate shows (`(inhibited, from its rate)`)." if changed or negative else ""
     )
     return "; ".join(parts) + "." + advice
 

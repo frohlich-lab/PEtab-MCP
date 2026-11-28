@@ -119,7 +119,8 @@ _SKILLS_INSTRUCTION = (
 #: Appended where the `statements` route is offered, with the skill only it registers.
 _STATEMENTS_SKILL_INSTRUCTION = (
     " Before your first `statements` call, read `get_skill('statements-grammar')`: a row and its "
-    "binding, a condition input, regulators, a `rate` beside a `scheme`, and `seeds` beside "
+    "binding, a condition input, a chain of rows in one rate law, a `rate` beside a `scheme`, "
+    "and `seeds` beside "
     "`set_amount`, by example."
 )
 
@@ -220,19 +221,12 @@ class StatementRow(BaseModel):
     statement: dict[str, Any] = Field(
         description="the assertion as an INDRA statement's JSON: its `type` and agents, e.g. "
         "{type: 'Phosphorylation', enz: {name: 'A'}, sub: {name: 'B'}, residue: 'S', "
-        "position: '10'}; and the agents that regulate its rate without taking part, each a list: "
-        "`inhibited_by`, `activated_by`, `modulated_by` ('..., inhibited by C' in the notation). "
-        "Each is recorded as the kind its rate shows, which the result reports where it differs."
+        "position: '10'}. What regulates a reaction is a row of its own joined to it by one "
+        "binding (`bindings={'x+r1': ...}`)."
     )
     prefix: str = Field(
         description="names this row's parameters and rules ('<prefix>_kcat'), and keys its "
         "binding; unique per row."
-    )
-    derived: dict[str, str] | None = Field(
-        default=None,
-        description="ignored: what `get_model` shows a row's rate records for its regulators, by "
-        "the kind stated and position ({'inhibited_by_0': 'activated_by'}), so a row it shows "
-        "reads back as it was.",
     )
     # Not in the schema, and refused when given (operations.carried_binding): a row's binding is
     # apart from it. Taken here rather than forbidden so the refusal says how the row splits and
@@ -309,30 +303,26 @@ class MechanismDef(BaseModel):
         "name (the binding site for it): `enz(sub=None) + sub(enz=None, mod='off') >> "
         "enz(sub=1) % sub(enz=1, mod='off') @ kf`. `list_mechanisms` shows every library entry "
         "this way, with the `parameters` it declares: start from one. A rate is an expression "
-        "over your `parameters`, `amount(<pattern>)`, `amount(inhibited_by)` (a regulator the "
-        "statement states, checked on the row's net rate as the model builds it: its "
-        "intermediates at steady state, its products absent; one acting only on a step that rate "
-        "cannot see, a product's degradation, goes on that step's own row), `time` and "
-        "exp/log/sqrt. A molecule is a role; by its name, a "
-        "partner the statement writes a role bound or not bound to (`C` of `E{~C}`); or, by its "
-        "kind, a regulator the statement states, with binding sites only, each named after the "
-        "partner it binds: a drug that sequesters the enzyme is `enz(inhibited_by=None) + "
-        "inhibited_by(enz=None) | enz(inhibited_by=1) % inhibited_by(enz=1)`, the catalytic step "
-        "on `enz(inhibited_by=None)`, and other rows read the complex as `E{!X}`. A mechanism "
-        "reads no agent its statement does not name. Give `scheme` or `rate`, not both.",
+        "over your `parameters`, `amount(<pattern>)`, `time` and exp/log/sqrt. A molecule is a "
+        "role, or by its name a partner the statement writes a role bound or not bound to (`C` of "
+        "`E{~C}`). A joint scheme (`statement_type` `Inhibition+Phosphorylation`) folds a row it "
+        "writes no step for, its subject read by role as an amount (`amount(subj_0)`) or bound "
+        "(a drug sequestering the enzyme: `enz_1(subj_0=None) + subj_0(enz_1=None) | "
+        "enz_1(subj_0=1) % subj_0(enz_1=1)`, the catalytic step on `enz_1(subj_0=None)`). A "
+        "mechanism reads no agent its statements do not name. Give `scheme` or `rate`, not both.",
     )
     rate: str | None = Field(
         default=None,
         description="(instead of `scheme`) the rate COEFFICIENT, over the statement type's role "
-        "names (each the amount of that agent: `enz`, `sub`, `subj`, `source`, ...), the "
-        "regulators the statement states (`inhibited_by`, `activated_by`, `modulated_by`; "
-        "`inhibited_by_1` by position where it states several), your `parameters`, `time`, "
+        "names (each the amount of that agent: `enz`, `sub`, `subj`, `source`, ...; `subj_0` by "
+        "statement position in a joint rate), your `parameters`, `time`, "
         "exp/log/sqrt and `piecewise(value, condition, ..., otherwise)` (`piecewise(k_0, time < "
         "t_1, k_1)`). It is multiplied by every reactant's amount, catalysts included, so a rate "
         "that stays non-negative cannot drive an amount negative; a constant `k` alone is mass "
-        "action. Each regulator is recorded as the kind the row's net rate shows for every value "
-        "of its names (sympy, within the parameters' bounds): inhibited where it never rises, "
-        "activated where it never falls, else modulated; one it does not change with is refused."
+        "action. Each input a joint rate implies is recorded as the kind the row's net rate shows "
+        "for every value of its names (sympy, within the parameters' bounds): inhibited where it "
+        "never rises, activated where it never falls, else modulated; one it does not change with "
+        "is refused, and one moving against the chain's sign too."
     )
     parameters: list[str] = Field(
         default_factory=list,
@@ -1444,18 +1434,13 @@ _HELD_INPUTS = _SET_SPECIES + " Each of `describe_problem`'s `inputs` follows it
 _MAKE_CHANGES_CONSTRAINTS = (
     "This session holds CONSTRAINTS (`list_constraints`): claims every model must make. A change whose model breaks one is refused, naming each it breaks and why "
     "(`error_cause: constraint_violated`), and NOTHING is applied; a parameter change is checked "
-    "too, since a bound can turn a regulator. One ending `, directly` needs one row to claim it: "
-    "its reaction, driven the stated way by the constraint's subject as its catalyst or as a "
-    "regulator of the kind its rate records (state a regulator on the row it acts on, `..., "
-    "inhibited by X`). One ending `, indirectly` needs the network your rows expand to to carry "
+    "too, since a bound can turn a regulator. Each needs the network your rows expand to to carry "
     "the subject's change to its object with the stated sign, traced through each reaction: a "
     "catalyst, a regulator as its rate records it, a substrate or a partner hands the change on "
     "to what the reaction makes or changes, and a competitor or an antagonist that takes a "
-    "molecule away lowers what that molecule goes on to make. `not ..., directly` forbids a row "
-    "that claims it, and `X does not affect Y` any claim (`directly`) or traced change "
-    "(`indirectly`) from X to Y. `activates` and "
-    "`inhibits` are about the forms the constraints declare active. Agents are matched by name: use "
-    "the constraints' names."
+    "molecule away lowers what that molecule goes on to make. `X does not affect Y` forbids any "
+    "traced change from X to Y. `activates` and `inhibits` are about the forms the constraints "
+    "declare active. Agents are matched by name: use the constraints' names."
 )
 
 
@@ -1509,25 +1494,19 @@ def _make_changes_statements_doc(bound: bool = True, held: dict[str, Any] | None
         "none fits, WRITE one in `mechanisms`, either as a `scheme` (its own rules, written like "
         "those, declaring their constants in `parameters`) or as a `rate` on an existing entry's "
         "reaction; it stays in the library for the rest of the run. A rate reads only the agents "
-        "its row's statement names, so an agent that changes a reaction's rate without taking "
-        "part is stated as its regulator: `r1: E phosphorylates S at T20, inhibited by C` claims "
-        "C slows that reaction, and its binding's mechanism (`'r1': 'inhibited Ki=K_C'`) reads C "
-        "as `inhibited_by` (`activated_by` speeds it, `modulated_by` claims no direction), or a "
-        "scheme's rules bind it as the molecule `inhibited_by`. Each is "
-        "recorded as the kind its rate shows within its parameters' bounds, again whenever a row "
-        "or a bound changes: where that differs from the statement, the result says so and "
-        "`get_model` marks it `(inhibits, from its rate)`. The rate must read every regulator its "
-        "statement states, and change with each. A binding's parameters share a rate constant "
+        "its rows' statements name. A binding's parameters share a rate constant "
         "with other rows (`kf=k_on` on each), or with a parameter the problem ships, or fix it to "
         "a number (`kf=0.5`). One binding keyed by prefixes joined by `+` "
-        "(`bindings={'r1+r2': 'cascade'}`) builds one mechanism over rows that link up, each still "
-        "one claim its rules make, unless it drives a row joined after it: `r1: RAF phosphorylates "
-        "MEK` and `r2: MEK phosphorylates ERK` coarse-grain into one rate law of ERK's "
-        "phosphorylation reading RAF (a `rate`, its `statement_type` "
-        "`Phosphorylation+Phosphorylation`): ERK a reactant, MEK folded away (read in the rate or "
-        "not), RAF in the rate or a reactant, never against the way the chain signs it; a "
-        "`scheme` makes every step. Joined rows state no regulator: `sorafenib inhibits "
-        "RAF` is a row of the chain. "
+        "(`bindings={'r1+r2': 'cascade'}`) folds rows that link up into one rate law of the row "
+        "joined last: `r1: RAF phosphorylates MEK` and `r2: MEK phosphorylates ERK` (a `rate`, "
+        "its `statement_type` `Phosphorylation+Phosphorylation`): ERK a reactant, MEK folded "
+        "away (read in the rate or not), RAF in the rate or a reactant. An activation or "
+        "inhibition is read as an input (`x: C inhibits E` joined to `r1: E phosphorylates S`: C "
+        "slows it); any other row feeding what the last takes composes into its reaction (`A -> "
+        "B` and `B -> C` into `A -> C`), and nothing else may need the form it folds away. Each "
+        "input is recorded as the kind the rate shows within its parameters' bounds, again "
+        "whenever a row or a bound changes, and one moving against the chain's sign is refused; "
+        "a `scheme` folds the rows it writes no step for. "
         + (
             "The species the observables read are bound by the problem's entity map: name agents "
             "as it does. " + _HELD_INPUTS + " "
@@ -1680,11 +1659,7 @@ def _statements_text(session, version: int | None) -> str:
         )
     for row in record["rows"]:
         bare = {"prefix": row["prefix"], "statement": row["statement"]}
-        derived = (row.get("emission") or {}).get("derived")
-        lines.append(
-            notation.render(bare, derived)
-            or json.dumps(bare | ({"derived": derived} if derived else {}))
-        )
+        lines.append(notation.render(bare) or json.dumps(bare))
     from .statements import JOIN, REGULATORS
 
     kinds = {row["prefix"]: row["statement"].get("type") for row in record["rows"]}
@@ -1758,8 +1733,7 @@ def _register_model_tools(
             its header lists, which a row's binding binds as `kf=...` (`bindings={'r1': 'two_step
             kf=k_on'}`). A scheme reads no agent its row's statement does not name: a molecule
             other than a role is a partner the statement writes a role bound or not bound to (`C`
-            of `enz{~C}`) or a regulator the statement states, which `amount(inhibited_by)` reads
-            and the rules bind as the molecule `inhibited_by`.
+            of `enz{~C}`).
             """
             return _mechanisms_text(route().session, statement_types)
 
@@ -3059,10 +3033,10 @@ def _register_constraint_tools(
 
     @mcp.tool(annotations=_READ_ONLY)
     def list_constraints() -> dict[str, Any]:
-        """The session's CONSTRAINTS, the claims every model must make, as written (`, directly`: one
-        row claims it; `, indirectly`: the network your rows expand to carries it, traced from its
-        subject), each with what makes it hold on the current model: the `rows` that claim it, or
-        whose reactions carry the traced change onto its object; or `why` it does not.
+        """The session's CONSTRAINTS, the claims every model must make, as written, each traced from
+        its subject through the network your rows expand to, with what makes it hold on the current
+        model: the `rows` whose reactions carry the traced change onto its object; or `why` it does
+        not.
         `active_forms` are the forms `activates` and `inhibits` are about; `updates` says whether
         `set_constraints` may change them (`any`) or not (`off`)."""
         session = route().session
@@ -3085,14 +3059,14 @@ def _register_constraint_tools(
     @mcp.tool(annotations=_RESTORE_ANNOTATIONS)
     def set_constraints(constraints: list[str], rationale: str) -> dict[str, Any]:
         """Replace the session's CONSTRAINTS, the claims every model must make, with a whole new
-        set, each a line as `list_constraints` lists them (`c1: EPO increases SOCS3, indirectly`,
-        `c2: not EPO phosphorylates STAT5, directly`, `a1: STAT5{pY694} is active`). Every change
+        set, each a line as `list_constraints` lists them (`c1: EPO increases SOCS3`,
+        `c2: STAT5 does not affect EPO`, `a1: STAT5{pY694} is active`). Every change
         from here on is checked against them. A stored version they break is flagged in
         `list_versions`, can no longer be restored, and no longer counts as the best. The result
         says whether the update loosened or tightened the claims, and which versions break it,
         HEAD included; the next change must build a model that makes them. A version is checked
         against a constraint it was not committed under by tracing its model, which takes seconds
-        to a minute for each version and indirect constraint. `rationale` says why, and is logged
+        to a minute for each version and constraint. `rationale` says why, and is logged
         with the update."""
         ctx = route()
         session = ctx.session
@@ -3274,8 +3248,8 @@ def create_server(
     statements; omit it and the text routes are offered alone. A server never offers both.
 
     ``constraints`` is a file of causal claims every model must make (:mod:`constraints`), each
-    ending ``, directly`` or ``, indirectly``: ``make_changes`` refuses a model that breaks one,
-    naming it. It needs ``entity_map``. A file that does not read is refused here. ``constraint_updates``
+    traced through the network the rows expand to: ``make_changes`` refuses a model that breaks
+    one, naming it. It needs ``entity_map``. A file that does not read is refused here. ``constraint_updates``
     (``off`` by default) set to ``any`` registers ``set_constraints``, for whoever drives the
     session to replace them; it needs ``constraints`` (a file holding none starts with none).
 
