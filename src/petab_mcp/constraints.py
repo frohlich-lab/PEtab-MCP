@@ -440,23 +440,32 @@ class _Step:
 
 
 def steps(record: dict | None) -> list[_Step]:
-    """The reactions ``record``'s rows (a statements record) claim, regulators as recorded."""
+    """The reactions ``record``'s rows (a statements record) claim, regulators as recorded. A
+    chain folded into one rate (:attr:`mechanisms.Emission.folded`) claims its last row's reaction
+    alone, driven by what its rate implies: its other rows' steps, and its last row's catalyst, are
+    folded away."""
     from indra.statements import SelfModification
 
-    from .statements import regulators
+    from .statements import row_regulators
 
+    rows = (record or {}).get("rows", [])
+    folded = {p for row in rows for p in ((row.get("emission") or {}).get("folded") or ())}
     out = []
-    for row in (record or {}).get("rows", []):
+    for row in rows:
         stmt = _stmt(row["statement"])
-        if stmt is None:
+        if stmt is None or row["prefix"] in folded:
             continue
-        derived = (row.get("emission") or {}).get("derived") or {}
+        emission = row.get("emission") or {}
+        derived = emission.get("derived") or {}
         reactants, products = _reaction(stmt)
         # An enzyme modifying itself catalyses no other molecule: it drives its row as its
         # reactant (read as a catalyst, a complex holding a modified one "made" more of the rest).
-        catalyst = None if isinstance(stmt, SelfModification) else _subject(stmt)
+        catalyst = (
+            None if isinstance(stmt, SelfModification) or emission.get("folded")
+            else _subject(stmt)
+        )
         drivers = [(catalyst, 1, "catalyst")] if catalyst is not None else []
-        for kind, given in regulators(row["statement"]).items():
+        for kind, given in row_regulators(row).items():
             for i, agent in enumerate(given):
                 drivers.append((agent, _SIGN[derived.get(f"{kind}_{i}", kind)], "regulator"))
         drivers += [(r, 1, "reactant") for r in reactants]
@@ -788,7 +797,8 @@ def _why_direct(c: Constraint, claimed: list[_Step]) -> str:
     return (
         f"rows {names} change {what}, and none has {_text(c.subject)} drive it: state it on "
         f"the row it acts on, as its catalyst or a regulator (`..., inhibited by "
-        f"{_text(c.subject)}`, `activated by`)"
+        f"{_text(c.subject)}`, `activated by`), or as a row of a chain that row's rate folds in "
+        "and reads"
     )
 
 

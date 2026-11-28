@@ -2,11 +2,9 @@
 name: statements-grammar
 route: statements
 description: >-
-  Read before your first `statements` call. By example: a row and its binding, each verb and tag,
-  a condition input read in a binding or seeded at its id, regulators stated and read, the
-  mechanism library's rules, a `rate` beside a `scheme` (where `amount()` is required or refused,
-  and what multiplies the rate), a scheme's bonds and sites, a site the writer and the reader name
-  alike, and each edit.
+  Read before your first `statements` call: rows and bindings, verbs and tags, condition
+  inputs, regulators, the mechanism library, `rate` and `scheme`, bonds and sites, joint
+  bindings, edits.
 ---
 
 # Writing rows and bindings
@@ -46,7 +44,7 @@ the enzyme, name its state: `E{p} phosphorylates B`.
 
 ## A condition input is read in a binding, or is the agent seeded at its id
 
-Read it as a parameter in the binding of each row it drives:
+Read it as a parameter in each binding it drives:
 
     statements=["r1: B is phosphorylated at S10"], bindings={"r1": 'basal k="k0*dose"'}
 
@@ -58,10 +56,10 @@ Or seed an agent at the input's id alone, which makes that agent the input; rows
 Every period sets `A`, and the rows change it as any other species: one that only catalyses with it
 leaves it as set. A binding reads parameters only: beside this seed, `k="k0*dose"` is refused.
 
-The binding and the seed at the id follow every period's value. A seed's amount that reads the
-input (`2*dose`) takes the first period's value alone, the pre-equilibration one where there is
-one. An agent `dose` with no seed at its id (`dose phosphorylates B`) is a molecule of its own,
-which the condition table never sets.
+The binding and the seed at the id follow every period's value; a seed's amount that reads the
+input (`2*dose`) takes the first period's alone, the pre-equilibration one if any. An agent `dose`
+with no seed at its id (`dose phosphorylates B`) is a molecule of its own, which the condition
+table never sets.
 
 ## Regulators: stated in the row, read by its rate
 
@@ -70,13 +68,11 @@ which the condition table never sets.
 A row's mechanism reads only the regulators the row states, and must read every one it states:
 `inhibited by C` in the row and `inhibited_by` in the rate or scheme, or neither. No library entry
 reads one. Several of one kind are one clause, in JSON a list, `"inhibited_by": [{"name": "C"},
-{"name": "D"}]`, which a rate reads by position, `inhibited_by_0` and `inhibited_by_1`. Never
-split the row into one per regulator.
+{"name": "D"}]`, read by position, `inhibited_by_0`, `inhibited_by_1`. Never split the row.
 
 ## The mechanism library
 
-A policy is one statement type's: `list_mechanisms` lists each type's roles, the names a rate
-reads its agents by, and its entries with the parameters each binds.
+`list_mechanisms` lists each statement type's roles and entries, with their parameters.
 
 - `based_on` names an entry of the mechanism's own `statement_type`.
 - A `rate` re-rates exactly one irreversible reaction: `indra_two_step` builds three, so a rate
@@ -94,8 +90,7 @@ reads its agents by, and its entries with the parameters each binds.
 | `amount()` | refused | required |
 | `piecewise` | allowed | refused |
 
-The same inhibited Michaelis-Menten step for `r1: E phosphorylates S at T20, inhibited by C`, each
-way:
+One inhibited Michaelis-Menten step for `r1: E phosphorylates S at T20, inhibited by C`, both ways:
 
     {"statement_type": "Phosphorylation", "policy": "mm", "based_on": "indra_default",
      "parameters": ["kcat", "Km", "Ki"], "rate": "kcat/(Km + sub)/(1 + inhibited_by/Ki)"}
@@ -109,6 +104,13 @@ constant `k` alone is mass action.
 In a scheme a bond number joins exactly two sites, `A(b=1) % B(a=1)`; a site it adds is written in
 every state it takes, its start state first; `mod=` is a modification's own site; a regulator is
 read in every rule it acts on.
+
+## Joint bindings
+
+`r1: RAF phosphorylates MEK`, `r2: MEK phosphorylates ERK`, `bindings={"r1+r2": "c"}`: one
+`Phosphorylation+Phosphorylation` mechanism over rows that link up. A `rate` re-rates r2's
+reaction, MEK folded away, RAF in the rate or reactants; a `scheme` makes every claim. A role both
+fill alike is bare; sites `mod_0`, `mod_1`. Joined rows state no regulator.
 
 ## A site is the one its statement names
 

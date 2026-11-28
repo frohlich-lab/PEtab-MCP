@@ -138,6 +138,11 @@ REGULATORS = {"inhibited_by": "inhibited by", "activated_by": "activated by",
 #: The name a mechanism's rate reads a regulator by: its kind, and its position where the statement
 #: states several of that kind (``inhibited_by_1``), as a list role is read.
 REGULATOR_NAME = re.compile(rf"(?:{'|'.join(REGULATORS)})(?:_\d+)?")
+#: What a joint binding joins its rows' prefixes by, and a joint mechanism its statement types, in
+#: the same order (``bindings={"r1+r2": ...}`` for a ``Phosphorylation+Phosphorylation``): one
+#: mechanism over statements that link up, each row still one claim, a causal chain coarse-grained
+#: into one rate law (``RAF phosphorylates MEK`` and ``MEK phosphorylates ERK``, RAF read in ERK's).
+JOIN = "+"
 #: Fields INDRA's JSON writes for every statement type, besides the type's own.
 _COMMON = ("type", "id", "evidence", "belief", "supports", "supported_by", "matches_hash", "sbo")
 #: The roles holding a list of agents; every other role holds one.
@@ -282,6 +287,16 @@ def regulators(statement: dict) -> dict[str, list[Agent]]:
     return {
         kind: [Agent._from_json(a) for a in statement[kind]]
         for kind in REGULATORS if statement.get(kind)
+    }
+
+
+def row_regulators(row: dict) -> dict[str, list[Agent]]:
+    """The regulators a statements record's ``row`` is signed on, by kind: those its statement
+    states, or, for the row a coarse-grained chain ends with, those the rows folded into its rate
+    imply (:attr:`mechanisms.Emission.implied`)."""
+    implied = (row.get("emission") or {}).get("implied") or {}
+    return regulators(row["statement"]) or {
+        kind: [Agent._from_json(a) for a in given] for kind, given in implied.items()
     }
 
 

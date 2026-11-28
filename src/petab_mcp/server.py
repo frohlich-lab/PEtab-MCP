@@ -286,7 +286,14 @@ class MechanismDef(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    statement_type: str = Field(description="the statement type it expresses, e.g. 'Conversion'.")
+    statement_type: str = Field(
+        description="the statement type it expresses, e.g. 'Conversion'; or the types of the rows "
+        "one binding joins (`bindings={'r1+r2': ...}`), in its order, joined by '+' "
+        "('Phosphorylation+Phosphorylation'): it reads a role they fill alike bare (`enz`), any "
+        "by its statement's position (`enz_0`), and each statement's own modification as "
+        "`mod_0`, `mod_1`. Such a `rate` re-rates the reaction of the row joined last, which the "
+        "others drive, its `based_on` an entry of that row's type."
+    )
     policy: str = Field(description="its name, new; a row's binding then names it as its policy.")
     based_on: str = Field(
         default="indra_default",
@@ -355,7 +362,9 @@ class StatementEdit(BaseModel):
     ] = Field(
         description="`add_row` a new row with its `binding`; `replace_row` rewrites the statement "
         "of the row with that row's prefix, keeping its binding unless it gives one; `rebind` "
-        "gives the row of `prefix` a new `binding`, its statement unchanged; `remove_row` by "
+        "gives the row of `prefix` a new `binding`, its statement unchanged, or with `prefix` "
+        "'r1+r2' joins those rows in one binding (an `add_row` it joins needs no binding); a row "
+        "taken out of a joint binding leaves its other rows to rebind; `remove_row` by "
         "`prefix`, with its binding; `set_seed` adds or replaces the seed of that name; "
         "`set_amount`/`set_readout` add or replace one; `remove_seed`/`remove_amount` by `name`. "
         "A readout is never removed: each is one an observable reads."
@@ -1510,7 +1519,15 @@ def _make_changes_statements_doc(bound: bool = True, held: dict[str, Any] | None
         "`get_model` marks it `(inhibits, from its rate)`. The rate must read every regulator its "
         "statement states, and change with each. A binding's parameters share a rate constant "
         "with other rows (`kf=k_on` on each), or with a parameter the problem ships, or fix it to "
-        "a number (`kf=0.5`). "
+        "a number (`kf=0.5`). One binding keyed by prefixes joined by `+` "
+        "(`bindings={'r1+r2': 'cascade'}`) builds one mechanism over rows that link up, each still "
+        "one claim its rules make, unless it drives a row joined after it: `r1: RAF phosphorylates "
+        "MEK` and `r2: MEK phosphorylates ERK` coarse-grain into one rate law of ERK's "
+        "phosphorylation reading RAF (a `rate`, its `statement_type` "
+        "`Phosphorylation+Phosphorylation`): ERK a reactant, MEK folded away (read in the rate or "
+        "not), RAF in the rate or a reactant, never against the way the chain signs it; a "
+        "`scheme` makes every step. Joined rows state no regulator: `sorafenib inhibits "
+        "RAF` is a row of the chain. "
         + (
             "The species the observables read are bound by the problem's entity map: name agents "
             "as it does. " + _HELD_INPUTS + " "
@@ -1563,6 +1580,7 @@ def _mechanisms_text(session, statement_types: list[str] | None) -> str:
     parameters, one line for the types whose entries are the same."""
     from . import mechanisms, schemes
     from .errors import MechanismError
+    from .statements import JOIN
 
     library = dict(mechanisms.REGISTRY)
     for key, definition in session.mechanisms.items():
@@ -1582,8 +1600,12 @@ def _mechanisms_text(session, statement_types: list[str] | None) -> str:
                 text, names = f"({exc})", None
             else:
                 # A written one reading what only its own statement names (`amount(PTEN)` of a
-                # partner), absent from the placeholder: as written, with what it declares.
-                text = definition.get("scheme") or f"({exc})"
+                # partner), absent from the placeholder, or a joint one: as written, with what it
+                # declares.
+                text = definition.get("scheme") or (
+                    f"rate {definition['rate']}" if definition.get("rate") and JOIN in stmt_type
+                    else f"({exc})"
+                )
                 names = sorted(definition.get("parameters") or ())
         written = " (written this run)" if definition is not None else ""
         if statement_types:
@@ -1663,10 +1685,22 @@ def _statements_text(session, version: int | None) -> str:
             notation.render(bare, derived)
             or json.dumps(bare | ({"derived": derived} if derived else {}))
         )
-    for row in record["rows"]:
-        binding = (record.get("bindings") or {}).get(row["prefix"], {})
-        text = notation.render_binding(binding, row["statement"].get("type"), library)
-        lines.append(f"binding {row['prefix']}: {text or json.dumps(binding)}")
+    from .statements import JOIN, REGULATORS
+
+    kinds = {row["prefix"]: row["statement"].get("type") for row in record["rows"]}
+    emissions = {row["prefix"]: row.get("emission") or {} for row in record["rows"]}
+    for key, binding in (record.get("bindings") or {}).items():
+        kind = JOIN.join(str(kinds.get(p)) for p in key.split(JOIN))
+        text = notation.render_binding(binding, kind, library) or json.dumps(binding)
+        # What a chain folded into its last row's rate implies, as the rate signs it.
+        end = emissions.get(key.split(JOIN)[-1], {})
+        folded = [
+            f"{REGULATORS[k]} {a['name']}" + (
+                f" ({REGULATORS[shown].split()[0]}, from its rate)"
+                if (shown := (end.get("derived") or {}).get(f"{k}_{i}")) else "")
+            for k, given in (end.get("implied") or {}).items() for i, a in enumerate(given)
+        ]
+        lines.append(f"binding {key}: {text}" + (f"; {', '.join(folded)}" if folded else ""))
     for seed in record.get("seeds") or []:
         lines.append(f"seed {seed['name']}: {notation.agent_text(seed['agent'])} = "
                      f"{seed['amount']}")

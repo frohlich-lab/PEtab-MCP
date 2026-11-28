@@ -588,6 +588,60 @@ def test_make_changes_traces_an_indirect_constraint(tmp_path):
     assert (c1["ok"], c1["rows"]) == (True, ["conv"])
 
 
+@pytest.mark.parametrize(
+    "verb, rate, claim, ok",
+    [
+        # Read in the rate as the regulator it implies, signed as the chain signs it.
+        ("inhibits", "k/(1 + K*subj_0)", "decreases", True),
+        # Or, rising with it, a reactant, multiplied in by mass action.
+        ("activates", "k", "increases", True),
+        ("activates", "k", "decreases", False),
+    ],
+)
+def test_a_chain_folded_into_a_rate_is_traced_through_it(tmp_path, verb, rate, claim, ok):
+    """S acting on E, which converts A to B, folded into one rate law of that conversion, E folded
+    away: S hands on its tag from the rate or as a reactant, so "S {claim} B" holds as the chain
+    signs it."""
+    mcp = _constrained_server(tmp_path, f"c1: S {claim} B, indirectly\n")
+    out = _call(mcp, "make_changes", {
+        "justification": f"S {verb} E's conversion of A to B",
+        "statements": [f"r1: S {verb} E", "r2: A -> B by E"],
+        "bindings": {"r1+r2": "fold"},
+        "mechanisms": [{"statement_type": f"{'Inhibition' if verb == 'inhibits' else 'Activation'}"
+                        "+Conversion", "policy": "fold", "rate": rate,
+                        "parameters": ["k", "K"] if "K" in rate else ["k"]}],
+    })
+    assert out["applied"] is ok, out
+    if not ok:
+        assert out["error_cause"] == "constraint_violated" and "c1" in out["error"], out
+
+
+@pytest.mark.parametrize(
+    "claim, ok",
+    [
+        # The chain's rate is "inhibited by S", a regulator of B's making.
+        ("S decreases B", True),
+        # E is folded away: no row of the model changes it, so none does directly.
+        ("S decreases E{kinase:on}", False),
+        ("E increases B", False),
+    ],
+)
+def test_a_chain_folded_into_a_rate_claims_its_last_reaction_directly(tmp_path, claim, ok):
+    """A direct constraint rests on the step a chain's rate makes, `A -> B` inhibited by S, never
+    on the steps folded into it."""
+    mcp = _constrained_server(tmp_path, f"c1: {claim}, directly\n")
+    out = _call(mcp, "make_changes", {
+        "justification": "S inhibits E's conversion of A to B",
+        "statements": ["r1: S inhibits E{kinase:on}", "r2: A -> B by E{kinase:on}"],
+        "bindings": {"r1+r2": "fold"},
+        "mechanisms": [{"statement_type": "Inhibition+Conversion", "policy": "fold",
+                        "rate": "k/(1 + K*subj_0)", "parameters": ["k", "K"]}],
+    })
+    assert out["applied"] is ok, out
+    if not ok:
+        assert out["error_cause"] == "constraint_violated" and "c1" in out["error"], out
+
+
 def test_the_agent_reads_the_constraints(tmp_path):
     """`list_constraints` lists them with what makes each hold on the current model, `make_changes`
     says what they do, and the server offers the statements route alone: a model built from

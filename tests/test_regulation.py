@@ -109,6 +109,70 @@ def test_a_regulator_nothing_forms_is_refused_naming_what_to_add():
                _rate("k/(1 + inhibited_by)", "k"))
 
 
+# ------------------------------------------------------------------------------- folded chains
+_SORAFENIB_RAF = {"type": "Inhibition", "subj": {"name": "sorafenib"}, "obj": {"name": "RAF"},
+                  "obj_activity": "kinase"}
+_RAF_MEK = {"type": "Phosphorylation", "enz": {"name": "RAF"}, "sub": {"name": "MEK"},
+            "residue": "S", "position": "218"}
+
+
+@pytest.mark.parametrize(
+    "rate, derived",
+    [
+        ("k/(1 + subj_0/Ki)", {}),
+        # The chain says sorafenib lowers RAF's rate; a rate rising with it is recorded so...
+        ("k*subj_0/(Ki + subj_0)", {"inhibited_by_0": "activated_by"}),
+        # ...as is sorafenib left a reactant, which mass action multiplies in.
+        ("k", {"inhibited_by_0": "activated_by"}),
+    ],
+)
+def test_a_chain_folded_into_a_rate_is_signed_as_the_regulator_it_implies(rate, derived):
+    """"sorafenib inhibits RAF" folded into "RAF phosphorylates MEK" is "inhibited by sorafenib"
+    on the last row, signed on its net rate as a stated regulator is, and only there."""
+    library = _library([{"statement_type": "Inhibition+Phosphorylation", "policy": "fold",
+                         "rate": rate, "parameters": [p for p in ("k", "Ki") if p in rate]}])
+    stmts = stmts_from_json([with_defaults(s) for s in (_SORAFENIB_RAF, _RAF_MEK)])
+    _, (e1, e2) = problem_sbml.to_antimony(
+        [(s, "fold", p, None, None, "r1+r2") for s, p in zip(stmts, ("r1", "r2"))], {}, library
+    )
+    assert (e1.implied, e1.folded, e1.derived, e1.rate) == ({}, (), {}, {})
+    assert [a["name"] for a in e2.implied["inhibited_by"]] == ["sorafenib"]
+    assert e2.folded == ("r1",)
+    assert e2.regulator_molecules == (() if "subj_0" in rate else ("inhibited_by_0",))
+    assert e2.derived == derived and e2.rate["regulators"]["inhibited_by_0"]
+
+
+def test_a_chain_input_nothing_forms_is_refused_pointing_at_the_folded_rows():
+    """The last row states no regulator to leave out: the input is the folded row's."""
+    library = _library([{"statement_type": "Inhibition+Phosphorylation", "policy": "fold",
+                         "rate": "k/(1 + subj_0/Ki)", "parameters": ["k", "Ki"]}])
+    phospho = {"mod_type": "phosphorylation", "residue": "S", "position": "1", "is_modified": True}
+    upstream = _SORAFENIB_RAF | {"subj": {"name": "sorafenib", "mods": [phospho]}}
+    stmts = stmts_from_json([with_defaults(s) for s in (upstream, _RAF_MEK)])
+    with pytest.raises(MechanismError, match=r"row 'r2': its rate reads `inhibited by "
+                       r"sorafenib\{pS1\}`, but nothing in the model forms .* or rewrite the rows "
+                       r"folded into its rate \(r1\)$"):
+        problem_sbml.to_antimony(
+            [(s, "fold", p, None, None, "r1+r2") for s, p in zip(stmts, ("r1", "r2"))], {}, library
+        )
+
+
+def test_an_input_a_chain_takes_as_a_reactant_is_signed_as_the_regulator_it_implies():
+    """RAF left out of the rate of RAF -> MEK -> ERK is a reactant, which mass action multiplies
+    in: the "activated by RAF" the chain implies, shown on ERK's net rate."""
+    library = _library([{"statement_type": "Phosphorylation+Phosphorylation", "policy": "fold",
+                         "rate": "k", "parameters": ["k"]}])
+    mek_erk = {"type": "Phosphorylation", "enz": {"name": "MEK"}, "sub": {"name": "ERK"},
+               "residue": "T", "position": "185"}
+    stmts = stmts_from_json([with_defaults(s) for s in (_RAF_MEK, mek_erk)])
+    _, (_, e2) = problem_sbml.to_antimony(
+        [(s, "fold", p, None, None, "r1+r2") for s, p in zip(stmts, ("r1", "r2"))], {}, library
+    )
+    assert [a["name"] for a in e2.implied["activated_by"]] == ["RAF"]
+    assert e2.regulator_molecules == ("activated_by_0",)
+    assert e2.derived == {} and e2.rate["regulators"]["activated_by_0"]
+
+
 # ------------------------------------------------------------------------------- schemes
 #: Michaelis and Menten's two steps, each rate open to a regulator.
 _TWO_STEPS = (

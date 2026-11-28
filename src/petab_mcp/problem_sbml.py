@@ -922,7 +922,8 @@ def _stateless_catalysts(rows, emissions, constant: set[str]) -> list[str]:
         for other in rows:
             taken = [a for a in _reactants(other[0]) if _n(a.name) == name]
             given = [a for a, effect in _products(other[0]) if effect > 0 and _n(a.name) == name]
-            if other[2] != e.prefix and taken and given:
+            # A row of its own joint binding makes no state apart from it (:mod:`mechanisms`).
+            if other[2] != e.prefix and other[2] not in e.joint and taken and given:
                 writers.append(other[2])
                 forms |= {agent_text(a.to_json()): a for a in taken + given}
         if not writers:

@@ -2221,6 +2221,66 @@ def test_rebind_changes_a_rows_binding_and_leaves_its_statement(tmp_path):
     assert record["bindings"]["back"] == {"policy": "mass_action", "parameters": {"k": "conv_k"}}
 
 
+#: One reversible step making both `conv`'s claim (A to B) and `back`'s (B to A).
+_REVERSIBLE = {"statement_type": "PopulationTransition+PopulationTransition", "policy": "rev",
+               "scheme": "source_0() | target_0() @ kf, kr", "parameters": ["kf", "kr"]}
+
+
+def test_a_joint_binding_builds_one_mechanism_over_its_rows(tmp_path):
+    """`conv+back` binds both rows to one scheme: its constants named after the binding, its key
+    the record's and `get_model`'s, each row still its own claim. A `rebind`, a `replace_row` with
+    a binding or a `remove_row` taking one row out leaves the other unbound, refused; rebinding
+    both splits them, and `rebind` joins them back with a row `add_row` brings in unbound."""
+    mcp = _statements_server(tmp_path)
+
+    def make(**args):
+        return _call(mcp, "make_changes", {"justification": "x", **args})
+
+    out = make(statements=[_CONV, _BACK], bindings={"conv+back": "rev kr=k_back"},
+               mechanisms=[_REVERSIBLE])
+    assert out["applied"] is True, out.get("error")
+    record = _stored_rows(tmp_path, 0)
+    assert record["bindings"] == {"conv+back": {"policy": "rev", "parameters": {"kr": "k_back"}}}
+    assert [r["emission"]["joint"] for r in record["rows"]] == [["conv", "back"]] * 2
+    assert set(record["rows"][1]["emission"]["parameters"]) == {"conv_back_kf", "k_back"}
+    assert "binding conv+back: rev kr=k_back" in _text(mcp, "get_model", {"format": "statements"})
+
+    for edit in ({"op": "rebind", "prefix": "conv", "binding": "mass_action"},
+                 {"op": "replace_row", "row": "conv: A becomes B", "binding": "mass_action"},
+                 {"op": "remove_row", "prefix": "conv"}):
+        out = make(statement_edits=[edit])
+        assert out["error_cause"] == "unbound_row", out
+        assert ("it takes row `back`'s joint binding `conv+back` apart, which leaves `back` "
+                "unbound") in out["error"]
+    out = make(statement_edits=[{"op": "rebind", "prefix": "conv", "binding": "mass_action"},
+                                {"op": "rebind", "prefix": "back", "binding": "mass_action"}])
+    assert out["applied"] is True, out.get("error")
+    assert _stored_rows(tmp_path, 1)["bindings"] == {p: {"policy": "mass_action"} for p in _MASS_ACTION}
+
+    out = make(statement_edits=[{"op": "remove_row", "prefix": "back"},
+                                {"op": "add_row", "row": "back2: B becomes A"},
+                                {"op": "rebind", "prefix": "conv+back2", "binding": "rev"}])
+    assert out["applied"] is True, out.get("error")
+    assert _stored_rows(tmp_path, 2)["bindings"] == {"conv+back2": {"policy": "rev"}}
+
+
+def test_a_joint_binding_names_distinct_rows_each_bound_once(tmp_path):
+    """A row bound alone and joined, a key joining a row twice, and a key naming no row are each
+    refused by name."""
+    mcp = _statements_server(tmp_path)
+
+    def make(bindings):
+        return _call(mcp, "make_changes", {"justification": "x", "statements": [_CONV, _BACK],
+                                           "bindings": bindings, "mechanisms": [_REVERSIBLE]})
+
+    out = make({"conv": "mass_action", "conv+back": "rev"})
+    assert "row `conv` is bound by ['conv', 'conv+back']" in out["error"]
+    out = make({"conv+conv": "rev", "back": "mass_action"})
+    assert "`bindings` 'conv+conv' joins no two distinct rows" in out["error"]
+    out = make({"conv+gone": "rev", "back": "mass_action"})
+    assert out["error_cause"] == "unbound_binding" and "['conv+gone'] name no row" in out["error"]
+
+
 def test_replace_row_rewrites_the_statement_in_place_keeping_its_binding(tmp_path):
     """The claim changes and the maths stays, unless the edit gives a binding too."""
     mcp = _built(tmp_path, [_CONV, _BACK], {"conv": "mass_action", "back": "mass_action k=conv_k"})
@@ -3367,3 +3427,61 @@ def test_the_ops_that_tie_two_minted_initial_values_commit(tmp_path):
     hinted = {frozenset(h["parameters"]) for h in first.get("merge_hints") or []}
     warned = [m for m in res["messages"] if m["message"].startswith(UNHINTED_TIE)]
     assert bool(warned) == (frozenset({"C_init", "D_init"}) not in hinted), warned
+
+
+def test_a_chain_reports_what_its_rate_implies_when_a_folded_row_changes(tmp_path):
+    """`X -> E by C` gives no sign, so C, a reactant of `A -> B by E`'s folded rate, is "modulated
+    by C" read as activated; rewriting the folded row alone, the last row as it was, reports its
+    new input."""
+    mcp = _statements_server(tmp_path)
+    out = _call(mcp, "make_changes", {
+        "justification": "x",
+        "statements": ["r1: X -> E by C", "r2: A -> B by E"],
+        "bindings": {"r1+r2": "fold"},
+        "mechanisms": [{"statement_type": "Conversion+Conversion", "policy": "fold", "rate": "k",
+                        "parameters": ["k"]}],
+    })
+    assert out["applied"] is True, out.get("error")
+    said = " ".join(m["message"] for m in out["messages"])
+    assert ("`r2`: folding `r1` into its rate implies `modulated by C`, and its rate never falls "
+            "as C rises, so it reads as `activated by C`") in said
+    out = _call(mcp, "make_changes", {
+        "justification": "x",
+        "statement_edits": [{"op": "replace_row", "row": "r1: X -> E by D"}],
+    })
+    assert out["applied"] is True, out.get("error")
+    said = " ".join(m["message"] for m in out["messages"])
+    assert "implies `modulated by D`, and its rate never falls as D rises" in said
+
+
+def test_a_chain_folded_into_a_rate_keeps_its_signs(tmp_path):
+    """`S inhibits E` folded into `A -> B by E`: a rate falling with S is the chain's "inhibited
+    by S", marked on the binding; one rising with it reverses the chain, refused."""
+    mcp = _statements_server(tmp_path)
+
+    def make(rate, *parameters, binding="fold"):
+        return _call(mcp, "make_changes", {
+            "justification": "x",
+            "statements": ["r1: S inhibits E", "r2: A -> B by E"],
+            "bindings": {"r1+r2": binding},
+            "mechanisms": [{"statement_type": "Inhibition+Conversion", "policy": "fold",
+                            "rate": rate, "parameters": list(parameters)}],
+        })
+
+    # Read rising with S, or left a reactant, which mass action multiplies in; bound to a shared
+    # constant or not.
+    for rate, binding in (("k*subj_0", "fold"), ("k", "fold k=k_on")):
+        out = make(rate, "k", binding=binding)
+        assert out["applied"] is False and out["error_cause"] == "malformed_mechanism"
+        assert ("row 'r2': folding `r1` into its rate implies `inhibited by S`, but its rate "
+                "never falls as S rises") in out["error"]
+    out = make("k/(1 + subj_0/K)", "k", "K")
+    assert out["applied"] is True, out.get("error")
+    assert "Row `r2` names no state of E" not in " ".join(m["message"] for m in out["messages"])
+    assert ("binding r1+r2: fold; inhibited by S"
+            in _text(mcp, "get_model", {"format": "statements"}))
+    assert "Inhibition+Conversion: fold(K, k) (written this run)" in _text(mcp, "list_mechanisms", {})
+    assert _text(mcp, "list_mechanisms", {"statement_types": ["Inhibition+Conversion"]}) == (
+        "Inhibition+Conversion | fold (written this run) | parameters: K, k\n"
+        "  rate k/(1 + subj_0/K)"
+    )

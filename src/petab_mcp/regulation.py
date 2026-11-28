@@ -47,6 +47,7 @@ import sympy
 from indra.assemblers.pysb.assembler import _n
 from indra.statements import (
     Activation,
+    Agent,
     BoundCondition,
     Complex,
     Conversion,
@@ -830,7 +831,12 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
     ``times`` (:func:`times`)."""
     out = []
     for (stmt, policy, prefix, *rest), emission in zip(rows, emissions):
-        stated = (rest[1] if len(rest) > 1 else None) or {}
+        stated = (rest[1] if len(rest) > 1 else None) or {
+            kind: [Agent._from_json(a) for a in given] for kind, given in emission.implied.items()
+        }
+        # What the agent rewrites to leave a regulator out: the row, or the rows folded into it.
+        where = (f"rewrite the rows folded into its rate ({', '.join(emission.folded)})"
+                 if emission.implied else "leave it out of this statement and its rate")
         positions = [f"{kind}_{i}" for kind, agents in stated.items() for i in range(len(agents))]
         if not positions:
             out.append(emission)
@@ -850,8 +856,7 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
                 raise MechanismError(
                     f"row {prefix!r}: its rate reads `{_said(s, stated)}`, but nothing in the model "
                     f"forms {_agent(stated, s)}, so the rate does not change with it. Add the "
-                    "statement that forms it, declare it present in `seeds`, or leave it out of "
-                    "this statement and its rate"
+                    f"statement that forms it, declare it present in `seeds`, or {where}"
                 )
         signed, domain = _timed(rate, times)
         ill = not _well_posed(signed.value)
@@ -1191,12 +1196,12 @@ def resign(record: dict, problem) -> tuple[dict, int, list[str]]:
     there are any), and those of the rows left unsigned."""
     from copy import deepcopy
 
-    from .statements import regulators
+    from .statements import row_regulators
 
     record, failed, unsigned = deepcopy(record), [], []
     for row in record.get("rows", []):
         emission = row.get("emission") or {}
-        stated = regulators(row["statement"])
+        stated = row_regulators(row)
         positions = [f"{kind}_{i}" for kind, agents in stated.items() for i in range(len(agents))]
         if not positions:
             continue

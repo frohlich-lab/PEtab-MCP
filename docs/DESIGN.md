@@ -41,7 +41,17 @@ Principles to hold onto when extending this package.
   (`statements=["r1: RAF phosphorylates MEK"], bindings={"r1": "two_step kf=k_on"}`), so a rate (a
   written `rate`, a `scheme`) reads only the agents the statement names: its roles, the partners they are written bound or not
   bound to, and the agents it states regulate its rate without taking part, `inhibited_by`,
-  `activated_by` or `modulated_by` ("RAF phosphorylates MEK, inhibited by sorafenib"). A scheme
+  `activated_by` or `modulated_by` ("RAF phosphorylates MEK, inhibited by sorafenib"). One binding
+  may join rows that link up (`bindings={"r1+r2": ...}`), one mechanism over their statements that
+  reads only what they name and makes every row's claim, unless the row drives one joined after it:
+  "RAF phosphorylates MEK" and "MEK phosphorylates ERK" coarse-grain into one rate law of ERK's
+  phosphorylation: ERK, its output, a reactant; MEK, which a folded row changes, folded away, read
+  in the rate or not at all; RAF, the input, in the rate or a reactant. A driver the rate reads,
+  and an input it takes as a reactant, is a regulator of that reaction of the kind the signs along
+  the chain give ("sorafenib inhibits RAF" before "RAF phosphorylates MEK": inhibited by
+  sorafenib), signed and traced as a stated one, and a rate shown to move against it is refused:
+  a reactant raises the rate, so an input that lowers it is read in it. Joined rows state no
+  regulator; a regulator is a row of the chain, so the rows stay plain INDRA statements. A scheme
   reads one by its kind, in a rate or as a molecule its rules bind (sorafenib sequestering RAF),
   on sites named after each other, so the complex is the one the partner notation writes
   (`RAF{!sorafenib}`) and the claim stays on the statement. Each is
@@ -78,10 +88,12 @@ Principles to hold onto when extending this package.
   `not ..., directly` and `X does not affect Y` forbidding what they name; `make_changes` refuses a
   model that breaks one, a parameter edit included, since a bound can turn a regulator. Each claim
   is a row's own, its regulators as their rates record them, so a constraint rests on the maths,
-  never on what the agent wrote; `activates` is about the forms the constraints declare active,
-  never inferred from the agent's rows. An indirect constraint is traced, as the MSB 2023 paper
-  traces a signal: every molecule gets a tag site, and BioNetGen expands the rows' model with the
-  subject's molecules tagged and each rule handing a driver's tag to what it changes or makes
+  never on what the agent wrote: a chain folded into one rate claims its last row's reaction alone,
+  driven by the regulators the chain implies; `activates` is about the forms the constraints
+  declare active, never inferred from the agent's rows. An indirect constraint is traced, as the
+  MSB 2023 paper traces a signal: every molecule gets a tag site, and BioNetGen expands the rows'
+  model with the subject's molecules tagged and each rule handing a driver's tag to what it changes
+  or makes
   ([`tracing`](../src/petab_mcp/tracing.py)). Which way a model moves an object is not decidable from
   its structure once it has feedback, so an indirect constraint holds wherever the trace moves it as
   claimed, whatever else the trace finds: that sign is the fit's to say
