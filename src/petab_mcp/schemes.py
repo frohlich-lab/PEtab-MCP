@@ -527,12 +527,17 @@ def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
                 for mp in cp.monomer_patterns:
                     carried[mp.monomer.name] = carried.get(mp.monomer.name, 0) + 1
             rhs = _pattern_side(over, model, line.rhs, agents, fresh=carried)
-            if line.reversible:  # the way back makes what the left writes beyond the right's
+            # A `|` whose way back makes a molecule the left writes in part is two rules: the way
+            # there takes the left as written, the way back makes it in full.
+            whole = None
+            if line.reversible:
                 back: dict[str, int] = {}
                 for cp in rhs:
                     for mp in cp.monomer_patterns:
                         back[mp.monomer.name] = back.get(mp.monomer.name, 0) + 1
-                lhs = _pattern_side(over, model, line.lhs, agents, fresh=back)
+                whole = _pattern_side(over, model, line.lhs, agents, fresh=back)
+                if [str(cp) for cp in whole] == [str(cp) for cp in lhs]:
+                    whole = None
             values = []
             for j, rate in enumerate(line_rates):
                 for name in rate.names:
@@ -541,15 +546,20 @@ def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
                         _add(model, params[name])
                 values.append(_rate_value(over, model, rate, params, agents,
                                           f"{mint}_rate{i}_{j}", amounts))
-            rule = pysb.Rule(
-                f"{mint}_r{i}",
-                RuleExpression(ReactionPattern(lhs), ReactionPattern(rhs), line.reversible),
-                *values,
-                delete_molecules=line.delete_molecules,
-                _export=False,
-            )
-            _add(model, rule)
-            rules.append(rule.name)
+            sides = [(f"{mint}_r{i}", lhs, rhs, line.reversible and whole is None, values)]
+            if whole is not None:
+                sides = [(f"{mint}_r{i}", lhs, rhs, False, values[:1]),
+                         (f"{mint}_r{i}_back", rhs, whole, False, values[1:])]
+            for name, left, right, reversible, given in sides:
+                rule = pysb.Rule(
+                    name,
+                    RuleExpression(ReactionPattern(left), ReactionPattern(right), reversible),
+                    *given,
+                    delete_molecules=line.delete_molecules,
+                    _export=False,
+                )
+                _add(model, rule)
+                rules.append(rule.name)
         return Emission(
             (stmt_type, policy),
             prefix,

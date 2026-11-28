@@ -60,6 +60,9 @@ def test_a_missing_field_is_named_with_what_it_takes():
     assert problem.startswith("`sub.mods[0]` has no `mod_type`, one of ['acetylation', ")
     (problem,) = S.problems({"type": "Phosphorylation", "enz": {"name": "MEK"}})
     assert problem == 'Phosphorylation needs `sub`, an agent: {"name": "A"}'
+    (problem,) = S.problems({"type": "Phosphorylation", "enz": {"name": "MEK"},
+                             "sub": {"name": "ERK"}, "inhibited_by": [{"name": "X"}]})
+    assert problem.startswith("a statement states no regulator (`inhibited_by`): write it as a row")
 
 
 def test_a_regulated_activity_defaults_as_its_constructor_does():

@@ -175,6 +175,8 @@ def problems(statement: Any) -> list[str]:
     takes = roles(kind)
     given = takes + [name for name in fields(cls) if name not in ("evidence", *takes)]
     out = [
+        f"a statement states no regulator (`{field}`): write it as a row of its own joined to this "
+        "one (`bindings={\"x+p\": ...}`)" if field in REGULATORS else
         f"{kind} has no field {field!r}{_close(field, given)}, its fields are {given}"
         for field in sorted(set(statement) - set(given) - set(_COMMON))
     ]
@@ -480,8 +482,7 @@ def _close(word: Any, known: Collection[str]) -> str:
 def named_agents(stmt: Statement) -> list[Agent]:
     """Every agent ``stmt`` names, as it names it: each role's agent and, within it, each partner
     it is written bound or not bound to (``E{~C}``), theirs in turn. INDRA's English renders them
-    all ("E not bound to C phosphorylates S"); they and the :func:`regulators` it states are all
-    a mechanism's rate may read."""
+    all ("E not bound to C phosphorylates S"); they are all a mechanism's rate may read."""
     out: list[Agent] = []
 
     def visit(agent: Agent) -> None:

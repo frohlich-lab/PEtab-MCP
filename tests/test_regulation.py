@@ -209,6 +209,8 @@ def _chain(stmts: list[dict], rate: str, *, lone: tuple = (), entities=None, bas
 
 
 _A_B = {"type": "Conversion", "obj_from": [{"name": "A"}], "obj_to": [{"name": "B"}]}
+_DUAL = [{"type": "Phosphorylation", "enz": {"name": "MEK"}, "sub": {"name": "ERK"},
+          "residue": r, "position": n} for r, n in (("T", "185"), ("Y", "187"))]
 _B_C = {"type": "Conversion", "obj_from": [{"name": "B"}], "obj_to": [{"name": "C"}]}
 
 
@@ -218,19 +220,23 @@ _B_C = {"type": "Conversion", "obj_from": [{"name": "B"}], "obj_to": [{"name": "
         # B of A -> B -> C is never formed: a row taking it acts on nothing.
         ([_A_B, _B_C], [{"type": "Conversion", "obj_from": [{"name": "B"}],
                          "obj_to": [{"name": "D"}]}], None,
-         r"binding 'r1\+r2' folds `B` away, every form of it, .* but row 'l1' take or make it"),
+         r"binding 'r1\+r2' folds `B` away, every form of it, .* but row 'l1' make or need it"),
         # MEK as RAF phosphorylates it is folded away with RAF's step.
         ([_RAF_MEK, {"type": "Phosphorylation", "enz": {"name": "MEK"}, "sub": {"name": "ERK"},
                      "residue": "T", "position": "185"}],
          [{"type": "Phosphorylation", "enz": {"name": "MEK", "mods": [
              {"mod_type": "phosphorylation", "residue": "S", "position": "218",
               "is_modified": True}]}, "sub": {"name": "X"}, "residue": "S", "position": "1"}],
-         None, r"folds `MEK\{pS218\}` away as a step .* but row 'l1' take or make it"),
+         None, r"folds `MEK\{pS218\}` away as a step .* but row 'l1' make or need it"),
         # ...and a species the problem reads in it.
         ([_RAF_MEK, {"type": "Phosphorylation", "enz": {"name": "MEK"}, "sub": {"name": "ERK"},
                      "residue": "T", "position": "185"}], [],
          {"pMEK": Agent("MEK", mods=[ModCondition("phosphorylation", "S", "218")])},
-         r"folds `MEK\{pS218\}` away .* but species 'pMEK' take or make it"),
+         r"folds `MEK\{pS218\}` away .* but species 'pMEK' make or need it"),
+        # A phosphatase taking Y187 off the composite's product makes ERK between its two steps.
+        (_DUAL, [{"type": "Dephosphorylation", "enz": {"name": "PP"}, "sub": {"name": "ERK"},
+                  "residue": "Y", "position": "187"}], None,
+         r"folds `ERK\{-pY187, pT185\}` away .* but row 'l1' make or need it"),
     ],
 )
 def test_a_chain_is_refused_where_something_else_needs_what_it_folds_away(
@@ -255,6 +261,13 @@ def test_a_chain_is_refused_where_something_else_needs_what_it_folds_away(
            "residue": "T", "position": "185"},
           {"type": "Phosphorylation", "enz": {"name": "MEK"}, "sub": {"name": "ERK"},
            "residue": "Y", "position": "187"}], [{"type": "DecreaseAmount", "obj": {"name": "ERK"}}]),
+        # ERK{pT185} is in the composite's product too, so a row taking it needs no folded form.
+        (_DUAL, [{"type": "Dephosphorylation", "enz": {"name": "DUSP"}, "sub": {"name": "ERK"},
+                  "residue": "T", "position": "185"}]),
+        # What a composed step makes beside what it feeds is made by the composite.
+        ([{"type": "Conversion", "obj_from": [{"name": "A"}], "obj_to": [{"name": "B"},
+                                                                       {"name": "D"}]}, _B_C],
+         [{"type": "DecreaseAmount", "obj": {"name": "D"}}]),
     ],
 )
 def test_a_chain_builds_beside_rows_that_need_nothing_it_folds_away(stmts, lone):
@@ -277,6 +290,17 @@ def test_an_inhibitor_of_what_the_last_row_takes_is_signed_on_its_rate(rate, imp
                        "obj_activity": "activity"}, pop], rate, based_on="mass_action")
     assert {k: [a["name"] for a in v] for k, v in end.implied.items()} == implied
     assert end.derived == derived
+
+
+def test_a_step_composed_into_a_removal_removes_what_the_step_took():
+    """`A -> B by E` folded into "B is degraded" is E removing A: the composite takes A away, and E
+    speeds it."""
+    *_, end = _chain([{"type": "Conversion", "subj": {"name": "E"}, "obj_from": [{"name": "A"}],
+                       "obj_to": [{"name": "B"}]}, {"type": "DecreaseAmount", "obj": {"name": "B"}}],
+                     "k")
+    assert [(a["name"], e) for a, e in end.reaction["makes"]] == [("A", -1)]
+    assert {k: [a["name"] for a in v] for k, v in end.implied.items()} == {"activated_by": ["E"]}
+    assert end.derived == {}
 
 
 def test_an_input_the_last_row_takes_part_in_stays_unsigned():
@@ -338,6 +362,19 @@ def test_a_joint_scheme_folds_a_row_it_writes_no_step_for(scheme, parameters, mo
     assert [a["name"] for a in end.implied["inhibited_by"]] == ["Drug"]
     assert (end.folded, end.regulator_molecules, end.derived) == (("r1",), molecules, derived)
     assert end.rate["regulators"]["inhibited_by_0"]
+
+
+def test_a_joint_scheme_reads_no_input_that_takes_part_or_that_a_folded_row_changes():
+    """ERK, which MEK phosphorylates, takes part in the reaction, so it is no input; RAF, which a
+    folded row changes, is one only where the scheme reads it."""
+    erk = _scheme_chain(["x: ERK inhibits MEK", "p: MEK phosphorylates ERK at T202"],
+                        "enz() + sub(mod_1='off') >> enz() + sub(mod_1='on') @ kc/(1 + amount(subj))",
+                        "kc")
+    assert (erk.implied, erk.regulator_molecules) == ({}, ())
+    raf = _scheme_chain(
+        ["x: D inhibits RAF", "r: RAF phosphorylates MEK at S218", "p: MEK phosphorylates ERK at T202"],
+        "sub_1() + sub_2(mod_2='off') >> sub_1() + sub_2(mod_2='on') @ kc/(1 + amount(subj))", "kc")
+    assert {k: [a["name"] for a in v] for k, v in raf.implied.items()} == {"inhibited_by": ["D"]}
 
 
 def test_a_joint_scheme_reading_a_folded_input_nowhere_is_refused():
@@ -1247,29 +1284,6 @@ def test_an_agent_a_reaction_gives_back_as_it_was_is_a_catalyst(row, on):
     assert emission.derived == {"inhibited_by_0": "activated_by"}
 
 
-# ------------------------------------------------------------------------------- own forms
-#: Three steps: binding, the catalytic step slowed by the input, and release.
-_THREE_STEPS = (
-    "enz(sub=None) + sub(enz=None, mod_1='off') | enz(sub=1) % sub(enz=1, mod_1='off') @ kf, kr\n"
-    "enz(sub=1) % sub(enz=1, mod_1='off') >> enz(sub=1) % sub(enz=1, mod_1='on') @ "
-    "kc/(1 + amount(subj)/Ki)\n"
-    "enz(sub=1) % sub(enz=1, mod_1='on') >> enz(sub=None) + sub(enz=None, mod_1='on') @ kp"
-)
-
-
-@pytest.mark.parametrize("kind", ["activated", "inhibited"])
-def test_a_regulator_reading_a_form_the_row_solves_for_claims_no_direction(kind):
-    """review of #127, blocking 1: `ERK{pT202}` matches the complex the catalytic step makes, which
-    was held as a regulator's amount, so J was read off a constant: the false `activated by` was
-    kept, the true `inhibited by` reversed. No J reads it, and the record says why."""
-    *_, emission = _build([_phospho((kind, "ERK{pT202}"))],
-                          _scheme("Phosphorylation", _THREE_STEPS, "kf", "kr", "kc", "kp", "Ki"))
-    assert emission.derived == {f"{kind}_by_0": "modulated_by"}
-    assert ("reads ERK(T202='p', mek=1) % MEK(erk=1), a form this row makes and uses on its way"
-            in emission.rate["none"])
-    assert "(`~MEK`, not bound to MEK)" in emission.rate["none"]
-
-
 def _w(stmt_type: str, policy: str) -> dict:
     return {"statement_type": stmt_type, "policy": policy, "rate": "k/(1 + subj/K)",
             "parameters": ["k", "K"]}
@@ -1634,3 +1648,16 @@ def test_the_warning_names_a_negative_rate_law_and_a_step_taking_the_product_awa
         "amount is not shown: it stays `modulated by`."
     )
     assert regulator_warning(record, record) is None  # said once, for the row new or changed
+
+
+@pytest.mark.parametrize("kind, shown, how", [
+    ("activated_by", "inhibited_by", r"never rises as D rises.*so it rises as the input rises"),
+    ("inhibited_by", "activated_by", r"never falls as D rises.*so it falls as the input rises"),
+])
+def test_a_reversed_chain_is_told_which_way_its_rate_must_move(kind, shown, how):
+    from petab_mcp.operations import refuse_reversed_chains
+
+    record = {"rows": [{"prefix": "p", "emission": {
+        "implied": {kind: [{"name": "D"}]}, "folded": ["x"], "derived": {f"{kind}_0": shown}}}]}
+    with pytest.raises(MechanismError, match=how):
+        refuse_reversed_chains(record)

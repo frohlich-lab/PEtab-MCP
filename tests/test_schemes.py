@@ -23,6 +23,7 @@ from indra.statements import (
     BoundCondition,
     Complex,
     Conversion,
+    DecreaseAmount,
     Dephosphorylation,
     IncreaseAmount,
     Inhibition,
@@ -33,6 +34,7 @@ from indra.statements import (
 from petab_mcp import mechanisms as M
 from petab_mcp import schemes as S
 from petab_mcp.errors import MechanismError
+from petab_mcp.statements import PopulationTransition
 
 
 def _canon(model, emission):
@@ -635,6 +637,13 @@ _U, _P = "('u', WILD)", "('p', WILD)"
          "A() >> B()", {"inhibited_by": ["D0"]}),
         ((Activation(Agent("X"), _A), Conversion(None, [_A], [_B])), "k*subj_0", "A() >> B()",
          {"activated_by": ["X"]}),
+        # A phosphatase leaving the form an enzyme autophosphorylates is a step of it, and speeds
+        # it, though that form also drives it.
+        ((Dephosphorylation(_PP, _MEK, "S", "218"),
+          Autophosphorylation(Agent("MEK", mods=[ModCondition("phosphorylation", "S", "218", False)]),
+                              "T", "1")),
+         "k", f"MEK(S218={_P}, T1={_U}) + PP() >> MEK(S218={_U}, T1={_P}) + PP()",
+         {"activated_by": ["PP"]}),
     ],
 )
 def test_a_chain_composes_its_conversions_and_reads_its_control(stmts, rate, reaction, implied):
@@ -686,6 +695,20 @@ def test_a_chain_and_a_row_stating_what_its_end_strips_to_build_apart(lone_first
     )
 
 
+def test_a_reversible_line_takes_its_left_as_written_and_makes_it_in_full():
+    """`source() | target()` beside a row phosphorylating A: the way there takes A in any state,
+    the way back makes it whole."""
+    library = dict(M.REGISTRY)
+    library[("PopulationTransition", "both")] = M.written(
+        {"statement_type": "PopulationTransition", "policy": "both",
+         "scheme": "source() | target() @ kf, kr", "parameters": ["kf", "kr"]}, library)
+    model, _ = M.assemble([(PopulationTransition(_A, _B), "both", "r1"),
+                           (Phosphorylation(Agent("E"), _A, "S", "1"), M.INDRA_DEFAULT, "r2")],
+                          {}, library)
+    assert {str(model.rules[n].rule_expression) for n in ("r1_r0", "r1_r0_back")} == {
+        "A() >> B()", "B() >> A(S1='u')"}
+
+
 def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
     """`obj_from_0` over two conversions is the first statement's `obj_from`, as `subj_0` is its
     `subj`; a list role's own position comes before its statement's (`obj_from_0_1`)."""
@@ -723,9 +746,21 @@ def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
                                 "Y", "187")),
          {"rate": "kcat"}, r"row 'r1' makes `ERK\{pT185\}`, but row 'r2' takes .* the form it "
                            r"starts from: it makes nothing 'r2' takes"),
-        # A binding into what the last row takes composes into no rate.
+        # A binding into what the last row takes composes into no rate...
         (None, (Complex([_A, _B]), Conversion(None, [_A], [_C])), {"rate": "kcat"},
          r"row 'r1' binds .* which a rate composes no binding into"),
+        # ...nor a step into a binding, or into a row taking a bound form.
+        (None, (Conversion(None, [_A], [_B]), Complex([_B, _C])), {"rate": "kcat"},
+         r"compose into a reaction that takes or makes a complex"),
+        (None, (Conversion(None, [_A], [_B]),
+                DecreaseAmount(None, Agent("B", bound_conditions=[BoundCondition(_C)]))),
+         {"rate": "kcat"}, r"compose into a reaction that takes or makes a complex"),
+        # Which of two A a step feeds is no rate's to guess.
+        (None, (Conversion(None, [Agent("X")], [_A]), Conversion(None, [_A, _A], [_C])),
+         {"rate": "kcat"}, r"row 'r1' makes `A`, which the chain's last steps take twice"),
+        # Steps that undo each other compose into nothing.
+        (None, (Dephosphorylation(_PP, _ERK, "T", "185"), Phosphorylation(_MEK, _ERK, "T", "185")),
+         {"rate": "kcat"}, r"its rows undo each other"),
     ],
 )
 def test_a_chain_is_refused_where_its_rows_do_not_drive_its_end(scheme, stmts, written, match):

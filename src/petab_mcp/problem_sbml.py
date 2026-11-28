@@ -173,10 +173,11 @@ def to_antimony(
         targets - entities.keys(),
     )
     _refuse_chains(model, emissions)
-    M.refuse_unfolded(rows, emissions, {
-        **{f"seed {name!r}": agent for name, agent, _ in seeds},
-        **{f"species {sid!r}": agent for sid, agent in entities.items()},
-    })
+    M.refuse_unfolded(
+        rows, emissions,
+        {f"seed {name!r}": agent for name, agent, _ in seeds},
+        {f"species {sid!r}": agent for sid, agent in entities.items()},
+    )
     made, synthesised = set(), set()
     for rule in model.rules:
         reactants = _monomer_names(rule.reactant_pattern)

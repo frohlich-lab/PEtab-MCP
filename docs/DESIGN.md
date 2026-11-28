@@ -50,8 +50,9 @@ Principles to hold onto when extending this package.
   phosphorylates ERK" coarse-grain into ERK's phosphorylation, MEK folded away, read in the rate or
   not at all, RAF in the rate or a reactant; "A becomes B" and "B becomes C" into A becoming C; two
   phosphorylations of one molecule, or their removal, into one step. A form a chain folds away is
-  formed nowhere, so nothing else in the model may take, make or read it; an input folds nothing
-  away. A scheme folds a row it writes no step for, reading its input as an amount or binding it as
+  formed nowhere, so nothing else in the model may make or need it; a control row folds no form
+  away, though one acting on the reaction's enzyme takes the enzyme out of the rule unless the rate
+  reads it. A scheme folds a row it writes no step for, reading its input as an amount or binding it as
   a molecule (sorafenib sequestering RAF). Each input is recorded as the kind the reaction's rate
   shows for every value of its names within their bounds: inhibited where it never rises with it,
   activated where it never falls, modulated where neither can be shown; a rate shown to move against

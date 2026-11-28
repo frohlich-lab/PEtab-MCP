@@ -94,7 +94,7 @@ def test_a_constraint_is_traced_on_the_network():
     does not read."""
     got = _check(["c1: EGF increases RPS6{pS235}"], _record(*_CASCADE))["c1"]
     assert got.ok and got.rows == ("r56",)
-    with pytest.raises(K.ConstraintError, match="unexpected text"):
+    with pytest.raises(K.ConstraintError, match="takes no `, directly` or `, indirectly`"):
         K.parse(["c1: EGF increases RPS6{pS235}, indirectly"])
 
 
@@ -112,8 +112,10 @@ def test_a_constraint_names_a_cause_and_states_no_regulator():
     row's rate, which a constraint has none of."""
     with pytest.raises(K.ConstraintError, match="names no cause and effect"):
         K.parse(["c1: A binds B"])
-    with pytest.raises(K.ConstraintError, match="unexpected text"):
+    with pytest.raises(K.ConstraintError, match="a constraint states no regulator"):
         K.parse(["c1: K phosphorylates S at S10, inhibited by X"])
+    with pytest.raises(K.ConstraintError, match="takes no `, directly` or `, indirectly`"):
+        K.parse(["c1: EPO increases SOCS3, indirectly"])
 
 
 def test_activity_is_what_the_file_declares():

@@ -1585,9 +1585,12 @@ def refuse_reversed_chains(record: dict) -> None:
                     f"row {row['prefix']!r}: folding `{'`, `'.join(emission['folded'])}` into its "
                     f"rate implies `{REGULATORS[kind]} {agent}`, but its rate never "
                     f"{'falls' if kind == 'inhibited_by' else 'rises'} as {agent} rises. A "
-                    "chain's signs hold in the rate law it folds into: rewrite the rate, reading "
-                    "an input that lowers it (`k/(1 + subj_0/K)`, in a scheme `amount(subj_0)`), "
-                    "which a reactant would raise"
+                    "chain's signs hold in the rate law it folds into: rewrite the rate "
+                    + ("so it falls as the input rises (`k/(1 + subj_0/K)`, in a scheme "
+                       "`amount(subj_0)`); a reactant raises it"
+                       if kind == "inhibited_by" else
+                       "so it rises as the input rises (`k*subj_0/(K + subj_0)`), or leave the "
+                       "input a reactant")
                 )
 
 

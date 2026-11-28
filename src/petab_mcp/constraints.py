@@ -244,6 +244,11 @@ def statement_json(text: str, groundings: dict[str, dict] | None = None) -> dict
 
     r = notation._Reader(text, groundings or {})
     st = notation.statement(r)
+    rest = r.text[r.pos:]
+    if re.fullmatch(r"\s*,\s*(?:in)?directly\s*", rest):
+        r.fail("a constraint takes no `, directly` or `, indirectly`: every one is traced; drop it")
+    if re.match(r"\s*,\s*(?:activated|inhibited|modulated) by\b", rest):
+        r.fail("a constraint states no regulator: the network the rows expand to carries it")
     if not r.done():
         r.fail("unexpected text")
     return st
