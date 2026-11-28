@@ -254,6 +254,53 @@ def test_a_chain_is_signed_on_its_rules_as_written(monkeypatch):
     assert end.rate["regulators"]["activated_by_0"]
 
 
+_DRUG_MEK = ["r1: Drug inhibits MEK", "r2: MEK phosphorylates ERK at T202"]
+
+
+def _scheme_chain(rows: list[str], scheme: str, *parameters: str):
+    """``rows`` under one joint binding of a written ``scheme``, built by `make_changes`'s
+    builder: the last row's emission."""
+    parsed = rows_with_bindings([(r, "indra_default") for r in rows], M.REGISTRY)
+    stmts = stmts_from_json([indra_part(with_defaults(r["statement"])) for r in parsed])
+    stype = JOIN.join(type(s).__name__ for s in stmts)
+    library = _library([_scheme(stype, scheme, *parameters, policy="joint")])
+    key = JOIN.join(r["prefix"] for r in parsed)
+    _, emissions = problem_sbml.to_antimony(
+        [(s, "joint", r["prefix"], None, None, key) for s, r in zip(stmts, parsed)], {}, library)
+    return emissions[-1]
+
+
+@pytest.mark.parametrize(
+    "scheme, parameters, molecules, derived",
+    [
+        # Drug sequesters MEK, which acts only free of it.
+        ("enz_1(subj_0=None) + subj_0(enz_1=None) | enz_1(subj_0=1) % subj_0(enz_1=1) @ kon, koff\n"
+         "enz_1(subj_0=None) + sub_1(mod_1='off') >> enz_1(subj_0=None) + sub_1(mod_1='on') @ kc",
+         ("kon", "koff", "kc"), ("inhibited_by_0",), {}),
+        # Drug read as an amount, lowering the rate...
+        ("enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on') @ kc/(1 + amount(subj_0))",
+         ("kc",), (), {}),
+        # ...or raising it, the chain reversed.
+        ("enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on') @ kc*amount(subj_0)",
+         ("kc",), (), {"inhibited_by_0": "activated_by"}),
+    ],
+)
+def test_a_joint_scheme_folds_a_row_it_writes_no_step_for(scheme, parameters, molecules, derived):
+    """"Drug inhibits MEK" joined to "MEK phosphorylates ERK" by a scheme writing no step of its
+    own is folded as a rate folds it: "inhibited by Drug", bound or read, signed on the net rate."""
+    end = _scheme_chain(_DRUG_MEK, scheme, *parameters)
+    assert [a["name"] for a in end.implied["inhibited_by"]] == ["Drug"]
+    assert (end.folded, end.regulator_molecules, end.derived) == (("r1",), molecules, derived)
+    assert end.rate["regulators"]["inhibited_by_0"]
+
+
+def test_a_joint_scheme_reading_a_folded_input_nowhere_is_refused():
+    with pytest.raises(MechanismError, match=r"the scheme reads Drug nowhere: read it "
+                                             r"\(`amount\(subj\)`\) or bind it in a rule"):
+        _scheme_chain(_DRUG_MEK,
+                      "enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on') @ kc", "kc")
+
+
 def test_a_chain_input_nothing_forms_is_refused_pointing_at_the_folded_rows():
     """The last row states no regulator to leave out: the input is the folded row's."""
     library = _library([{"statement_type": "Inhibition+Phosphorylation", "policy": "fold",

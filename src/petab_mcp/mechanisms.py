@@ -1143,7 +1143,7 @@ def assemble(
     model, emissions, agents, added = _emit(rows, entities, library)
     _refuse_ruleless(rows, emissions, library)
     _refuse_unchanging(rows, emissions, model)
-    _refuse_unmade(rows, emissions, model, library)
+    emissions = _fold_schemes(rows, emissions, model, library)
     # Bound once every row has minted its own: bound as each row was built, a row sharing a LATER
     # row's `back_k` made it a new shared id, and that row's own `back_k` then clashed with it.
     merged: dict[str, object] = {}
@@ -1373,6 +1373,27 @@ def _coarse_grained(
                 setattr(stmt, role, _without_made(value, made))
         out.append(stmt)
     composed, forms = _compose(over, out, links, rows)
+    sign = _signs(over, links, reached)
+
+    folded = {_n(x.name) for s in made for x in [*_reactants(s), *(a for a, _ in _products(s))]}
+    ways: dict[str, tuple[set[int | None], Agent]] = {}
+    for i, stmt in enumerate(out):
+        if (c := _subject(stmt)) is not None:
+            ways.setdefault(c.name, (set(), c))[0].add(1 if i == end else sign(i))
+    kinds = {1: "activated_by", -1: "inhibited_by", None: "modulated_by"}
+    drivers = [
+        (kinds[found.pop() if len(found) == 1 else None], c, _n(c.name) not in folded)
+        for found, c in ways.values()
+    ]
+    return tuple(out), drivers, folded, composed, forms
+
+
+def _signs(over: tuple[Statement, ...], links: dict, reached: set[int]) -> Callable[[int], int | None]:
+    """The sign each of ``over``'s rows drives the last with through ``links`` among ``reached``:
+    a step's catalyst speeds the reaction the step feeds (``"takes"``, a conversion), so up; a
+    control row, or a row changing a catalyst, by INDRA's sign (:func:`_polarity`); multiplied
+    along the way, ``None`` where one has none, two ways disagree, or a feedback loop closes."""
+    end = len(over) - 1
     signs: dict[int, int | None] = {end: 1}
 
     def sign(i: int) -> int | None:
@@ -1387,17 +1408,7 @@ def _coarse_grained(
             signs[i] = ways.pop() if len(ways) == 1 else None
         return signs[i]
 
-    folded = {_n(x.name) for s in made for x in [*_reactants(s), *(a for a, _ in _products(s))]}
-    ways: dict[str, tuple[set[int | None], Agent]] = {}
-    for i, stmt in enumerate(out):
-        if (c := _subject(stmt)) is not None:
-            ways.setdefault(c.name, (set(), c))[0].add(1 if i == end else sign(i))
-    kinds = {1: "activated_by", -1: "inhibited_by", None: "modulated_by"}
-    drivers = [
-        (kinds[found.pop() if len(found) == 1 else None], c, _n(c.name) not in folded)
-        for found, c in ways.values()
-    ]
-    return tuple(out), drivers, folded, composed, forms
+    return sign
 
 
 def _facets(agent: Agent) -> dict[tuple, object]:
@@ -1757,31 +1768,109 @@ def _refuse_unchanging(rows: list[tuple], emissions: list[Emission], model: pysb
             )
 
 
-def _refuse_unmade(
+def _fold_schemes(
     rows: list[tuple], emissions: list[Emission], model: pysb.Model, library
-) -> None:
-    """Refuse a row of a joint scheme whose statement no rule of the scheme makes, every product it
-    claims (:func:`statements._products`): its claim would ride on the other rows' maths, as a row
-    bound alone that builds no rule would claim what the model lacks. A joint rate folds the rows
-    before its last into that row's reaction (:func:`_coarse_grained`), which it re-rates."""
+) -> list[Emission]:
+    """``emissions`` with each joint scheme's rows (:mod:`schemes`) read as a joint rate reads
+    them (:func:`_coarse_grained`): a row whose statement its rules make, every product it claims
+    (:func:`statements._products`), is a step of it; one they make none of is folded, its subject
+    an input of the reaction of the row joined last, signed along the chain (:func:`_signs`) and
+    read as the scheme reads it, an amount (``amount(subj_0)``) or a molecule its rules bind (a
+    drug sequestering its enzyme). Refused: the last row unmade, whose claim would ride on nothing;
+    a row made in part; a folded row driving no row after it, or whose input the scheme reads
+    nowhere."""
+    from .constraints import _subject
     from .notation import agent_text
-    from .statements import _products
+    from .schemes import _agents
+    from .statements import _products, taken_and_made
 
-    for row, emission in zip(rows, emissions):
-        if not emission.joint or not hasattr(library.get(emission.entry), "scheme_sites"):
+    out = list(emissions)
+    for key in dict.fromkeys(e.joint for e in emissions if e.joint):
+        at = [next(k for k, row in enumerate(rows) if row[2] == p) for p in key]
+        emission = emissions[at[-1]]
+        if not hasattr(library.get(emission.entry), "scheme_sites"):
             continue
-        unmade = [
-            agent for agent, effect in _products(row[0])
-            if not any(_makes(model, model.rules[r], agent, effect) for r in emission.rules)
-        ]
-        if unmade:
+        over = tuple(rows[k][0] for k in at)
+        folded = []
+        for j, stmt in enumerate(over):
+            products = _products(stmt)
+            unmade = [agent for agent, effect in products if not any(
+                _makes(model, model.rules[r], agent, effect) for r in emission.rules)]
+            if not unmade:
+                continue
             said = ", ".join(_agent_said(a, agent_text) for a in unmade)
-            raise MechanismError(
-                f"row {row[2]!r}: no rule of {row[1]!r}, which binding "
-                f"{JOIN.join(emission.joint)!r} joins it to, makes {said}, which its statement "
-                "claims. Each row a scheme joins is a claim its rules make: write the step that "
-                "makes it, fold the chain into a `rate`, or bind the row apart"
-            )
+            if j == len(over) - 1 or len(unmade) < len(products):
+                raise MechanismError(
+                    f"row {key[j]!r}: no rule of {rows[at[j]][1]!r}, which binding "
+                    f"{JOIN.join(key)!r} joins it to, makes {said}, which its statement claims. "
+                    + ("The row a scheme joins last is the claim its rules make"
+                       if j == len(over) - 1 else "A row a scheme joins is a step its rules make, "
+                       "or folded, making none of its claim")
+                    + ": write the step that makes it, or bind the row apart"
+                )
+            folded.append(j)
+        if not folded:
+            continue
+        links = {(a, b): _links(over[a], over[b])
+                 for a in range(len(over)) for b in range(a + 1, len(over))}
+        for j in folded:
+            if not any(links[(j, b)] for b in range(j + 1, len(over))):
+                raise MechanismError(
+                    f"binding {JOIN.join(key)!r}: no rule of the scheme makes row {key[j]!r}'s "
+                    "claim, so it is folded into the reaction of the row joined last, but it "
+                    "drives no row after it, through an agent it changes or makes: write the step "
+                    "that makes it, or bind the row apart"
+                )
+        sign = _signs(over, links, set(range(len(over))))
+        steps = {(_subject(over[s]) or Agent("")).name for s in range(len(over)) if s not in folded}
+        ways: dict[str, tuple[set[int | None], Agent]] = {}
+        for j in folded:
+            if (c := _subject(over[j])) is not None and c.name not in steps:
+                ways.setdefault(c.name, (set(), c))[0].add(sign(j))
+        kinds = {1: "activated_by", -1: "inhibited_by", None: "modulated_by"}
+        stated: dict[str, list[Agent]] = {}
+        for found, c in ways.values():
+            stated.setdefault(kinds[found.pop() if len(found) == 1 else None], []).append(c)
+        tokens = {c.name: {r for r, a in _agents(over).items() if a.name == c.name} | {c.name}
+                  for given in stated.values() for c in given}
+        bound = {mp.monomer.name for r in emission.rules
+                 for side in (model.rules[r].reactant_pattern, model.rules[r].product_pattern)
+                 for cp in side.complex_patterns if cp is not None for mp in cp.monomer_patterns}
+        amounts, molecules = dict(emission.amounts), []
+        for kind, given in stated.items():
+            for i, c in enumerate(given):
+                at_ = f"{kind}_{i}"
+                read = [name for name, written in amounts.items()
+                        if written.strip().removesuffix("()") in tokens[c.name]]
+                for name in read:
+                    model.observables[name].rename(f"{name}_{at_}")
+                    del amounts[name]
+                if _n(c.name) in bound:
+                    molecules.append(at_)
+                elif not read:
+                    j = next(j for j in folded if (_subject(over[j]) or Agent("")).name == c.name)
+                    raise MechanismError(
+                        f"binding {JOIN.join(key)!r}: no rule of the scheme makes row {key[j]!r}'s "
+                        f"claim, so it is folded into the reaction of the row joined last, its "
+                        f"subject {c.name} an input of it, but the scheme reads {c.name} nowhere: "
+                        f"read it (`amount({(sorted(tokens[c.name] - {c.name}) or [c.name])[0]})`) or bind it "
+                        "in a rule, "
+                        "write the step that makes the row's claim, or bind the row apart"
+                    )
+        forms = [
+            {"agent": after.to_json(),
+             "any": not any(x.name == after.name for x in taken_and_made(over[j])[0])}
+            for j in folded if not isinstance(over[j], _CONTROL)
+            for after, effect in taken_and_made(over[j])[1] if effect > 0
+        ]
+        out[at[-1]] = replace(
+            emission, amounts=amounts, regulator_molecules=tuple(molecules),
+            implied={kind: [c.to_json() for c in given] for kind, given in stated.items()},
+            folded=tuple(key[j] for j in folded), folded_forms=tuple(forms),
+        )
+        for k in at[:-1]:
+            out[k] = replace(out[k], amounts=amounts)
+    return out
 
 
 def _agent_said(agent: Agent, agent_text) -> str:

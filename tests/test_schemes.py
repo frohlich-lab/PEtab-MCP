@@ -824,10 +824,11 @@ def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
         # A binding into what the last row takes composes into no rate.
         (None, (Complex([_A, _B]), Conversion(None, [_A], [_C])), {"rate": "kcat"},
          r"row 'r1' binds .* which a rate composes no binding into"),
-        # A scheme folds nothing: each row's claim is a step it writes.
-        ("sub_0() + sub_1(mod_1='off') >> sub_0() + sub_1(mod_1='on') @ kcat*amount(enz_0)",
+        # A scheme's last row is the claim its rules make.
+        ("enz_0() + sub_0(mod_0='off') >> enz_0() + sub_0(mod_0='on') @ kcat",
          (_RAF_MEK, _MEK_ERK), {},
-         r"row 'r1': no rule of 'joint', .* makes MEK\{pS218\}.* fold the chain into a `rate`"),
+         r"row 'r2': no rule of 'joint', .* makes ERK\{pT185\}.* The row a scheme joins last is "
+         r"the claim its rules make"),
     ],
 )
 def test_a_chain_is_refused_where_its_rows_do_not_drive_its_end(scheme, stmts, written, match):
