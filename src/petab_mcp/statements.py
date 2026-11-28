@@ -55,6 +55,7 @@ import inspect
 import re
 from collections.abc import Callable, Collection
 from copy import deepcopy
+from dataclasses import dataclass
 from typing import Any
 
 from indra.statements import (
@@ -427,18 +428,24 @@ def _reaction(stmt: Statement) -> tuple[list[Agent], list[tuple[Agent, int]]]:
     it was (the ``E`` of ``A + E -> B + E``) is a catalyst, neither consumed nor made. "As it was"
     is by name (:func:`name_key`): ``SOCS3_nRNA1 -> SOCS3_nRNA2``, both grounded to SOCS3, made
     nothing by INDRA's ``Agent.matches``."""
+    reactants, made = list(taken_and_made(stmt)[0]), []
+    for agent, effect in taken_and_made(stmt)[1]:
+        key = name_key(agent)
+        same = next((a for a in reactants if name_key(a) == key), None)
+        if effect > 0 and same is not None:
+            reactants.remove(same)
+        else:
+            made.append((agent, effect))
+    return reactants, made
+
+
+def taken_and_made(stmt: Statement) -> tuple[list[Agent], list[tuple[Agent, int]]]:
+    """:data:`_REACTIONS`' entry for ``stmt`` as it is, the molecule a state change changes on both
+    sides: what it takes, in the states it finds them in, and what it makes. ``([], [])`` for a
+    statement that makes nothing."""
     for cls in type(stmt).__mro__:
         if cls in _REACTIONS:
-            reactants, products = _REACTIONS[cls](stmt)
-            reactants, made = list(reactants), []
-            for agent, effect in products:
-                key = name_key(agent)
-                same = next((a for a in reactants if name_key(a) == key), None)
-                if effect > 0 and same is not None:
-                    reactants.remove(same)
-                else:
-                    made.append((agent, effect))
-            return reactants, made
+            return _REACTIONS[cls](stmt)
     return [], []
 
 
@@ -519,6 +526,27 @@ def _bound(stmt: Complex) -> tuple[list[Agent], list[tuple[Agent, int]]]:
     return list(stmt.members), [(first, 1)]
 
 
+@dataclass
+class Composed:
+    """The one reaction a chain's steps compose into (:func:`mechanisms._compose`), standing in for
+    a statement where a row's reaction is read (:data:`_REACTIONS`): what it takes and makes."""
+
+    takes: list[Agent]
+    makes: list[tuple[Agent, int]]
+
+    def real_agent_list(self) -> list[Agent]:
+        return [*self.takes, *(agent for agent, _ in self.makes)]
+
+    def to_json(self) -> dict:
+        return {"takes": [a.to_json() for a in self.takes],
+                "makes": [[a.to_json(), effect] for a, effect in self.makes]}
+
+    @classmethod
+    def from_json(cls, value: dict) -> Composed:
+        return cls([Agent._from_json(a) for a in value["takes"]],
+                   [(Agent._from_json(a), effect) for a, effect in value["makes"]])
+
+
 #: What each statement type consumes and what it makes, ``(reactants, products)``, each product
 #: with ``1``, or ``-1`` for what a removal takes away, in the states the statement finds and leaves
 #: them in: what a row's net rate is the rate of (:mod:`regulation`). Looked up along the type's
@@ -539,6 +567,7 @@ _REACTIONS: dict[type, Callable[[Statement], tuple[list[Agent], list[tuple[Agent
         [(_moved(s.agent, s.to_location), 1)] if s.to_location else [],
     ),
     Complex: _bound,
+    Composed: lambda s: (s.takes, s.makes),
 }
 
 

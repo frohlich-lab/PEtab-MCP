@@ -841,8 +841,9 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
         if not positions:
             out.append(emission)
             continue
+        reaction = _reaction_of(stmt, emission)
         try:
-            rate = net_rate(model, emission.rules, stmt, bound(emission, stated))
+            rate = net_rate(model, emission.rules, reaction, bound(emission, stated))
         except MechanismError as exc:
             out.append(replace(emission, derived=_unsigned(positions), rate={"none": str(exc)}))
             continue
@@ -866,11 +867,19 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
         for s, way in found.items():
             if way == 0:
                 raise MechanismError(_unseen(model, emission, stmt, policy, prefix, stated, s))
-        consumes = _consuming(model, emission, stmt, positions, bound(emission, stated))
+        consumes = _consuming(model, emission, reaction, positions, bound(emission, stated))
         kept = stored(rate) | ({"consumes": consumes} if consumes else {}) | (
             {"ill_posed": True} if ill else {})
         out.append(replace(emission, derived=_derived(_unupgraded(found, consumes)), rate=kept))
     return out
+
+
+def _reaction_of(stmt, emission):
+    """What the row's net rate is the rate of: the reaction its chain composes into
+    (:attr:`mechanisms.Emission.reaction`), else its statement."""
+    from .statements import Composed
+
+    return Composed.from_json(emission.reaction) if emission.reaction else stmt
 
 
 def bound(emission, stated: dict) -> dict:
@@ -1278,7 +1287,8 @@ def _unseen(model, emission, stmt, policy, prefix, stated, s: str) -> str:
             f"{agent} out of this statement and its scheme"
         )
     shown_steps = " and ".join(f"`{_side(before)} >> {_side(after)}`" for before, after, _ in steps)
-    if (needed := _product_needed(model, emission, stmt, observables)) is not None:
+    if (needed := _product_needed(model, emission, _reaction_of(stmt, emission),
+                                  observables)) is not None:
         return (
             f"row {prefix!r}: {policy!r} reads `{_said(s, stated)}` only in {shown_steps}, where "
             f"what it does needs the product present, and its statement's own reaction rate holds "

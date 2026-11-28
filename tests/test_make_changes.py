@@ -3430,24 +3430,26 @@ def test_the_ops_that_tie_two_minted_initial_values_commit(tmp_path):
 
 
 def test_a_chain_reports_what_its_rate_implies_when_a_folded_row_changes(tmp_path):
-    """`X -> E by C` gives no sign, so C, a reactant of `A -> B by E`'s folded rate, is "modulated
-    by C" read as activated; rewriting the folded row alone, the last row as it was, reports its
-    new input."""
+    """C phosphorylating E at one site and dephosphorylating it at another drives `E
+    phosphorylates A` both ways, "modulated by C", a reactant of its folded rate read as
+    activated; rewriting the folded rows alone, the last row as it was, reports the new input."""
     mcp = _statements_server(tmp_path)
     out = _call(mcp, "make_changes", {
         "justification": "x",
-        "statements": ["r1: X -> E by C", "r2: A -> B by E"],
-        "bindings": {"r1+r2": "fold"},
-        "mechanisms": [{"statement_type": "Conversion+Conversion", "policy": "fold", "rate": "k",
-                        "parameters": ["k"]}],
+        "statements": ["r1: C phosphorylates E at S1", "r2: C dephosphorylates E at S2",
+                       "r3: E phosphorylates A at S3"],
+        "bindings": {"r1+r2+r3": "fold"},
+        "mechanisms": [{"statement_type": "Phosphorylation+Dephosphorylation+Phosphorylation",
+                        "policy": "fold", "rate": "k", "parameters": ["k"]}],
     })
     assert out["applied"] is True, out.get("error")
     said = " ".join(m["message"] for m in out["messages"])
-    assert ("`r2`: folding `r1` into its rate implies `modulated by C`, and its rate never falls "
-            "as C rises, so it reads as `activated by C`") in said
+    assert ("`r3`: folding `r1`, `r2` into its rate implies `modulated by C`, and its rate never "
+            "falls as C rises, so it reads as `activated by C`") in said
     out = _call(mcp, "make_changes", {
         "justification": "x",
-        "statement_edits": [{"op": "replace_row", "row": "r1: X -> E by D"}],
+        "statement_edits": [{"op": "replace_row", "row": "r1: D phosphorylates E at S1"},
+                            {"op": "replace_row", "row": "r2: D dephosphorylates E at S2"}],
     })
     assert out["applied"] is True, out.get("error")
     said = " ".join(m["message"] for m in out["messages"])

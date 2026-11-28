@@ -17,13 +17,13 @@ import pysb
 import pytest
 import sympy
 from conftest import rows_with_bindings
-from indra.statements import stmts_from_json
+from indra.statements import Agent, ModCondition, stmts_from_json
 
 from petab_mcp import mechanisms as M
 from petab_mcp import problem_sbml, regulation
 from petab_mcp.errors import MechanismError
 from petab_mcp.provenance import binding_of
-from petab_mcp.statements import _REACTIONS, indra_part, regulators, with_defaults
+from petab_mcp.statements import JOIN, _REACTIONS, indra_part, regulators, with_defaults
 
 
 def _library(definitions) -> dict:
@@ -140,6 +140,118 @@ def test_a_chain_folded_into_a_rate_is_signed_as_the_regulator_it_implies(rate, 
     assert e2.folded == ("r1",)
     assert e2.regulator_molecules == (() if "subj_0" in rate else ("inhibited_by_0",))
     assert e2.derived == derived and e2.rate["regulators"]["inhibited_by_0"]
+
+
+def _chain(stmts: list[dict], rate: str, *, lone: tuple = (), entities=None, based_on=None):
+    """``stmts`` as rows r1, r2... under one joint binding of a written ``rate``, each of ``lone``
+    a row bound alone after them, built by `make_changes`'s builder: the emissions."""
+    stype = JOIN.join(s["type"] for s in stmts)
+    library = _library([{"statement_type": stype, "policy": "fold", "rate": rate,
+                         "parameters": [p for p in ("k", "K") if p in rate],
+                         **({"based_on": based_on} if based_on else {})}])
+    parsed = stmts_from_json([with_defaults(s) for s in [*stmts, *lone]])
+    key = JOIN.join(f"r{i + 1}" for i in range(len(stmts)))
+    rows = [(s, "fold", f"r{i + 1}", None, None, key) for i, s in enumerate(parsed[:len(stmts)])]
+    rows += [(s, "indra_default", f"l{i + 1}") for i, s in enumerate(parsed[len(stmts):])]
+    return problem_sbml.to_antimony(rows, entities or {}, library)[1]
+
+
+_A_B = {"type": "Conversion", "obj_from": [{"name": "A"}], "obj_to": [{"name": "B"}]}
+_B_C = {"type": "Conversion", "obj_from": [{"name": "B"}], "obj_to": [{"name": "C"}]}
+
+
+@pytest.mark.parametrize(
+    "stmts, lone, entities, match",
+    [
+        # B of A -> B -> C is never formed: a row taking it acts on nothing.
+        ([_A_B, _B_C], [{"type": "Conversion", "obj_from": [{"name": "B"}],
+                         "obj_to": [{"name": "D"}]}], None,
+         r"binding 'r1\+r2' folds `B` away, every form of it, .* but row 'l1' take or make it"),
+        # MEK as RAF phosphorylates it is folded away with RAF's step.
+        ([_RAF_MEK, {"type": "Phosphorylation", "enz": {"name": "MEK"}, "sub": {"name": "ERK"},
+                     "residue": "T", "position": "185"}],
+         [{"type": "Phosphorylation", "enz": {"name": "MEK", "mods": [
+             {"mod_type": "phosphorylation", "residue": "S", "position": "218",
+              "is_modified": True}]}, "sub": {"name": "X"}, "residue": "S", "position": "1"}],
+         None, r"folds `MEK\{pS218\}` away as a step .* but row 'l1' take or make it"),
+        # ...and a species the problem reads in it.
+        ([_RAF_MEK, {"type": "Phosphorylation", "enz": {"name": "MEK"}, "sub": {"name": "ERK"},
+                     "residue": "T", "position": "185"}], [],
+         {"pMEK": Agent("MEK", mods=[ModCondition("phosphorylation", "S", "218")])},
+         r"folds `MEK\{pS218\}` away .* but species 'pMEK' take or make it"),
+    ],
+)
+def test_a_chain_is_refused_where_something_else_needs_what_it_folds_away(
+    stmts, lone, entities, match
+):
+    with pytest.raises(MechanismError, match=match):
+        _chain(stmts, "k", lone=tuple(lone), entities=entities)
+
+
+@pytest.mark.parametrize(
+    "stmts, lone",
+    [
+        # A control row folds nothing away: RAF's activity can be modelled beside it.
+        ([_SORAFENIB_RAF, _RAF_MEK], [
+            {"type": "Activation", "subj": {"name": "Y"}, "obj": {"name": "RAF"},
+             "obj_activity": "kinase"},
+            {"type": "Phosphorylation", "enz": {
+                "name": "RAF", "activity": {"activity_type": "kinase", "is_active": True}},
+             "sub": {"name": "X"}, "residue": "S", "position": "1"}]),
+        # A row writing none of the states of ERK between its two steps acts on whatever there is.
+        ([{"type": "Phosphorylation", "enz": {"name": "MEK"}, "sub": {"name": "ERK"},
+           "residue": "T", "position": "185"},
+          {"type": "Phosphorylation", "enz": {"name": "MEK"}, "sub": {"name": "ERK"},
+           "residue": "Y", "position": "187"}], [{"type": "DecreaseAmount", "obj": {"name": "ERK"}}]),
+    ],
+)
+def test_a_chain_builds_beside_rows_that_need_nothing_it_folds_away(stmts, lone):
+    _chain(stmts, "k/(1 + subj_0)" if stmts[0] is _SORAFENIB_RAF else "k", lone=tuple(lone))
+
+
+@pytest.mark.parametrize(
+    "rate, implied, derived",
+    [
+        ("k/(1 + subj_0/K)", {"inhibited_by": ["D0"]}, {}),
+        # D0 left a reactant, which mass action multiplies in: the chain reversed.
+        ("k", {"inhibited_by": ["D0"]}, {"inhibited_by_0": "activated_by"}),
+    ],
+)
+def test_an_inhibitor_of_what_the_last_row_takes_is_signed_on_its_rate(rate, implied, derived):
+    """"D0 inhibits A" folded into "A becomes B" composes nothing: D0 is an inhibitor of A's
+    transition, signed on its net rate."""
+    pop = {"type": "PopulationTransition", "source": {"name": "A"}, "target": {"name": "B"}}
+    *_, end = _chain([{"type": "Inhibition", "subj": {"name": "D0"}, "obj": {"name": "A"},
+                       "obj_activity": "activity"}, pop], rate, based_on="mass_action")
+    assert {k: [a["name"] for a in v] for k, v in end.implied.items()} == implied
+    assert end.derived == derived
+
+
+def test_an_input_the_last_row_takes_part_in_stays_unsigned():
+    """"A inhibits E" folded into "A -> B by E": A is what the reaction takes, so its effect as an
+    inhibitor of E cannot be told from its effect as a reactant, and the chain claims none."""
+    *_, end = _chain([{"type": "Inhibition", "subj": {"name": "A"}, "obj": {"name": "E"},
+                       "obj_activity": "activity"},
+                      {"type": "Conversion", "subj": {"name": "E"}, "obj_from": [{"name": "A"}],
+                       "obj_to": [{"name": "B"}]}], "k/(1 + subj_0/K)")
+    assert end.implied == {} and end.derived == {}
+
+
+def test_a_chain_is_signed_on_its_rules_as_written(monkeypatch):
+    """The reduction makes RAF, a catalyst no rule changes, a rate factor of ERK's step; the chain
+    is signed on the rules as written, RAF a reactant of it."""
+    seen = []
+    record = regulation.record
+
+    def spy(model, *args, **kwargs):
+        seen.append({str(r.rule_expression) for r in model.rules})
+        return record(model, *args, **kwargs)
+
+    monkeypatch.setattr(regulation, "record", spy)
+    *_, end = _chain([_RAF_MEK, {"type": "Phosphorylation", "enz": {"name": "MEK"},
+                                 "sub": {"name": "ERK"}, "residue": "T", "position": "185"}], "k")
+    assert seen == [{"ERK(T185='u') + RAF() >> ERK(T185='p') + RAF()"}]
+    assert end.rate["regulators"]["activated_by_0"]
 
 
 def test_a_chain_input_nothing_forms_is_refused_pointing_at_the_folded_rows():

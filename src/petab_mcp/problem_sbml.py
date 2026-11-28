@@ -173,6 +173,10 @@ def to_antimony(
         targets - entities.keys(),
     )
     _refuse_chains(model, emissions)
+    M.refuse_unfolded(rows, emissions, {
+        **{f"seed {name!r}": agent for name, agent, _ in seeds},
+        **{f"species {sid!r}": agent for sid, agent in entities.items()},
+    })
     made, synthesised = set(), set()
     for rule in model.rules:
         reactants = _monomer_names(rule.reactant_pattern)
@@ -209,7 +213,8 @@ def to_antimony(
     # copies it.
     as_written = (
         deepcopy(model, {id(time): time})
-        if reduce and any(row[4:5] and row[4] for row in rows) else None
+        if reduce and (any(row[4:5] and row[4] for row in rows)
+                       or any(e.implied for e in emissions)) else None
     )
     if as_written is not None:
         # The copy builds each expression again, evaluated, over parameters sympy takes as
