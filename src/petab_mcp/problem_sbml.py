@@ -209,6 +209,9 @@ def to_antimony(
         _n(a.name) for (stmt, _, prefix, *_), e in zip(rows, emissions)
         if e.joint and prefix != e.joint[-1] for a in M.named_agents(stmt)
     } - ruled - {_n(a.name) for a in entities.values()} - set(declared) - set(held)
+    # Nor is what a chain folds away in every form (B of A -> B -> C): read, it reads nothing.
+    folded_only |= {_n(Agent._from_json(f["agent"]).name) for e in emissions
+                    for f in e.folded_forms if f["any"] and not f.get("amount")} - set(held)
     _seed(
         model,
         [m for m in model.monomers if (m.name not in made or m.name in held)
@@ -336,29 +339,30 @@ def to_antimony(
                 ]
             )
         )
+    # An amount a rate reads that nothing forms is 0 throughout: a scheme's `amount(...)`, a role a
+    # written rate reads, or an input a chain implies, whether or not its net rate can be read.
     for e in emissions:
-        for name, written in e.amounts.items():
-            observable = model.observables[name]
-            if not reduction.reads(reduced.amounts.get(observable, observable), present):
-                raise MechanismError(_unformed(e, observable, written))
-        # An input of a chain its rate reads, formed nowhere, reads 0 throughout, whether or not
-        # the row's net rate could be read (:func:`regulation.record`).
+        if e.joint and e.prefix != e.joint[-1]:  # its binding's rules, read by its last row
+            continue
         stated = {kind: [Agent._from_json(a) for a in given] for kind, given in e.implied.items()}
         for rule in (model.rules[r] for r in e.rules if r in model.rules.keys()):
-            for observable in regulation._observables(rule.rate_forward):
+            for observable in (regulation._observables(rule.rate_forward)
+                               | regulation._observables(rule.rate_reverse)):
+                if reduction.reads(reduced.amounts.get(observable, observable), present):
+                    continue
                 found = regulation._READ.search(observable.name)
-                s = found and regulation.position(found.group(1))
-                if s and s.rpartition("_")[0] in stated and not reduction.reads(
-                    reduced.amounts.get(observable, observable), present
+                if (s := found and regulation.position(found.group(1))) and (
+                    s.rpartition("_")[0] in stated
                 ):
                     raise MechanismError(
                         f"row {e.prefix!r}: its rate reads `{regulation._said(s, stated)}`, but "
                         f"nothing in the model forms {regulation._agent(stated, s)}, so the rate "
                         "does not change with it. Add the statement that forms it, declare it "
-                        "present in "
-                        f"`seeds`, or rewrite the rows folded into its rate "
+                        "present in `seeds`, or rewrite the rows folded into its rate "
                         f"({', '.join(e.folded)})"
                     )
+                raise MechanismError(_unformed(e, observable, e.amounts.get(
+                    observable.name, str(observable.reaction_pattern))))
     if notes is not None:
         # On the reduced rules' expansion, where a catalyst is its amount (:mod:`reduction`).
         constant = {

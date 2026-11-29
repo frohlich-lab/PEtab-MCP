@@ -789,12 +789,10 @@ def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
         (None, (IncreaseAmount(None, Agent("K")), Conversion(Agent("K"), [_A], [_B]),
                 Conversion(None, [_B], [_C])), {"rate": "kcat"},
          r"row 'r1' folds into the rate of row 'r3' with nothing carrying its effect"),
-        # The rate reading what the chain folds away would read a constant.
-        (None, (Conversion(None, [_A], [_B]), Conversion(None, [_B], [_C])),
-         {"rate": "kcat*obj_to_0"}, r"its rate reads B, which folding `r1` forms nowhere"),
         # A control row's subject the reaction takes, read nowhere, would have no effect.
         (None, (Inhibition(_A, Agent("E")), Conversion(Agent("E"), [_A], [_B])), {"rate": "kcat"},
-         r"A, which row 'r2''s reaction takes, is read nowhere in its rate"),
+         r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect.*where "
+         r"the reaction takes it too, reading it is what carries the row"),
         # Two forms of one molecule entering would be multiplied in twice.
         (None, (Activation(Agent("D"), Agent("E")),
                 Inhibition(Agent("D", mods=[ModCondition("phosphorylation", "S", "1")]),

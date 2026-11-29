@@ -67,6 +67,8 @@ from indra.assemblers.pysb.sites import get_binding_site_name, get_mod_site_name
 from indra.statements import (
     Agent,
     BoundCondition,
+    Gap,
+    Gef,
     Modification,
     RegulateActivity,
     Statement,
@@ -355,10 +357,13 @@ def _mod_states(stmt: Statement) -> tuple[str, str] | None:
 
 
 def _activity_site(stmt: Statement, role: str) -> str | None:
-    """The site ``act`` names on ``role``: the statement's object activity, an enzyme's implied
-    activity, or the activity a subject is written with (INDRA's default ``activity``)."""
+    """The site ``act`` names on ``role``: the statement's object activity (a GEF's or GAP's
+    ``gtpbound``), an enzyme's implied activity, or the activity a subject is written with
+    (INDRA's default ``activity``)."""
     if isinstance(stmt, RegulateActivity) and role == "obj":
         return stmt.obj_activity
+    if isinstance(stmt, (Gef, Gap)) and role == "ras":
+        return "gtpbound"
     if isinstance(stmt, Modification) and role == "enz":
         return mod_acttype_map.get(type(stmt), "activity")
     agent = role_agents(stmt).get(role) or _by_name(stmt).get(role)

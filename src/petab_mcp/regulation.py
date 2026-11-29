@@ -825,8 +825,9 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
     bounds. Each name ranges as its assumptions allow here: a parameter is positive, or never
     negative where a comparison reads it (:func:`_named`).
 
-    Refused only on what is shown: a regulator nothing in the model forms, and one J does not
-    change with, which acts only on a step J cannot see (:func:`_unseen`). A row with no one net
+    Refused only on what is shown: a regulator J does not change with, which acts only on a step J
+    cannot see (:func:`_unseen`); one nothing in the model forms is refused before
+    (:func:`problem_sbml.to_antimony`). A row with no one net
     rate, or whose J cannot be read, claims no direction: each regulator it implies is
     ``modulated_by``; so does one whose J can go negative or pass a pole (:func:`_well_posed`). A
     ``modulated_by`` that also acts on a step taking the product away (:func:`_consuming`) is not
@@ -852,14 +853,6 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
             out.append(replace(emission, derived=_unsigned(positions),
                                rate={"none": "its net rate could not be read", "failed": True}))
             continue
-        for s in positions:
-            if not rate.regulators.get(s):
-                raise MechanismError(
-                    f"row {prefix!r}: its rate reads `{_said(s, stated)}`, but nothing in the model "
-                    f"forms {_agent(stated, s)}, so the rate does not change with it. Add the "
-                    "statement that forms it, declare it present in `seeds`, or rewrite the rows "
-                    f"folded into its rate ({', '.join(emission.folded)})"
-                )
         signed, domain = _timed(rate, times)
         ill = not _well_posed(signed.value)
         deadline = monotonic() + ROW_SECONDS

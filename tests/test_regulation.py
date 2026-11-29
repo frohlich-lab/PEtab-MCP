@@ -565,8 +565,9 @@ def test_a_joint_scheme_refuses_a_row_it_drops_without_effect():
                                              r"it has no subject to read"):
         _scheme_chain(["r1: E is degraded", "r2: S -> P by E"],
                       "subj_1() + obj_from_0_1() >> subj_1() + obj_to_0_1() @ k", "k")
-    with pytest.raises(MechanismError, match=r"S, which takes part in row 'p''s reaction, is read "
-                                             r"nowhere in the scheme's rates"):
+    with pytest.raises(MechanismError, match=r"its subject S taking part in it, but the scheme "
+                                             r"reads S nowhere, nor binds it where the reaction "
+                                             r"cannot run"):
         _scheme_chain(["x: S inhibits C", "p: S -> T by C"],
                       "subj_1() + obj_from_1() >> subj_1() + obj_to_1() @ k", "k")
 
@@ -586,8 +587,8 @@ _STEPS = ("subj_1() + obj_1(activity='inactive') >> subj_1() + obj_1(activity='a
         # A, which the reaction takes, read so its rate rises with the A inhibiting E.
         (("r1: A inhibits E", "r2: A -> B by E"),
          "subj_1() + obj_from_0_1() >> subj_1() + obj_to_0_1() @ k*amount(subj_0)", ("k",), (),
-         r"by row 'r1', A lowers the reaction of row 'r2', which it takes part in, but the rate "
-         r"of rule 'r1_r2_r0' rises as `amount\(subj_0\)` rises"),
+         r"by row 'r1', A lowers the reaction of row 'r2', but the rate of rule 'r1_r2_r0' rises "
+         r"as `amount\(subj_0\)` rises"),
         # H's own phosphorylation, then its inhibition of A, both folded with H read nowhere.
         (("r1: H autophosphorylates at S40", "r2: H inhibits A", "r3: A -> B by D"),
          "subj_2() + obj_from_0_2() >> subj_2() + obj_to_0_2() @ k", ("k",), (),
@@ -636,6 +637,13 @@ def test_a_joint_scheme_is_refused_where_a_row_has_no_effect_or_one_it_does_not_
 def test_a_joint_scheme_builds_where_each_row_leaves_its_claimed_effect(rows, scheme, parameters):
     end = _row(rows[-1])["statement"]["type"]
     _build([(tuple(rows), "joint")], _scheme(end, scheme, *parameters, policy="joint"))
+
+
+def test_a_rate_reading_what_its_chain_folds_away_reads_nothing():
+    """B of A -> B -> C is formed nowhere, nor seeded: a rate reading it reads 0 throughout."""
+    with pytest.raises(MechanismError, match=r"its rate reads `amount\(B\(\)\)`, but nothing in "
+                                             r"the model forms it"):
+        _chain([_A_B, _B_C], "k*obj_to_0_0")
 
 
 def test_what_only_folded_rows_name_is_no_species():
@@ -2118,11 +2126,12 @@ _REAC_R = "enz_2() + sub_2(mod_2='off') >> enz_2() + sub_2(mod_2='on') @ kc"
         # C's step slower as C rises: C would activate E.
         (_ON_OFF, "obj_0(activity='active') >> obj_0(activity='inactive') @ ki/(1+amount(subj_0))"
                   f"\n{_STEP_Y}\n{_REAC_R}", ("ki", "ka", "kc"),
-         r"rule 'x_y_r_r0' makes row 'x''s claim, but its rate falls as C rises"),
+         r"by row 'x', C raises the step it drives, but the rate of rule 'x_y_r_r0' falls"),
         # C catalysing the way back too.
         (_ON_OFF, "subj_0() + obj_0(activity='active') | subj_0() + obj_0(activity='inactive') "
                   f"@ ki, kr\n{_STEP_Y}\n{_REAC_R}", ("ki", "kr", "ka", "kc"),
-         r"rule 'x_y_r_r0' makes row 'x''s claim, and C drives its way back too"),
+         r"by row 'x', C lowers the way back of the step it drives, but the rate of rule "
+         r"'x_y_r_r0' rises as C rises"),
         # The reaction ignoring the activity C turns, or reading the other one.
         (_ON_OFF, f"{_STEP_X}\n{_STEP_Y}\nE() + sub_2(mod_2='off') >> E() + sub_2(mod_2='on') @ kc",
          ("ki", "ka", "kc"), r"rule 'x_y_r_r2', which makes row 'r''s claim, does not take E "
@@ -2138,7 +2147,8 @@ _REAC_R = "enz_2() + sub_2(mod_2='off') >> enz_2() + sub_2(mod_2='on') @ kc"
         (("r1: A inhibits E", "r2: A -> B by E"),
          "subj_1(s=None) + obj_from_0_1(e=None) | subj_1(s=1) % obj_from_0_1(e=1) @ kon, koff\n"
          "subj_1(s=1) % obj_from_0_1(e=1) >> subj_1(s=None) + obj_to_0_1() @ kc",
-         ("kon", "koff", "kc"), r"A, which takes part in row 'r2''s reaction, is read nowhere"),
+         ("kon", "koff", "kc"), r"its subject A taking part in it, but the scheme reads A "
+                                r"nowhere, nor binds it where the reaction cannot run"),
         # The rules taking what a folded row makes, which no rule makes.
         (("r1: C increases D", "r2: D decreases A"),
          "subj_1() + obj_1() >> subj_1() @ k1/(1+amount(subj_0)/Ki0)", ("k1", "Ki0"),
@@ -2206,3 +2216,123 @@ def test_a_step_making_nothing_the_next_row_takes_suggests_a_control_row():
         _build([(("a: AKT phosphorylates FOXO at T24",
                   "m: FOXO{-pT24} moves from cytoplasm to nucleus"), "fold")],
                _rate_of("Translocation", "k/(1+enz_0/K)", "k", "K"))
+
+
+# ------------------------------------------------------------------- chains: fourth fuzz round
+_REAC_1 = "enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on')"
+
+
+@pytest.mark.parametrize(
+    "rows, definitions, match",
+    [
+        # A composed step's product drives no row of its own: it is formed nowhere.
+        ([(("r1: G6P becomes F6P", "r2: F6P activates PFK", "r3: F6P -> FBP by PFK"), "fold")],
+         [_rate_of("Conversion", "k", "k")],
+         r"'r2' is driven by what a step composed into the reaction makes"),
+        ([(("a: MEK phosphorylates ERK at T185", "f: ERK{pT185} activates MEK",
+            "b: MEK phosphorylates ERK at Y187"), "fold")],
+         [_rate_of("Phosphorylation", "k*sub_0/(K+sub_0)", "k", "K")],
+         r"'f' is driven by what a step composed into the reaction makes"),
+        # A molecule one binding folds away, another takes as present.
+        ([(("r1: X becomes M", "r2: M becomes Z"), "fold"),
+          (("r3: D activates M", "r4: M phosphorylates S at S1"), "fold2")],
+         [_rate_of("PopulationTransition", "k", "k", based_on="mass_action"),
+          {**_rate_of("Phosphorylation", "k*subj_0", "k"), "policy": "fold2"}],
+         r"folds `M` away, every form of it, .* but binding 'r3\+r4' makes or acts on it"),
+        # A basal step the rate leaves no trace of, after a control row.
+        ([(("r1: G activates P", "r2: P is phosphorylated at S1", "r3: P phosphorylates S at S1"),
+           "fold")], [_rate_of("Phosphorylation", "k*subj_0", "k")],
+         r"row 'r2' folds into the rate of row 'r3' with nothing carrying its effect"),
+        # A rate reading what the chain composes away reads nothing.
+        ([(("r1: A -> B{-pS1}", "r2: B is phosphorylated at S1"), "fold")],
+         [_rate_of("Phosphorylation", "k*obj_to_0_0", "k", based_on="basal")],
+         r"its rate reads `amount\(B\(S1=\('u', WILD\)\)\)`, but nothing in the model forms it"),
+        # A control row on another form of what the reaction takes.
+        ([(("x: C inhibits A{@nucleus}", "r: A{@cytoplasm} becomes B"), "fold")],
+         [_rate_of("PopulationTransition", "k/(1+subj_0)", "k", based_on="mass_action")],
+         r"\['x'\] drive no row after them"),
+    ],
+)
+def test_a_chain_is_refused_where_round_four_found_it_unfaithful(rows, definitions, match):
+    with pytest.raises(MechanismError, match=match):
+        _build(rows, *definitions)
+
+
+@pytest.mark.parametrize(
+    "rows, definition, implied, derived",
+    [
+        # A phosphatase undoing what the kinase makes acts beside it: no second way, opposite.
+        ([(("r: RAF phosphorylates MEK at S218", "d: PP2A dephosphorylates MEK at S218",
+            "p: MEK{pS218} phosphorylates ERK at T185"), "fold")],
+         _rate_of("Phosphorylation", "k*enz_0/(1 + enz_1)", "k"),
+         {"activated_by": ["RAF"], "inhibited_by": ["PP2A"]}, {}),
+        # A control row feeds no phosphatase it does not turn: C stays an inhibitor, reversed.
+        ([(("x: C inhibits E", "d: P dephosphorylates E at S5", "p: E{pS5} phosphorylates S at S1"),
+           "fold")], _rate_of("Phosphorylation", "k*subj_0/(1 + enz_1/K)", "k", "K"),
+         {"inhibited_by": ["C", "P"]}, {"inhibited_by_0": "activated_by"}),
+        # A step feeding a control row that ends the chain composes into its activation.
+        ([(("p: CDK7 phosphorylates CDK1 at T161", "a: CycB activates CDK1{pT161}"), "fold")],
+         _rate_of("Activation", "k*enz_0", "k"), {"activated_by": ["CDK7"]}, {}),
+        # A binding of the last row's own enzyme, the receptor named first.
+        ([(("r1: EGFR binds EGF", "r2: EGFR{!EGF} autophosphorylates at Y1068"), "fold")],
+         _rate_of("Autophosphorylation", "k*members_1_0", "k"), {"activated_by": ["EGF"]}, {}),
+    ],
+)
+def test_a_chain_builds_and_signs_where_round_four_found_it_wrong(rows, definition, implied,
+                                                                  derived):
+    end = _end(_build(rows, definition))
+    assert (_kinds(end), end.derived) == (implied, derived)
+
+
+def test_a_seed_of_what_a_chain_composes_away_is_refused_though_the_rate_reads_it():
+    """S, made by C -> S and moved to the nucleus in one step, starts nowhere: the rate reading it
+    reads the form the chain folds away, not a catalyst folded out of the rule."""
+    with pytest.raises(MechanismError, match=r"folds `S\{@cytoplasm\}` away .* but seed 'S' "
+                                             r"starts it"):
+        _chain([{"type": "Conversion", "obj_from": [{"name": "C"}], "obj_to": [{"name": "S"}]},
+                {"type": "Translocation", "agent": {"name": "S"}, "from_location": "cytoplasm",
+                 "to_location": "nucleus"}], "k*obj_to_0_0", seeds=[("S", Agent("S"), 1.0)])
+
+
+@pytest.mark.parametrize(
+    "rows, scheme, parameters, match",
+    [
+        # A step's subject read so the reaction falls with it, against the step it drives.
+        (("x: C activates E", "p: E{activity:on} phosphorylates S at S1"),
+         "subj_0() + obj_0(activity='inactive') >> subj_0() + obj_0(activity='active') @ ka\n"
+         f"{_REAC_1} @ kc/(1 + amount(subj_0))", ("ka", "kc"),
+         r"by row 'x', C raises the reaction of row 'p', but the rate of rule 'x_p_r1' falls"),
+        (("r1: RAF phosphorylates MEK at S218", "r2: MEK{pS218} phosphorylates ERK at T185"),
+         "enz_0() + sub_0(mod_0='off') >> enz_0() + sub_0(mod_0='on') @ ka\n"
+         f"{_REAC_1} @ kb/(1 + amount(enz_0))", ("ka", "kb"),
+         r"by row 'r1', RAF raises the reaction of row 'r2', but the rate of rule 'r1_r2_r1' "
+         r"falls"),
+        # An activation step the reaction ignores: E's activity drives nothing.
+        (("x: K activates E", "r: E phosphorylates A at S1"),
+         "subj_0() + obj_0(activity='inactive') >> subj_0() + obj_0(activity='active') @ ka\n"
+         "E() + sub_1(mod_1='off') >> E() + sub_1(mod_1='on') @ kc", ("ka", "kc"),
+         r"does not take E active as that row writes it"),
+    ],
+)
+def test_a_joint_scheme_is_refused_where_round_four_found_it_unfaithful(rows, scheme, parameters,
+                                                                        match):
+    end = _row(rows[-1])["statement"]["type"]
+    with pytest.raises(MechanismError, match=match):
+        _build([(tuple(rows), "joint")], _scheme(end, scheme, *parameters, policy="joint"))
+
+
+def test_a_joint_scheme_may_write_a_folded_rows_subject_as_the_reactions_catalyst():
+    """RAF in ERK's rule, MEK left out as a rate folds it: RAF is an input, held as a molecule."""
+    end = _build([(("r: RAF phosphorylates MEK at S218", "p: MEK phosphorylates ERK at T185"),
+                   "joint")],
+                 _scheme("Phosphorylation", "enz_0() + sub_1(mod_1='off') >> enz_0() + "
+                                            "sub_1(mod_1='on') @ kc", "kc", policy="joint"))[-1]
+    assert _kinds(end) == {"activated_by": ["RAF"]}
+
+
+def test_act_on_a_gef_or_gaps_target_is_its_gtpbound():
+    """A scheme's `act` on a GEF's `ras` turns gtpbound, the state the GEF claims."""
+    end = _build([("g: D is a GEF for N", "written")],
+                 _scheme("Gef", "gef() + ras(act='inactive') >> gef() + ras(act='active') @ k",
+                         "k"))[-1]
+    assert end.rules
