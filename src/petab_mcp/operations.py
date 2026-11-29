@@ -1636,6 +1636,14 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
         stated, _, position = name.rpartition("_")
         return stated, text(((row.get("emission") or {}).get("implied") or {})[stated][int(position)])
 
+    def unshown_of(row: dict) -> dict[str, None]:
+        """What ``row``'s chain readings whose sign cannot be shown say, each once."""
+        return dict.fromkeys(
+            f"`{row['prefix']}`: {reading['says']}, but the rate of rule {reading['rule']!r} "
+            f"cannot be shown to move one way as {reading['agent']} rises, so that is not checked"
+            for reading in ((row.get("emission") or {}).get("rate") or {}).get("coefficients") or ()
+            if reading.get("way") is None)
+
     before = {row["prefix"]: row for row in (base or {}).get("rows", [])}
     now = {row["prefix"]: row for row in record.get("rows", [])}
     bound_before, bound = (base or {}).get("bindings") or {}, record.get("bindings") or {}
@@ -1643,7 +1651,7 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
     restored: dict[tuple[str, str, str], list[str]] = {}
     negative: list[tuple[str, list[str]]] = []
     taking: dict[tuple[str, str, str], list[str]] = {}
-    unshown: list[str] = []  # readings of a chain's reactions whose sign cannot be shown
+    unshown: list[str] = []
     broken = []
     for row in record.get("rows", []):
         emission = row.get("emission") or {}
@@ -1664,14 +1672,7 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
         )
         was = (old.get("emission") or {}).get("derived") or {} if same else {}
         how = f"folding `{'`, `'.join(emission.get('folded') or ())}` into its rate implies"
-        olds = [r.get("way") for r in (((old or {}).get("emission") or {}).get("rate") or {}).get(
-            "coefficients") or ()] if same else []
-        unshown += [
-            f"`{row['prefix']}`: {reading['says']}, but the rate of rule {reading['rule']!r} "
-            f"cannot be shown to move one way as {reading['agent']} rises, so that is not checked"
-            for at, reading in enumerate(rate.get("coefficients") or ())
-            if reading.get("way") is None and not (at < len(olds) and olds[at] is None)
-        ]
+        unshown += [m for m in unshown_of(row) if not (same and m in unshown_of(old))]
         if not same:
             for name, steps in (rate.get("consumes") or {}).items():
                 stated, agent = said(row, name)

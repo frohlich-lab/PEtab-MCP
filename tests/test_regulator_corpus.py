@@ -240,7 +240,7 @@ def test_the_corpus_entry_keeps_its_verdict(entry):
                   if k != "modulated_by"}
         if not claims:
             continue
-        reaction = regulation._reaction_of(stmt, emission)
+        reaction = regulation._reaction_of(stmt, emission, {r[2]: r[0] for r in rows})
         if "none" in emission.rate:  # no one net rate: signed on the rates of its reactions
             for s, claim in claims.items():
                 for rate in map(regulation.restored, emission.rate["written"]):

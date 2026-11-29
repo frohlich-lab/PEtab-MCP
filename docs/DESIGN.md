@@ -76,7 +76,8 @@ Principles to hold onto when extending this package.
   for what the reaction takes. Every sign is read on the expanded reactions, as the net rate is:
   mass action and the way each runs are BioNetGen's; each such reading is kept and signed again on
   every version's bounds, as the net rate is, a reversal refused and a sign that cannot be shown
-  said. Each input is recorded as the kind the reaction's rate
+  said. An input driving a step whose product the last row takes is signed on that step: the last
+  row's net rate holds the product at its amount and cannot see it. Each input is recorded as the kind the reaction's rate
   shows for every value of its names within their bounds: inhibited where it never rises with it,
   activated where it never falls, modulated where neither can be shown (where the reaction has no
   one net rate, the rates of the reactions making it show it instead, unless another reaction of

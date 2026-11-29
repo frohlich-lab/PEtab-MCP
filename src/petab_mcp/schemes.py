@@ -748,15 +748,16 @@ def _pattern_side(over, model, side, agents, fresh):
     out = []
     for complex_ in side:
         mps = []
-        inside = {_molecule_agent(over, mol.name, agents).name for mol in complex_}
-        for mol in complex_:
+        names = [_molecule_agent(over, mol.name, agents).name for mol in complex_]
+        for at, mol in enumerate(complex_):
             agent = _molecule_agent(over, mol.name, agents)
             monomer = model.monomers[_n(agent.name)]
             # Its bonds held as written (`ANY`), but to a partner in this complex, whose bond the
             # scheme writes; a molecule made new is free of all but those it writes.
+            others = names[:at] + names[at + 1:]
             stated = {site: value for site, value in _plain(get_site_pattern(agent)).items()
                       if value is not ANY or not any(
-                          get_binding_site_name(bc.agent) == site and bc.agent.name in inside
+                          get_binding_site_name(bc.agent) == site and bc.agent.name in others
                           for bc in agent.bound_conditions)}
             given = {
                 _site_name(over, mol.name, s, agents): _site_value(over, s, v) for s, v in mol.sites
