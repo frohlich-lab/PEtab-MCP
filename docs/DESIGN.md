@@ -56,18 +56,20 @@ Principles to hold onto when extending this package.
   states the last row writes on it, which must then be the ones it starts in (its activity, turned
   by a control row, may still be modelled elsewhere). A binding's partner (the ligand) read
   in the rate is an input too, as is what a row with no subject converts on. A row feeds another
-  only on the reaction's way, composing into it or making the next catalyst; one putting back what
-  another changed (a kinase after its phosphatase) acts beside it. A claim the maths would drop is
+  only on the reaction's way, composing into it or making the next catalyst, and only with what it
+  makes, as it makes it; two kinases of one site, or a kinase after its phosphatase, act side by
+  side. A claim the maths would drop is
   refused: a folded row whose effect nothing in the rate carries, a row that changes nothing, a row
   driven by what a composed step makes, a driver in a form the reaction does not have, a rate
-  reading a form folded away or one nothing forms, an input the reaction takes that the rate never
-  reads or reads against its sign, one molecule entering twice, a row feeding back through the
+  reading a form folded away or one nothing forms, an input the reaction takes whose read does not
+  move the rate or moves it against its sign, one molecule entering twice, a row feeding back through the
   reaction's own product, by its subject or by what it takes (read the product in the last row's
   rate instead). A scheme folds a row it writes no step for, reading its input as an amount or
-  binding it as a molecule (sorafenib sequestering RAF); it composes nothing, so what a folded row
-  makes no rule makes, and a rule taking it never fires. A control row's step turns its object's
-  activity alone, its subject binding it or not, and each row it drives takes the object in the
-  activity that row writes. Where the net rate cannot show a subject's sign, each rule's rate is
+  binding it as a molecule (sorafenib sequestering RAF); it composes nothing, so no rule makes what
+  a folded row makes, and a rule taking it never fires. Each written step feeds the rows it drives:
+  their rules take what it changes in the states those rows write, else in the form the step
+  raises; a control row's step turns its object's activity alone, its subject binding it or not.
+  Where the net rate cannot show a subject's sign, each rule's rate is
   written to move with it the chain's way: a step's own rate up, its way back not up, a later
   step's as the rows before drive it, and the reaction's where the row is a step or its subject
   takes part. Each input is recorded as the kind the reaction's rate

@@ -751,8 +751,8 @@ def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
                 Phosphorylation(_MEK, Agent("ERK", mods=[ModCondition("phosphorylation", "T",
                                                                         "185", False)]),
                                 "Y", "187")),
-         {"rate": "kcat"}, r"row 'r1' makes `ERK\{pT185\}`, but row 'r2' takes .* the form it "
-                           r"starts from: it makes nothing 'r2' takes"),
+         {"rate": "kcat"}, r"\['r1'\] drive no row after them.*a step feeds a row only what "
+                           r"that row takes, as it makes it"),
         # A binding into what the last row takes composes into no rate...
         (None, (Complex([_A, _B]), Conversion(None, [_A], [_C])), {"rate": "kcat"},
          r"row 'r1' binds .* which a rate composes no binding into"),
