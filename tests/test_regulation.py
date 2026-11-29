@@ -194,9 +194,11 @@ def test_a_chain_folded_into_a_rate_is_signed_as_the_regulator_it_implies(rate, 
     assert e2.derived == derived and e2.rate["regulators"]["inhibited_by_0"]
 
 
-def _chain(stmts: list[dict], rate: str, *, lone: tuple = (), entities=None, based_on=None):
+def _chain(stmts: list[dict], rate: str, *, lone: tuple = (), entities=None, based_on=None,
+           seeds=()):
     """``stmts`` as rows r1, r2... under one joint binding of a written ``rate``, each of ``lone``
-    a row bound alone after them, built by `make_changes`'s builder: the emissions."""
+    a row bound alone after them, built by `make_changes`'s builder with ``seeds``: the
+    emissions."""
     stype = JOIN.join(s["type"] for s in stmts)
     library = _library([{"statement_type": stype, "policy": "fold", "rate": rate,
                          "parameters": [p for p in ("k", "K") if p in rate],
@@ -205,7 +207,7 @@ def _chain(stmts: list[dict], rate: str, *, lone: tuple = (), entities=None, bas
     key = JOIN.join(f"r{i + 1}" for i in range(len(stmts)))
     rows = [(s, "fold", f"r{i + 1}", None, key) for i, s in enumerate(parsed[:len(stmts)])]
     rows += [(s, "indra_default", f"l{i + 1}") for i, s in enumerate(parsed[len(stmts):])]
-    return problem_sbml.to_antimony(rows, entities or {}, library)[1]
+    return problem_sbml.to_antimony(rows, entities or {}, library, seeds=list(seeds))[1]
 
 
 _A_B = {"type": "Conversion", "obj_from": [{"name": "A"}], "obj_to": [{"name": "B"}]}
@@ -220,23 +222,33 @@ _B_C = {"type": "Conversion", "obj_from": [{"name": "B"}], "obj_to": [{"name": "
         # B of A -> B -> C is never formed: a row taking it acts on nothing.
         ([_A_B, _B_C], [{"type": "Conversion", "obj_from": [{"name": "B"}],
                          "obj_to": [{"name": "D"}]}], None,
-         r"binding 'r1\+r2' folds `B` away, every form of it, .* but row 'l1' make or need it"),
+         r"binding 'r1\+r2' folds `B` away, every form of it, .* but row 'l1' make or act on it"),
         # MEK as RAF phosphorylates it is folded away with RAF's step.
         ([_RAF_MEK, {"type": "Phosphorylation", "enz": {"name": "MEK"}, "sub": {"name": "ERK"},
                      "residue": "T", "position": "185"}],
          [{"type": "Phosphorylation", "enz": {"name": "MEK", "mods": [
              {"mod_type": "phosphorylation", "residue": "S", "position": "218",
               "is_modified": True}]}, "sub": {"name": "X"}, "residue": "S", "position": "1"}],
-         None, r"folds `MEK\{pS218\}` away as a step .* but row 'l1' make or need it"),
+         None, r"folds `MEK\{pS218\}` away as a step .* but row 'l1' make or act on it"),
         # ...and a species the problem reads in it.
         ([_RAF_MEK, {"type": "Phosphorylation", "enz": {"name": "MEK"}, "sub": {"name": "ERK"},
                      "residue": "T", "position": "185"}], [],
          {"pMEK": Agent("MEK", mods=[ModCondition("phosphorylation", "S", "218")])},
-         r"folds `MEK\{pS218\}` away .* but species 'pMEK' make or need it"),
-        # A phosphatase taking Y187 off the composite's product makes ERK between its two steps.
+         r"folds `MEK\{pS218\}` away .* but species 'pMEK' make or act on it"),
+        # A phosphatase taking Y187 off the composite's product makes ERK between its two steps...
         (_DUAL, [{"type": "Dephosphorylation", "enz": {"name": "PP"}, "sub": {"name": "ERK"},
                   "residue": "Y", "position": "187"}], None,
-         r"folds `ERK\{-pY187, pT185\}` away .* but row 'l1' make or need it"),
+         r"folds `ERK\{-pY187, pT185\}` away .* but row 'l1' make or act on it"),
+        # ...and one taking T185 off acts on it, leaving forms the composite takes no more.
+        (_DUAL, [{"type": "Dephosphorylation", "enz": {"name": "DUSP"}, "sub": {"name": "ERK"},
+                  "residue": "T", "position": "185"}], None,
+         r"folds `ERK\{-pY187, pT185\}` away .* but row 'l1' make or act on it"),
+        # A catalyst folded out of the rule and read nowhere: its amount is no longer followed.
+        ([{"type": "Activation", "subj": {"name": "C"}, "obj": {"name": "E"},
+           "obj_activity": "activity"},
+          {"type": "Conversion", "subj": {"name": "E"}, "obj_from": [{"name": "A"}],
+           "obj_to": [{"name": "B"}]}], [{"type": "DecreaseAmount", "obj": {"name": "E"}}], None,
+         r"folds `E` out of its reaction, read nowhere, .* but row 'l1' make or take it away"),
     ],
 )
 def test_a_chain_is_refused_where_something_else_needs_what_it_folds_away(
@@ -261,9 +273,6 @@ def test_a_chain_is_refused_where_something_else_needs_what_it_folds_away(
            "residue": "T", "position": "185"},
           {"type": "Phosphorylation", "enz": {"name": "MEK"}, "sub": {"name": "ERK"},
            "residue": "Y", "position": "187"}], [{"type": "DecreaseAmount", "obj": {"name": "ERK"}}]),
-        # ERK{pT185} is in the composite's product too, so a row taking it needs no folded form.
-        (_DUAL, [{"type": "Dephosphorylation", "enz": {"name": "DUSP"}, "sub": {"name": "ERK"},
-                  "residue": "T", "position": "185"}]),
         # What a composed step makes beside what it feeds is made by the composite.
         ([{"type": "Conversion", "obj_from": [{"name": "A"}], "obj_to": [{"name": "B"},
                                                                        {"name": "D"}]}, _B_C],
@@ -290,6 +299,72 @@ def test_an_inhibitor_of_what_the_last_row_takes_is_signed_on_its_rate(rate, imp
                        "obj_activity": "activity"}, pop], rate, based_on="mass_action")
     assert {k: [a["name"] for a in v] for k, v in end.implied.items()} == implied
     assert end.derived == derived
+
+
+def _agent(name: str, *sites: tuple[str, str, bool]) -> dict:
+    return {"name": name, "mods": [{"mod_type": "phosphorylation", "residue": r, "position": n,
+                                    "is_modified": m} for r, n, m in sites]}
+
+
+_W_S = {"type": "Conversion", "obj_from": [{"name": "W"}], "obj_to": [{"name": "S"}]}
+_E_S = {"type": "Phosphorylation", "enz": {"name": "E"}, "sub": {"name": "S"}, "residue": "T",
+        "position": "20"}
+
+
+@pytest.mark.parametrize("stmts, rate, kwargs", [
+    # A composite making a molecule in a written state writes it whole.
+    ([_A_B | {"obj_to": [{"name": "X"}]},
+      {"type": "Conversion", "obj_from": [{"name": "X"}],
+       "obj_to": [_agent("B", ("S", "1", True))]}], "k", {}),
+    # A molecule made new is in its default state, the unmodified S the phosphorylation takes...
+    ([_W_S, _E_S], "k", {}),
+    # ...and S, which the composite still makes phosphorylated, folds away only unmodified.
+    ([_W_S | {"obj_to": [_agent("S", ("T", "20", False))]}, _E_S], "k",
+     {"entities": {"pS": Agent("S", mods=[ModCondition("phosphorylation", "T", "20")])}}),
+    # A seed leaving Y187 unwritten is ERK as the composite takes it.
+    (_DUAL, "k", {"seeds": [("seed0", Agent("ERK", mods=[
+        ModCondition("phosphorylation", "Y", "187", False)]), 1.0)]}),
+    # Wee1 phosphorylating CDK1 at Y15 lowers CDK1{-pY15}: an inhibitor, as the row writes it.
+    ([{"type": "Phosphorylation", "enz": {"name": "Wee1"}, "sub": {"name": "CDK1"},
+       "residue": "Y", "position": "15"},
+      {"type": "Phosphorylation", "enz": _agent("CDK1", ("Y", "15", False)), "sub": {"name": "X"},
+       "residue": "S", "position": "10"}], "k/(1 + enz_0/K)", {}),
+    # A binding folded with its ligand read in the rate.
+    ([{"type": "Complex", "members": [{"name": "EGF"}, {"name": "EGFR"}]},
+      {"type": "Phosphorylation", "enz": {"name": "EGFR", "bound_conditions": [
+          {"agent": {"name": "EGF"}, "is_bound": True}]}, "sub": {"name": "S"}, "residue": "Y",
+       "position": "5"}], "k*members_0_0", {}),
+])
+def test_a_chain_builds_where_its_rows_describe_a_faithful_model(stmts, rate, kwargs):
+    *_, end = _chain(stmts, rate, **kwargs)
+    assert end.rules
+
+
+def test_two_chains_folding_one_intermediate_both_build():
+    """A -> X -> B and B -> X -> A each fold X away; neither builds X, so neither needs it."""
+    library = _library([{"statement_type": "Conversion+Conversion", "policy": "f", "rate": "k",
+                         "parameters": ["k"]}])
+    conv = [{"type": "Conversion", "obj_from": [{"name": a}], "obj_to": [{"name": b}]}
+            for a, b in (("A", "X"), ("X", "B"), ("B", "X"), ("X", "A"))]
+    stmts = stmts_from_json([with_defaults(c) for c in conv])
+    problem_sbml.to_antimony(
+        [(s, "f", p, None, "a+b" if p in "ab" else "c+d") for s, p in zip(stmts, "abcd")], {},
+        library)
+
+
+def test_a_joint_rate_reads_a_list_role_by_agent_then_statement():
+    M.written({"statement_type": "Inhibition+Conversion", "policy": "f", "based_on": "mass_action",
+               "rate": "k/(1 + subj_0/K)/(K + obj_from_0_1)", "parameters": ["k", "K"]},
+              dict(M.REGISTRY))
+
+
+def test_a_binding_folded_with_nothing_read_leaves_nothing_driving_it():
+    with pytest.raises(MechanismError, match=r"leaves EGFR out of the reaction of row 'r2', and "
+                                             r"then nothing drives it"):
+        _chain([{"type": "Complex", "members": [{"name": "EGF"}, {"name": "EGFR"}]},
+                {"type": "Phosphorylation", "enz": {"name": "EGFR", "bound_conditions": [
+                    {"agent": {"name": "EGF"}, "is_bound": True}]}, "sub": {"name": "S"},
+                 "residue": "Y", "position": "5"}], "k")
 
 
 def test_a_step_composed_into_a_removal_removes_what_the_step_took():
@@ -375,6 +450,52 @@ def test_a_joint_scheme_reads_no_input_that_takes_part_or_that_a_folded_row_chan
         ["x: D inhibits RAF", "r: RAF phosphorylates MEK at S218", "p: MEK phosphorylates ERK at T202"],
         "sub_1() + sub_2(mod_2='off') >> sub_1() + sub_2(mod_2='on') @ kc/(1 + amount(subj))", "kc")
     assert {k: [a["name"] for a in v] for k, v in raf.implied.items()} == {"inhibited_by": ["D"]}
+
+
+def test_a_joint_scheme_step_without_its_subject_is_no_step_of_its_row():
+    """A rule inactivating A without C makes "C inhibits A"'s product, but not its claim: the row is
+    folded, and C must be read."""
+    with pytest.raises(MechanismError, match=r"the scheme reads C nowhere"):
+        _scheme_chain(["x: C inhibits A", "conv: A becomes B"],
+                      "source(act='active') >> source(act='inactive') @ ki\n"
+                      "source() >> target() @ k", "ki", "k")
+
+
+def test_a_joint_scheme_reads_its_input_only_as_its_row_writes_it():
+    with pytest.raises(MechanismError, match=r"reads `amount\(C\(S1='u'\)\)`, a form of its "
+                                             r"input C that no row names"):
+        _scheme_chain(["x: C{pS1} activates A", "conv: A becomes B"],
+                      "source() >> target() @ k*amount(subj)/(1 + amount(C(S1='u')))", "k")
+
+
+def test_a_binding_reads_no_name_the_model_builds():
+    library = _library([])
+    with pytest.raises(MechanismError, match=r"binds 'conv_k' over '__s1', a name the model builds"):
+        problem_sbml.to_antimony(
+            [(stmts_from_json([with_defaults({"type": "PopulationTransition",
+                                              "source": {"name": "A"},
+                                              "target": {"name": "B"}})])[0],
+              "mass_action", "conv", {"k": "kk*__s1"})], {}, library)
+
+
+def test_a_joint_scheme_refuses_a_row_it_drops_without_effect():
+    with pytest.raises(MechanismError, match=r"no rule of the scheme makes row 'r1''s claim, and "
+                                             r"it has no subject to read"):
+        _scheme_chain(["r1: C -> D + E", "r2: D -> X"], "obj_from_1() >> obj_to_1() @ k", "k")
+    with pytest.raises(MechanismError, match=r"S, which row 'p' takes, is read nowhere in the "
+                                             r"scheme's rates"):
+        _scheme_chain(["x: S inhibits C", "p: S -> T by C"],
+                      "subj_1() + obj_from_1() >> subj_1() + obj_to_1() @ k", "k")
+
+
+def test_what_only_folded_rows_name_is_no_species():
+    """B of A -> B -> C is formed nowhere, so it is not seeded to sit inert."""
+    library = _library([{"statement_type": "Conversion+Conversion", "policy": "fold",
+                         "rate": "k", "parameters": ["k"]}])
+    stmts = stmts_from_json([with_defaults(c) for c in (_A_B, _B_C)])
+    antimony, _ = problem_sbml.to_antimony(
+        [(s, "fold", p, None, "r1+r2") for s, p in zip(stmts, ("r1", "r2"))], {}, library)
+    assert "B_init" not in antimony and "A_init" in antimony
 
 
 def test_a_joint_scheme_reading_a_folded_input_nowhere_is_refused():

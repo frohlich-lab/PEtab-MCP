@@ -576,8 +576,7 @@ _PP_MEK = Agent("MEK", mods=[ModCondition("phosphorylation", "S", "218"),
         # ERK phosphorylated at T185 phosphorylates ERK at Y187: the folded step composes into the
         # ERK the last row changes, and the catalyst, written alike on both sides, folds away.
         ((Phosphorylation(_MEK, _ERK, "T", "185"), Phosphorylation(_P_ERK, _ERK, "Y", "187")),
-         "kcat", "ERK(T185=('u', WILD), Y187=('u', WILD)) + MEK() >> "
-         "ERK(T185=('p', WILD), Y187=('p', WILD)) + MEK()",
+         "kcat", "ERK(T185='u', Y187='u') + MEK() >> ERK(T185='p', Y187='p') + MEK()",
          {"activated_by": ["MEK"]}, ("activated_by_0",)),
         # RAF catalysing two folded rows drives the end once.
         ((_RAF_MEK, _RAF_MEK_222, Phosphorylation(_PP_MEK, _ERK, "T", "185")),
@@ -611,7 +610,7 @@ def test_a_chain_keeps_what_its_end_changes_and_reads_each_driver_once(
 
 
 _A, _B, _C, _PP = Agent("A"), Agent("B"), Agent("C"), Agent("PP")
-_U, _P = "('u', WILD)", "('p', WILD)"
+_U, _P = "'u'", "'p'"
 
 
 @pytest.mark.parametrize(
@@ -667,11 +666,13 @@ def test_a_chain_records_the_forms_its_conversions_fold_away():
     assert str(Agent._from_json(form["agent"])) == "ERK(mods: (phosphorylation, Y, 187, False), " \
         "(phosphorylation, T, 185))"
     _, (_, end) = _joint(None, _RAF_MEK, _MEK_ERK, parameters=["k"], rate="k")
-    (form,) = end.folded_forms
+    form, amount = end.folded_forms
     assert (str(Agent._from_json(form["agent"])), form["any"]) == (
         "MEK(mods: (phosphorylation, S, 218))", False)
+    # ...and MEK itself, out of the rule and read nowhere, whose amount the rate does not follow.
+    assert (Agent._from_json(amount["agent"]).name, amount.get("amount")) == ("MEK", True)
     _, (_, end) = _joint(None, _SORAFENIB_RAF, _RAF_MEK, parameters=["k"], rate="k")
-    assert end.folded_forms == ()
+    assert [f.get("amount") for f in end.folded_forms] == [True]  # only RAF's amount, unread
 
 
 @pytest.mark.parametrize("lone_first", [True, False])
@@ -695,27 +696,38 @@ def test_a_chain_and_a_row_stating_what_its_end_strips_to_build_apart(lone_first
     )
 
 
-def test_a_reversible_line_takes_its_left_as_written_and_makes_it_in_full():
-    """`source() | target()` beside a row phosphorylating A: the way there takes A in any state,
-    the way back makes it whole."""
+def test_a_reversible_line_making_a_molecule_its_left_writes_in_part_is_refused():
+    """`source() | target()` beside a row phosphorylating A: the way back would make A unmodified,
+    a dephosphorylation no row claims (BioNetGen refused the line before it was refused here)."""
     library = dict(M.REGISTRY)
     library[("PopulationTransition", "both")] = M.written(
         {"statement_type": "PopulationTransition", "policy": "both",
          "scheme": "source() | target() @ kf, kr", "parameters": ["kf", "kr"]}, library)
-    model, _ = M.assemble([(PopulationTransition(_A, _B), "both", "r1"),
-                           (Phosphorylation(Agent("E"), _A, "S", "1"), M.INDRA_DEFAULT, "r2")],
-                          {}, library)
-    assert {str(model.rules[n].rule_expression) for n in ("r1_r0", "r1_r0_back")} == {
-        "A() >> B()", "B() >> A(S1='u')"}
+    with pytest.raises(MechanismError, match=r"line 1, a `\|`, makes on its way back A\(S1='u'\) "
+                                             r"where its left writes less"):
+        M.assemble([(PopulationTransition(_A, _B), "both", "r1"),
+                    (Phosphorylation(Agent("E"), _A, "S", "1"), M.INDRA_DEFAULT, "r2")],
+                   {}, library)
+
+
+def test_a_step_given_back_by_the_last_stays_a_catalyst_of_the_composite():
+    """E + S -> ES then ES -> E + P composes to E + S -> E + P: E, taken and given back, stays."""
+    model, _ = _joint(None, Conversion(None, [Agent("E"), Agent("S")], [Agent("ES")]),
+                      Conversion(None, [Agent("ES")], [Agent("E"), Agent("P")]),
+                      parameters=["kcat", "Km"], rate="kcat/(Km + obj_from_1_0)")
+    (rule,) = model.rules
+    assert str(rule.rule_expression) == "E() + S() >> E() + P()"
 
 
 def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
     """`obj_from_0` over two conversions is the first statement's `obj_from`, as `subj_0` is its
     `subj`; a list role's own position comes before its statement's (`obj_from_0_1`)."""
-    convert = "obj_from_0() >> obj_to_0() @ k1\nobj_from_0_1() >> obj_to_1() @ k2"
+    convert = ("subj_0() + obj_from_0() >> subj_0() + obj_to_0() @ k1\n"
+               "subj_1() + obj_from_0_1() >> subj_1() + obj_to_1() @ k2")
     model, _ = _joint(convert, Conversion(Agent("C"), [Agent("X")], [Agent("E")]),
                       Conversion(Agent("E"), [Agent("A")], [Agent("B")]), parameters=["k1", "k2"])
-    assert [str(r.rule_expression) for r in model.rules] == ["X() >> E()", "A() >> B()"]
+    assert [str(r.rule_expression) for r in model.rules] == [
+        "C() + X() >> C() + E()", "E() + A() >> E() + B()"]
 
 
 @pytest.mark.parametrize(
@@ -758,6 +770,36 @@ def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
         # Which of two A a step feeds is no rate's to guess.
         (None, (Conversion(None, [Agent("X")], [_A]), Conversion(None, [_A, _A], [_C])),
          {"rate": "kcat"}, r"row 'r1' makes `A`, which the chain's last steps take twice"),
+        # A catalyst folded out of the rule with nothing left driving the reaction: the enzyme's
+        # own autophosphorylation, or its degradation, would then have no effect at all.
+        (None, (Autophosphorylation(Agent("E"), "S", "1"),
+                Phosphorylation(Agent("E", mods=[ModCondition("phosphorylation", "S", "1")]), _A,
+                                "S", "2")), {"rate": "kcat"},
+         r"folding `r1` leaves E out of the reaction of row 'r2', and then nothing drives it"),
+        (None, (DecreaseAmount(None, Agent("E")), Phosphorylation(Agent("E"), _A, "S", "2")),
+         {"rate": "kcat"}, r"leaves E out of the reaction of row 'r2', and then nothing drives it"),
+        # What the reaction makes acts on it only with the product present, which J holds absent.
+        (None, (Inhibition(_B, _A), Conversion(None, [_A], [_B])), {"rate": "kcat"},
+         r"B, which row 'r2' makes, drives its reaction through the chain"),
+        # A step's catalyst that a folded row makes leaves nothing driving the composite.
+        (None, (IncreaseAmount(None, Agent("K")), Conversion(Agent("K"), [_A], [_B]),
+                Conversion(None, [_B], [_C])), {"rate": "kcat"},
+         r"leaves K out of the reaction of row 'r3', and then nothing drives it"),
+        # The rate reading what the chain folds away would read a constant.
+        (None, (Conversion(None, [_A], [_B]), Conversion(None, [_B], [_C])),
+         {"rate": "kcat*obj_to_0"}, r"its rate reads B, which folding `r1` forms nowhere"),
+        # A control row's subject the reaction takes, read nowhere, would have no effect.
+        (None, (Inhibition(_A, Agent("E")), Conversion(Agent("E"), [_A], [_B])), {"rate": "kcat"},
+         r"A, which row 'r2''s reaction takes, is read nowhere in its rate"),
+        # Two forms of one molecule entering would be multiplied in twice.
+        (None, (Activation(Agent("D"), Agent("E")),
+                Inhibition(Agent("D", mods=[ModCondition("phosphorylation", "S", "1")]),
+                           Agent("E")), Conversion(Agent("E"), [_A], [_B])), {"rate": "kcat"},
+         r"D would enter the reaction twice"),
+        # Two rows making what the last steps take once: composing one would drop the other.
+        (None, (Conversion(None, [_A], [_C]), Conversion(None, [Agent("D")], [_C]),
+                Conversion(None, [_C], [_B])), {"rate": "kcat"},
+         r"rows 'r1' and 'r2' both make `C`, which the chain's last steps take once"),
         # Steps that undo each other compose into nothing.
         (None, (Dephosphorylation(_PP, _ERK, "T", "185"), Phosphorylation(_MEK, _ERK, "T", "185")),
          {"rate": "kcat"}, r"its rows undo each other"),

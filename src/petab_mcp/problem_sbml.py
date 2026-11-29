@@ -196,9 +196,23 @@ def to_antimony(
     readouts = {f"readout_{species}": species for species in entities}
     patterns = {name: get_monomer_pattern(model, entities[s]) for name, s in readouts.items()}
     declared = _declare(model, seeds, set(held))
+    # What only a chain's folded rows name, no rule makes or takes and nothing reads, is no
+    # species: seeded, it would sit inert, and be reported pruned on every build.
+    ruled = {mp.monomer.name for rule in model.rules
+             for side in (rule.reactant_pattern, rule.product_pattern)
+             for cp in side.complex_patterns if cp is not None for mp in cp.monomer_patterns}
+    ruled |= {mp.monomer.name for rule in model.rules
+              for o in regulation._observables(rule.rate_forward)
+              | regulation._observables(rule.rate_reverse)
+              for cp in o.reaction_pattern.complex_patterns for mp in cp.monomer_patterns}
+    folded_only = {
+        _n(a.name) for (stmt, _, prefix, *_), e in zip(rows, emissions)
+        if e.joint and prefix != e.joint[-1] for a in M.named_agents(stmt)
+    } - ruled - {_n(a.name) for a in entities.values()} - set(declared) - set(held)
     _seed(
         model,
-        [m for m in model.monomers if (m.name not in made or m.name in held) and m.name not in declared],
+        [m for m in model.monomers if (m.name not in made or m.name in held)
+         and m.name not in declared and m.name not in folded_only],
     )
     if seeded:
         return model, emissions
@@ -268,11 +282,14 @@ def to_antimony(
             )
     fired = reduction.fired(model, reduced, present)
     never = []
-    stuck = sorted({e.prefix for e in emissions if not fired.issuperset(e.rules)})
+    # A joint binding's rows share its rules: it is named once, by its last row.
+    stuck = sorted({e.prefix for e in emissions if not fired.issuperset(e.rules)
+                    and (not e.joint or e.prefix == e.joint[-1])})
+    # A chain's composite reads the states its steps start from, which is no site misnamed.
     misnamed = {
         e.prefix: hint
         for e in emissions
-        if e.prefix in stuck
+        if e.prefix in stuck and not e.folded
         and (hint := _misnamed(
             f"Row {e.prefix!r}", set().union(*(sites[0][r] for r in e.rules if r not in fired)),
             sites[1],
