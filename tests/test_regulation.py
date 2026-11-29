@@ -772,21 +772,27 @@ def test_a_step_into_a_dead_end_inhibits():
            _scheme("Phosphorylation", dead_end, "kf", "kr", "kc", "kd", "kb", "Ki"))
 
 
-def test_a_row_without_one_net_rate_states_its_regulators_without_a_direction():
+def test_a_row_without_one_net_rate_is_signed_by_its_written_rates():
     """A scheme that also destroys its substrate is two reactions at unrelated rates: no one net
-    rate, so its regulators claim no direction."""
+    rate, so each regulator is signed by the rates its rules are written with, a reversed one
+    refused as on a net rate."""
     branched = (
         "enz() + sub(mod_1='off') >> enz() + sub(mod_1='on') @ kc/(1 + amount(subj)/Ki)\n"
         "enz() + sub(mod_1='off') >> enz() @ kd"
     )
     *_, inhibited = _build([_phospho(("inhibited", "I"))],
                            _scheme("Phosphorylation", branched, "kc", "kd", "Ki"))
-    assert inhibited.derived == {"inhibited_by_0": "modulated_by"}
+    assert inhibited.derived == {}
     assert "two reactions, with no one net rate" in inhibited.rate["none"]
+    *_, rising = _build([_phospho(("inhibited", "I"))], _scheme(
+        "Phosphorylation", branched.replace("kc/(1 + amount(subj)/Ki)", "kc*amount(subj)/Ki"),
+        "kc", "kd", "Ki"))
+    assert rising.derived == {"inhibited_by_0": "activated_by"}
+    # An input the chain claims no way for is recorded as the way its rate shows, as on J.
     *_, modulated = _build([_MODULATED], _scheme(
         "Phosphorylation", _at(branched, 2).replace("amount(subj)", "amount(enz_0)"),
         "kc", "kd", "Ki"))
-    assert modulated.derived == {}
+    assert modulated.derived == {"modulated_by_0": "inhibited_by"}
 
 
 #: A GTPase cycle: a GEF turns obj_from into obj_to, a GAP turns it back.
@@ -1478,9 +1484,12 @@ def test_the_warning_says_why_a_row_has_no_net_rate_and_when_a_kind_is_back():
     implied said nothing."""
     from petab_mcp.operations import regulator_warning
 
-    branched = _scheme("Phosphorylation", "enz() + sub(mod_1='off') >> enz() + sub(mod_1='on') @ "
-                       "kc/(1 + amount(subj)/Ki)\nenz() + sub(mod_1='off') >> enz() @ kd",
-                       "kc", "kd", "Ki")
+    # I held only bound, read by no rate, in a scheme of two reactions: nothing shows its way.
+    branched = _scheme("Phosphorylation",
+                       "subj(enz=None) + enz(subj=None) | subj(enz=1) % enz(subj=1) @ kon, koff\n"
+                       "enz(subj=None) + sub(mod_1='off') >> enz(subj=None) + sub(mod_1='on') @ kc\n"
+                       "enz(subj=None) + sub(mod_1='off') >> enz(subj=None) @ kd",
+                       "kon", "koff", "kc", "kd")
     record = _record([_phospho(("inhibited", "I"))], branched)
     said = regulator_warning(record, None)
     assert said.startswith("`p`: folding `x0` into its rate implies `inhibited by I`, but its "

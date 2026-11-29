@@ -827,11 +827,12 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
 
     Refused only on what is shown: a regulator J does not change with, which acts only on a step J
     cannot see (:func:`_unseen`); one nothing in the model forms is refused before
-    (:func:`problem_sbml.to_antimony`). A row with no one net
-    rate, or whose J cannot be read, claims no direction: each regulator it implies is
-    ``modulated_by``; so does one whose J can go negative or pass a pole (:func:`_well_posed`). A
-    ``modulated_by`` that also acts on a step taking the product away (:func:`_consuming`) is not
-    signed. ``rows`` are :func:`mechanisms.assemble`'s, ``model`` expanded, ``time`` over
+    (:func:`problem_sbml.to_antimony`). Where a row has no one net rate, or J cannot be read, each
+    regulator is signed by the rates its rules are written with instead (:func:`_as_written`),
+    ``modulated_by`` where they show nothing (a regulator only bound, read by no rate). One whose
+    J can go negative or pass a pole (:func:`_well_posed`) claims no direction: ``modulated_by``.
+    A ``modulated_by`` that also acts on a step taking the product away (:func:`_consuming`) is
+    not signed. ``rows`` are :func:`mechanisms.assemble`'s, ``model`` expanded, ``time`` over
     ``times`` (:func:`times`)."""
     out = []
     for (stmt, policy, prefix, *_), emission in zip(rows, emissions):
@@ -846,7 +847,9 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
         try:
             rate = net_rate(model, emission.rules, reaction, bound(emission, stated))
         except MechanismError as exc:
-            out.append(replace(emission, derived=_unsigned(positions), rate={"none": str(exc)}))
+            out.append(replace(
+                emission, derived=_derived(_as_written(model, emission, reaction, positions)),
+                rate={"none": str(exc)}))
             continue
         except Exception:  # noqa: BLE001 - a check that breaks claims nothing; never a crash
             logger.exception("row %r: reading its net rate failed", prefix)
@@ -865,6 +868,42 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
         kept = stored(rate) | ({"consumes": consumes} if consumes else {}) | (
             {"ill_posed": True} if ill else {})
         out.append(replace(emission, derived=_derived(_unupgraded(found, consumes)), rate=kept))
+    return out
+
+
+def _as_written(model: pysb.Model, emission, stmt, positions) -> dict[str, int | None]:
+    """How the rates of ``emission``'s rules that make ``stmt``'s reaction move with each regulator
+    at ``positions``, where its net rate shows nothing (:func:`_written_rates`): the one way every
+    such rule reading it moves; ``None`` where none reads it, or they disagree or show nothing."""
+    from .mechanisms import _way
+
+    out = {}
+    for s in positions:
+        ways = {_way(rate.value, rate.regulators[s][0])
+                for rate in _written_rates(model, emission, stmt, s)}
+        out[s] = ways.pop() if len(ways) == 1 and not ways & {None, 0} else None
+    return out
+
+
+def _written_rates(model: pysb.Model, emission, stmt, stated: str) -> list[NetRate]:
+    """Each rate of ``emission``'s rules that make ``stmt``'s reaction and read the regulator at
+    ``stated``, every name positive and the regulator's reads one amount: a side reaction taking
+    the substrate away moves the reaction the other way, and is none."""
+    effects = _effects(model, stmt)
+    making = {name for rx in model.reactions for name in rx["rule"]
+              if any(effects.get(i, 0) > 0 for i in rx["products"])
+              or any(effects.get(i, 0) < 0 for i in rx["reactants"])}
+    out = []
+    for rule in (model.rules[r] for r in emission.rules
+                 if r in model.rules.keys() and r in making):
+        reads = [o for o in _observables(rule.rate_forward)
+                 if (found := _READ.search(o.name)) and position(found.group(1)) == stated]
+        if reads:
+            rate = _inlined(rule.rate_forward)
+            rate = rate.xreplace({x: sympy.Symbol(x.name, positive=True) for x in rate.free_symbols})
+            x = sympy.Symbol(reads[0].name, positive=True)
+            out.append(NetRate(rate.xreplace({sympy.Symbol(o.name, positive=True): x
+                                              for o in reads}), {stated: (x,)}))
     return out
 
 
@@ -1194,7 +1233,8 @@ def resign(record: dict, problem) -> tuple[dict, int, list[str]]:
     version records are its own bounds', so a bound or a scale an edit changes can change them.
     Never refuses: a regulator J is not shown to move with is ``modulated_by``. A row built before
     its net rate was kept with it (provenance older than this) keeps the kinds it had: unsigned,
-    not downgraded. Returns the record, the prefixes of the rows the check failed on (each logged,
+    not downgraded; so does one whose J could not be read, signed by its rules' written rates when
+    it was built (:func:`record`). Returns the record, the prefixes of the rows the check failed on (each logged,
     each claiming no direction, their count kept in the record as ``regulator_check_failures`` while
     there are any), and those of the rows left unsigned."""
     from copy import deepcopy
@@ -1213,8 +1253,8 @@ def resign(record: dict, problem) -> tuple[dict, int, list[str]]:
             unsigned.append(row.get("prefix"))
             continue
         if "J" not in data:
-            emission["derived"] = _unsigned(positions)
             if data.get("failed"):
+                emission["derived"] = _unsigned(positions)
                 failed.append(row.get("prefix"))
             continue
         try:

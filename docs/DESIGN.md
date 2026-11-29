@@ -74,7 +74,8 @@ Principles to hold onto when extending this package.
   step's as the rows before drive it, and the reaction's where the row is a step or its subject
   takes part. Each input is recorded as the kind the reaction's rate
   shows for every value of its names within their bounds: inhibited where it never rises with it,
-  activated where it never falls, modulated where neither can be shown; a rate shown to move against
+  activated where it never falls, modulated where neither can be shown (where the reaction has no
+  one net rate, the rates its rules are written with show it instead); a rate shown to move against
   the chain's sign is refused, since a reactant raises the rate and an input that lowers it is read
   in it. That rate is the row's net rate as the model builds it, read off the reactions its rules
   make in the whole model's expansion: the row's own agents, the states other rows give them and its
