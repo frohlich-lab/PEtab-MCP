@@ -231,7 +231,7 @@ def to_antimony(
     # copies it.
     as_written = (
         deepcopy(model, {id(time): time})
-        if reduce and any(e.implied for e in emissions) else None
+        if reduce and any(e.implied or e.joint for e in emissions) else None
     )
     if as_written is not None:
         # The copy builds each expression again, evaluated, over parameters sympy takes as

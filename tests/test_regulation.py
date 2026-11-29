@@ -588,7 +588,7 @@ _STEPS = ("subj_1() + obj_1(activity='inactive') >> subj_1() + obj_1(activity='a
         (("r1: A inhibits E", "r2: A -> B by E"),
          "subj_1() + obj_from_0_1() >> subj_1() + obj_to_0_1() @ k*amount(subj_0)", ("k",), (),
          r"by row 'r1', A lowers the reaction of row 'r2', but the rate of rule 'r1_r2_r0' rises "
-         r"as `amount\(subj_0\)` rises"),
+         r"as A rises, beside what mass action does"),
         # H's own phosphorylation, then its inhibition of A, both folded with H read nowhere.
         (("r1: H autophosphorylates at S40", "r2: H inhibits A", "r3: A -> B by D"),
          "subj_2() + obj_from_0_2() >> subj_2() + obj_to_0_2() @ k", ("k",), (),
@@ -1999,8 +1999,8 @@ _PHOS = _rate_of("Phosphorylation", "k", "k")
         # A piecewise rate rising with an inhibitor the reaction takes, on both sides of its switch.
         ([(("x: A inhibits E", "r: E phosphorylates A at S1"), "fold")],
          _rate_of("Phosphorylation", "piecewise(k*sub, sub < K, 2*k*sub)", "k", "K"),
-         r"implies `inhibited by A` for row 'r', whose reaction also takes A, but the rate written "
-         r"rises as `sub` rises"),
+         r"by row 'x', A lowers the reaction of row 'r', but the rate of rule 'x_r_r0' rises as A "
+         r"rises, beside what mass action does"),
         # An input nothing forms leaves the rate unchanged, whether or not J can be read.
         ([(("r1: B{kinase:on} activates F", "r2: F is degraded"), "fold")],
          _rate_of("DecreaseAmount", "k*subj_0", "k"),
@@ -2376,8 +2376,8 @@ def test_act_on_a_gef_or_gaps_target_is_its_gtpbound():
         # A subject the reaction takes, whatever row it drives, read against the chain.
         ([(("r1: A phosphorylates M at S218", "r2: M{pS218} phosphorylates A at S338"), "fold")],
          _rate_of("Phosphorylation", "k/(1+enz_0)^2", "k"),
-         r"implies `activated by A` for row 'r2', whose reaction also takes A, but the rate "
-         r"written falls"),
+         r"by row 'r1', A raises the reaction of row 'r2', but the rate of rule 'r1_r2_r0' falls "
+         r"as A rises, beside what mass action does"),
         # A composed step's catalyst in a form the reaction does not have.
         ([(("r0: E{pS5} phosphorylates A at S2", "r2: A{pS2} -> B by E"), "fold")],
          _rate_of("Conversion", "k", "k"),
