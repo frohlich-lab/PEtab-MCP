@@ -196,6 +196,13 @@ def problems(statement: Any) -> list[str]:
             or (role == "subj" and issubclass(cls, (RegulateAmount, Conversion)))
         ):
             out.append(f"{kind} needs `{role}`, an agent: {{\"name\": \"A\"}}")
+    enz = statement.get("enz")
+    if kind == "Transphosphorylation" and isinstance(enz, dict) and not any(
+            isinstance(bc, dict) and bc.get("is_bound", True)
+            for bc in enz.get("bound_conditions") or ()):
+        name = enz.get("name", "A")
+        out.append(f"a transphosphorylation phosphorylates the partner its enzyme is bound to: write "
+                   f"the bond (`{name}{{!{name}}} transphosphorylates`, a dimer)")
     if "residue" in given:
         out += _residue(statement.get("residue"), "`residue`")
     for field in ("obj_activity", "activity"):
