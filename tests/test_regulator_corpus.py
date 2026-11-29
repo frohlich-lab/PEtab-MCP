@@ -241,9 +241,9 @@ def test_the_corpus_entry_keeps_its_verdict(entry):
         if not claims:
             continue
         reaction = regulation._reaction_of(stmt, emission)
-        if "none" in emission.rate:  # no one net rate: signed by its rules' written rates
+        if "none" in emission.rate:  # no one net rate: signed on the rates of its reactions
             for s, claim in claims.items():
-                for rate in regulation._written_rates(model, emission, reaction, s):
+                for rate in map(regulation.restored, emission.rate["written"]):
                     assert _against(rate, s, claim) == 0, f"{s}: a rate moves against its record"
             continue
         rate = regulation.net_rate(model, emission.rules, reaction,

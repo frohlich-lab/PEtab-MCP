@@ -16,7 +16,7 @@ import pandas as pd
 import pysb
 import pytest
 import sympy
-from indra.statements import Activation, Agent, ModCondition, stmts_from_json
+from indra.statements import Activation, Agent, ModCondition, MutCondition, stmts_from_json
 
 from petab_mcp import mechanisms as M
 from petab_mcp import notation, problem_sbml, regulation
@@ -934,19 +934,19 @@ def test_a_binding_that_speeds_the_reaction_records_an_activator():
 
 
 @pytest.mark.parametrize(
-    "scheme, on, binding",
+    "scheme, on, binding, bound_read",
     [
-        # The enzyme acts bound or free alike.
+        # The enzyme acts bound or free alike: no rule reads the bond.
         (_DRUG_BINDS + "enz() + sub(mod_1='off') >> enz() + sub(mod_1='on') @ kc", "MEK",
-         "MEK + Drug | MEK % Drug"),
+         "MEK + Drug | MEK % Drug", False),
         # It sequesters the substrate, whose free amount J holds.
         ("sub(subj=None) + subj(sub=None) | sub(subj=1) % subj(sub=1) @ kon, koff\n"
          "enz() + sub(mod_1='off', subj=None) >> enz() + sub(mod_1='on', subj=None) @ kc", "ERK",
-         "ERK + Drug | ERK % Drug"),
+         "ERK + Drug | ERK % Drug", True),
     ],
 )
 def test_a_bound_regulator_its_net_rate_does_not_change_with_is_refused_naming_the_binding(
-    scheme, on, binding
+    scheme, on, binding, bound_read
 ):
     with pytest.raises(MechanismError, match=(
         rf"row 'p': 'written' binds `inhibited by Drug` in `{re.escape(binding)}`, and the net "
@@ -954,6 +954,9 @@ def test_a_bound_regulator_its_net_rate_does_not_change_with_is_refused_naming_t
         r"changes that rate where a form it binds reacts otherwise than the free one, as where a "
         r"step takes only the free enzyme; bound to a reactant it does not, since that rate holds "
         r"the free reactant at its amount\. Or rewrite the rows folded into its rate \(x0\)$"
+        if bound_read else
+        r"the scheme reads Drug nowhere, and binds it where no other rule reads that bond: bound, "
+        r"an input acts where a form it binds reacts otherwise than the free one"
     )):
         _sequestered(scheme, on=on)
 
@@ -2233,8 +2236,9 @@ def test_a_synthesis_from_nothing_reading_an_agent_it_does_not_name_is_told_to_n
 def test_a_step_making_nothing_the_next_row_takes_suggests_a_control_row():
     """AKT phosphorylating FOXO leaves FOXO{pT24}; the move takes FOXO{-pT24}: where AKT keeps
     FOXO out of the nucleus, that is `AKT inhibits FOXO`."""
-    with pytest.raises(MechanismError, match=r"\['a'\] drive no row after them.*say so in a "
-                                             r"control row: `AKT inhibits FOXO`"):
+    with pytest.raises(MechanismError, match=r"row 'a' uses up `FOXO\{-pT24.*`, which row 'm' "
+                                             r"takes.*say so in a control row \(`AKT inhibits "
+                                             r"FOXO`\)"):
         _build([(("a: AKT phosphorylates FOXO at T24",
                   "m: FOXO{-pT24} moves from cytoplasm to nucleus"), "fold")],
                _rate_of("Translocation", "k/(1+enz_0/K)", "k", "K"))
@@ -2632,3 +2636,169 @@ def test_a_joint_scheme_step_feeding_the_form_its_row_drives_builds():
                    "enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on') @ kf\n"
                    "enz_2() + sub_2(mod_2='off') >> enz_2() + sub_2(mod_2='on') @ kc",
                    "kd", "kf", "kc", policy="joint"))
+
+
+# ------------------------------------------------------------------ chains: seventh review round
+_SECOND = "\nenz() + sub(mod_1='off') >> enz() @ kd"  # a second reaction: no one net rate
+
+
+@pytest.mark.parametrize(
+    "kind, scheme, derived",
+    [
+        # Signed as J would sign it: a catalyst mass action multiplies in...
+        ("activated", "subj() + enz() + sub(mod_1='off') >> subj() + enz() + sub(mod_1='on') @ "
+                      "kc/(Ki + amount(subj))", {}),
+        # ...a rate that can go negative claims nothing...
+        ("activated", "enz() + sub(mod_1='off') >> enz() + sub(mod_1='on') @ kc*(1 - amount(subj))",
+         {"activated_by_0": "modulated_by"}),
+        # ...nor does a `|` line's way back, or a rule the product only catalyses.
+        ("inhibited", "enz() + sub(mod_1='off') >> enz() + sub(mod_1='on') @ kc\n"
+                      "sub(mod_1='on') | sub(mod_1='off') @ kp*amount(subj), kb",
+         {"inhibited_by_0": "modulated_by"}),
+        ("inhibited", "enz() + sub(mod_1='off') >> enz() + sub(mod_1='on') @ kc\n"
+                      "sub(mod_1='on') + enz() >> sub(mod_1='on') @ kp*amount(subj)",
+         {"inhibited_by_0": "modulated_by"}),
+        # Read by a side reaction too, which J would see: making the enzyme, or sparing the
+        # substrate.
+        ("inhibited", "enz() + sub(mod_1='off') >> enz() + sub(mod_1='on') @ kc/(1 + amount(subj)/Ki)"
+                      "\nNone >> enz() @ kp*amount(subj)", {"inhibited_by_0": "modulated_by"}),
+        ("inhibited", "enz() + sub(mod_1='off') >> enz() + sub(mod_1='on') @ kc/(1 + amount(subj)/Ki)"
+                      "\nsub(mod_1='off') >> None @ kb/(1 + amount(subj))",
+         {"inhibited_by_0": "modulated_by"}),
+        # A `|` line written product first makes the product on its way back, read as such.
+        ("inhibited", "enz() + sub(mod_1='off') >> enz() + sub(mod_1='on') @ kc\n"
+                      "sub(mod_1='on') | sub(mod_1='off') @ kp/(1 + amount(subj)/Ki), kb*amount(subj)",
+         {"inhibited_by_0": "activated_by"}),
+    ],
+)
+def test_a_row_without_one_net_rate_is_signed_as_its_net_rate_would_be(kind, scheme, derived):
+    names = [p for p in ("kc", "Ki", "kp", "kb", "kd") if p in scheme + _SECOND]
+    *_, end = _build([_phospho((kind, "I"))], _scheme("Phosphorylation", scheme + _SECOND, *names))
+    assert "none" in end.rate
+    assert end.derived == derived
+
+
+def test_a_modulator_also_read_taking_the_product_away_stays_unsigned_without_a_net_rate():
+    *_, end = _build([_MODULATED], _scheme(
+        "Phosphorylation",
+        "enz_2() + sub_2(mod_2='off') >> enz_2() + sub_2(mod_2='on') @ kc*amount(enz_0)\n"
+        "sub_2(mod_2='on') >> None @ kx*amount(enz_0)\n"
+        "enz_2() + sub_2(mod_2='off') >> enz_2() @ kd", "kc", "kx", "kd"))
+    assert end.derived == {}
+
+
+def test_a_chain_through_a_mutant_composes():
+    mut = [{"residue_from": "V", "position": "600", "residue_to": "E"}]
+    end = _end(_chain([
+        {"type": "Phosphorylation", "enz": {"name": "K"}, "sub": {"name": "A", "mutations": mut},
+         "residue": "S", "position": "1"},
+        {"type": "DecreaseAmount", "obj": {"name": "A", "mutations": mut, "mods": [
+            {"mod_type": "phosphorylation", "residue": "S", "position": "1", "is_modified": True}]}}],
+        "k*enz_0", seeds=[("A0", Agent("A", mutations=[MutCondition("600", "V", "E")]), 1.0)]))
+    assert _kinds(end) == {"activated_by": ["K"]}
+
+
+@pytest.mark.parametrize(
+    "rows, definition, match",
+    [
+        # A driver in a form the reaction takes no copy of.
+        ([(("x: A{pS1} inhibits E", "r: A{-pS1} -> B by E"), "fold"),
+          ("l: Q phosphorylates A at S1", "indra_default")],
+         _rate_of("Conversion", "k/(1+subj_0)", "k"), r"A\{pS1\}, .* is in that reaction in another"),
+        # A step's rule moving against the row driving it, with no one net rate to show it.
+        ([(("x: D inhibits RAF", "r: RAF phosphorylates MEK at S218",
+            "p: MEK{pS218} phosphorylates ERK at T202"), "joint")],
+         _scheme("Phosphorylation",
+                 "enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on') @ kr*amount(subj_0)\n"
+                 "enz_2() + sub_2(mod_2='off') >> enz_2() + sub_2(mod_2='on') @ kc",
+                 "kr", "kc", policy="joint"),
+         r"by row 'x', D lowers the step of row 'r', but the rate of rule 'x_r_p_r0' rises"),
+        # A step's way back written as a rule of its own, sped by the step's own kinase.
+        ([(("a: RAF phosphorylates MEK at S218", "p: MEK phosphorylates ERK at T185"), "joint")],
+         _scheme("Phosphorylation",
+                 "enz_0() + sub_0(mod_0='off') >> enz_0() + sub_0(mod_0='on') @ ka\n"
+                 "sub_0(mod_0='on') >> sub_0(mod_0='off') @ kd*amount(enz_0)\n"
+                 "enz_1(mod_0='on') + sub_1(mod_1='off') >> enz_1(mod_0='on') + sub_1(mod_1='on') @ kc",
+                 "ka", "kd", "kc", policy="joint"),
+         r"RAF lowers the way back of the step it drives, but the rate of rule 'a_p_r1' rises"),
+        # A step using up what a later row takes, linked onward through another row.
+        ([(("r1: K phosphorylates A at S1", "r2: A{pS1} activates C", "r3: A{-pS1} -> X by C"),
+           "fold")], _rate_of("Conversion", "k*subj_1", "k"),
+         r"row 'r1' uses up `A\{-pS1\}`, which row 'r3' takes"),
+        # Steps undoing each other through a molecule made new.
+        ([(("p: K phosphorylates A at S1", "c: A{pS1} becomes A"), "fold")],
+         _rate_of("PopulationTransition", "k", "k", based_on="mass_action"),
+         r"its rows undo each other"),
+        # A dimer before its transphosphorylation: refused, not a crash.
+        ([(("b: EGFR binds EGFR", "t: EGFR{!EGFR} transphosphorylates at Y1068"), "fold")],
+         _rate_of("Transphosphorylation", "k*members_0_0", "k"),
+         r"row 'b' folds into the rate of row 't' with nothing carrying its effect"),
+        # A bond no rule reads carries nothing.
+        ([(("x: D{!L} activates R", "p: R phosphorylates S at S1"), "joint")],
+         _scheme("Phosphorylation", "subj_0(l=None) + L(d=None) >> subj_0(l=1) % L(d=1) @ kon\n"
+                 "enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on') @ kc",
+                 "kon", "kc", policy="joint"),
+         r"its subject D an input of it, but the scheme reads D nowhere"),
+    ],
+)
+def test_a_chain_is_refused_where_round_seven_found_it_unfaithful(rows, definition, match):
+    with pytest.raises(MechanismError, match=match):
+        _build(rows, definition)
+
+
+def test_a_folded_form_another_bindings_rule_makes_is_refused():
+    """Round seven: another binding was read by its rows alone, so a scheme rule of its own making
+    `MEK{pS218}`, which `a+p` folds away, went unseen."""
+    steps = ("enz_0() + sub_0(mod_0='off') >> enz_0() + sub_0(mod_0='on') @ k0\n"
+             "enz_1(mod_0='on') + sub_1(mod_1='off') >> enz_1(mod_0='on') + sub_1(mod_1='on') @ k1")
+    rows = [(("a: RAF phosphorylates MEK at S218", "p: MEK phosphorylates ERK at T185"), "fold"),
+            (("s1: RSK phosphorylates X at S1", "s2: X phosphorylates MEK at S222"), "two")]
+    rate = _rate_of("Phosphorylation", "k*enz_0", "k")
+    _build(rows, rate, _scheme("Phosphorylation", steps, "k0", "k1", policy="two"))
+    with pytest.raises(MechanismError, match=r"folds `MEK\{pS218\}` away .* but binding "
+                                             r"'s1\+s2' makes or acts on it"):
+        _build(rows, rate, _scheme("Phosphorylation",
+                                   steps + "\nsub_1(S218='u') >> sub_1(S218='p') @ kx",
+                                   "k0", "k1", "kx", policy="two"))
+
+
+@pytest.mark.parametrize(
+    "rows, definition, kinds",
+    [
+        # Each written step feeds the nearest row it drives, which feeds the next.
+        ((("x: K phosphorylates S at S1", "u: E3 ubiquitinates S{pS1} at K48",
+           "d: S{ubK48} is degraded"), "joint"),
+         _scheme("DecreaseAmount",
+                 "enz_0() + sub_0(mod_0='off') >> enz_0() + sub_0(mod_0='on') @ k0\n"
+                 "enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on') @ k1\n"
+                 "obj_2() >> None @ kd", "k0", "k1", "kd", policy="joint"), {}),
+        # A removal feeds the next row the form it leaves.
+        ((("a: PP2A dephosphorylates FOXO at T24", "m: FOXO moves from cytoplasm to nucleus"),
+          "joint"),
+         _scheme("Translocation",
+                 "enz_0() + sub_0(mod_0='on') >> enz_0() + sub_0(mod_0='off') @ k0\n"
+                 "agent_1(mod_0='off', loc='cytoplasm') >> agent_1(mod_0='off', loc='nucleus') @ k1",
+                 "k0", "k1", policy="joint"), {}),
+        # What a move moves carries it to the row acting where it went.
+        ((("m: TF moves from cytoplasm to nucleus", "t: TF{@nucleus} increases G"), "fold"),
+         _rate_of("IncreaseAmount", "k*agent_0", "k"), {"activated_by": ["TF"]}),
+    ],
+)
+def test_a_chain_builds_where_round_seven_refused_it(rows, definition, kinds):
+    extra = [("l: AKT phosphorylates FOXO at T24", "indra_default")] if "FOXO" in str(rows) else []
+    assert _kinds(_end(_build([rows, *extra], definition))) == kinds
+
+
+def test_a_row_without_one_net_rate_is_signed_on_its_versions_bounds():
+    """The rates a row with no one net rate is signed on are kept, and signed again on a version's
+    bounds as J is: `k*exp(-a*C)` falls with C only where `a` is positive."""
+    record = _record([_conv("decay")], _scheme(
+        "PopulationTransition", "source() >> target() @ k*exp(-a*amount(subj))\nsource() >> None @ kd",
+        "k", "a", "kd") | {"policy": "decay"})
+    assert "written" in record["rows"][-1]["emission"]["rate"]
+    for low, high, derived in ((1e-3, 1.0, {"activated_by_0": "inhibited_by"}),
+                               (-1.0, -1e-3, {}), (-1.0, 1.0, {"activated_by_0": "modulated_by"})):
+        problem = _Problem([_parameter("x0_conv_a", low, high)])
+        signed, failed, _ = regulation.resign(record, problem)
+        assert failed == []
+        assert signed["rows"][-1]["emission"]["derived"] == derived

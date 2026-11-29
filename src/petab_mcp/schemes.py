@@ -751,7 +751,8 @@ def _pattern_side(over, model, side, agents, fresh):
         for mol in complex_:
             agent = _molecule_agent(over, mol.name, agents)
             monomer = model.monomers[_n(agent.name)]
-            stated = _plain(get_site_pattern(agent), bound=False)
+            # Alone, its bonds held as written (`ANY`); in a complex, the scheme writes them.
+            stated = _plain(get_site_pattern(agent), bound=len(complex_) == 1)
             given = {
                 _site_name(over, mol.name, s, agents): _site_value(over, s, v) for s, v in mol.sites
             }

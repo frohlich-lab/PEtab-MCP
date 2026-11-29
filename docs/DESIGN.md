@@ -66,16 +66,18 @@ Principles to hold onto when extending this package.
   reaction's own product, by its subject or by what it takes (read the product in the last row's
   rate instead). A scheme folds a row it writes no step for, reading its input as an amount or
   binding it as a molecule (sorafenib sequestering RAF); it composes nothing, so no rule makes what
-  a folded row makes, and a rule taking it never fires. Each written step feeds the rows it drives:
-  their rules take what it changes in the states those rows write, else in the form the step
-  raises; a control row's step turns its object's activity alone, its subject binding it or not.
-  Where the net rate cannot show a subject's sign, each rule's rate is
-  written to move with it the chain's way: a step's own rate up, its way back not up, a later
-  step's as the rows before drive it, and the reaction's where the row is a step or its subject
-  takes part. Each input is recorded as the kind the reaction's rate
+  a folded row makes, and a rule taking it never fires. Each written step feeds the nearest rows it
+  drives: their rules take what it changes in the form it makes, or, where it drives them down, the
+  form it takes away; a control row's step turns its object's activity alone, its subject binding
+  it or not. A step uses up nothing a later row takes unless that row makes the same change. Where
+  the net rate cannot show a subject's sign, each rule's rate is written to move with it the
+  chain's way: a step's own rate up, its way back, on a `|` line or a rule of its own, not up, a
+  later step's as the rows before drive it, and the reaction's where the row is a step or its
+  subject takes part. Each input is recorded as the kind the reaction's rate
   shows for every value of its names within their bounds: inhibited where it never rises with it,
   activated where it never falls, modulated where neither can be shown (where the reaction has no
-  one net rate, the rates its rules are written with show it instead); a rate shown to move against
+  one net rate, the rates of the reactions making it show it instead, unless another reaction of
+  the row reads it too); a rate shown to move against
   the chain's sign is refused, since a reactant raises the rate and an input that lowers it is read
   in it. That rate is the row's net rate as the model builds it, read off the reactions its rules
   make in the whole model's expansion: the row's own agents, the states other rows give them and its

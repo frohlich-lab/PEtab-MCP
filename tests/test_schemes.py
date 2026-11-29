@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 
+import pysb
 import pytest
 from indra.statements import (
     Activation,
@@ -751,8 +752,8 @@ def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
                 Phosphorylation(_MEK, Agent("ERK", mods=[ModCondition("phosphorylation", "T",
                                                                         "185", False)]),
                                 "Y", "187")),
-         {"rate": "kcat"}, r"\['r1'\] drive no row after them.*a step feeds a row only what "
-                           r"that row takes, as it makes it"),
+         {"rate": "kcat"}, r"row 'r1' uses up `ERK\{-pT185.*`, which row 'r2' takes, the form it "
+         r"starts from"),
         # A binding into what the last row takes composes into no rate...
         (None, (Complex([_A, _B]), Conversion(None, [_A], [_C])), {"rate": "kcat"},
          r"row 'r1' binds .* which a rate composes no binding into"),
@@ -813,3 +814,18 @@ def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
 def test_a_chain_is_refused_where_its_rows_do_not_drive_its_end(scheme, stmts, written, match):
     with pytest.raises(MechanismError, match=match):
         _joint(scheme, *stmts, parameters=["kcat"], **written)
+
+
+def test_a_joint_scheme_holds_the_bond_a_row_writes_on_a_lone_molecule():
+    """Round seven: `EGFR{!EGF} phosphorylates SHC`, its step written `enz_1() + sub_1()`, dropped
+    the bond, so SHC was phosphorylated by EGFR whether EGF bound it or not."""
+    egfr = Agent("EGFR", bound_conditions=[BoundCondition(Agent("EGF"), True)])
+    model, emissions = _joint(
+        "members_0_0(members_1_0=None) + members_1_0(members_0_0=None) | "
+        "members_0_0(members_1_0=1) % members_1_0(members_0_0=1) @ kf, kr\n"
+        "enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on') @ kc",
+        Complex([Agent("EGF"), Agent("EGFR")]), Phosphorylation(egfr, Agent("SHC"), "Y", "317"))
+    kinase = model.rules[emissions[-1].rules[-1]]
+    (egfr_pattern,) = [mp for cp in kinase.reactant_pattern.complex_patterns
+                       for mp in cp.monomer_patterns if mp.monomer.name == "EGFR"]
+    assert egfr_pattern.site_conditions == {"egf": pysb.ANY}
