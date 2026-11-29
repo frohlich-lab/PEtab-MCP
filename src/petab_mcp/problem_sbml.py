@@ -249,7 +249,8 @@ def to_antimony(
     present = reduction.reached(model, reduced)
     reached = {mp.monomer.name for i in present for mp in model.species[i].monomer_patterns}
     unreached = [
-        m for m in model.monomers if m.name in made - held.keys() - reached - declared
+        m for m in model.monomers
+        if m.name in made - held.keys() - reached - declared and m.name not in folded_only
     ]
     if unreached:
         _seed(model, unreached)

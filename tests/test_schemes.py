@@ -780,7 +780,7 @@ def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
         # One molecule both enzyme and substrate of the last row: which one a folded step changes
         # is no rate's to guess.
         (None, (Phosphorylation(_MEK, _ERK, "T", "185"), Phosphorylation(_P_ERK, _ERK, "Y", "187")),
-         {"rate": "kcat"}, r"'r1' change ERK, both the enzyme and the substrate of row 'r2'"),
+         {"rate": "kcat"}, r"'r1' change ERK, both the catalyst and what row 'r2' takes"),
         # What the reaction makes acts on it only with the product present, which J holds absent.
         (None, (Inhibition(_B, _A), Conversion(None, [_A], [_B])), {"rate": "kcat"},
          r"B, which row 'r2' makes, drives its reaction through the chain.*Product "
@@ -802,9 +802,12 @@ def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
         (None, (Conversion(None, [_A], [_C]), Conversion(None, [Agent("D")], [_C]),
                 Conversion(None, [_C], [_B])), {"rate": "kcat"},
          r"rows 'r1' and 'r2' both make `C`, which the chain's last steps take once"),
-        # Steps that undo each other compose into nothing.
+        # A step putting back what the row before it changed is fed nothing by it.
         (None, (Dephosphorylation(_PP, _ERK, "T", "185"), Phosphorylation(_MEK, _ERK, "T", "185")),
-         {"rate": "kcat"}, r"its rows undo each other"),
+         {"rate": "kcat"}, r"\['r1'\] drive no row after them"),
+        # Steps that undo each other through new molecules compose into nothing.
+        (None, (Conversion(None, [_A], [_B]), Conversion(None, [_B], [_A])), {"rate": "kcat"},
+         r"its rows undo each other"),
     ],
 )
 def test_a_chain_is_refused_where_its_rows_do_not_drive_its_end(scheme, stmts, written, match):
