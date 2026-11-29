@@ -573,11 +573,6 @@ _PP_MEK = Agent("MEK", mods=[ModCondition("phosphorylation", "S", "218"),
 @pytest.mark.parametrize(
     "stmts, rate, reaction, implied, molecules",
     [
-        # ERK phosphorylated at T185 phosphorylates ERK at Y187: the folded step composes into the
-        # ERK the last row changes, and the catalyst, written alike on both sides, folds away.
-        ((Phosphorylation(_MEK, _ERK, "T", "185"), Phosphorylation(_P_ERK, _ERK, "Y", "187")),
-         "kcat", "ERK(T185='u', Y187='u') + MEK() >> ERK(T185='p', Y187='p') + MEK()",
-         {"activated_by": ["MEK"]}, ("activated_by_0",)),
         # RAF catalysing two folded rows drives the end once.
         ((_RAF_MEK, _RAF_MEK_222, Phosphorylation(_PP_MEK, _ERK, "T", "185")),
          "kcat", "ERK(T185='u') + RAF() >> ERK(T185='p') + RAF()",
@@ -587,9 +582,9 @@ _PP_MEK = Agent("MEK", mods=[ModCondition("phosphorylation", "S", "218"),
         # ...and where its two ways disagree, it claims no direction.
         ((_RAF_MEK, Dephosphorylation(_RAF, _MEK, "S", "222"), _MEK_ERK),
          "kcat*enz_0", "ERK(T185='u') >> ERK(T185='p')", {"modulated_by": ["RAF"]}, ()),
-        # RAF, the input, is what the end changes: it takes part, no regulator of it.
+        # RAF, the input, is what the end changes: read, it takes part, no regulator of it.
         ((_RAF_MEK, Phosphorylation(_MEK, _RAF, "S", "338")),
-         "kcat", "RAF(S338='u') >> RAF(S338='p')", {}, ()),
+         "kcat*enz_0", "RAF(S338='u') >> RAF(S338='p')", {}, ()),
         # A self-modification is driven by its enzyme, here the active EGFR EGF makes.
         ((Activation(Agent("EGF"), Agent("EGFR"), "kinase"),
           Autophosphorylation(Agent("EGFR", activity=ActivityCondition("kinase", True)), "Y",
@@ -775,16 +770,25 @@ def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
         (None, (Autophosphorylation(Agent("E"), "S", "1"),
                 Phosphorylation(Agent("E", mods=[ModCondition("phosphorylation", "S", "1")]), _A,
                                 "S", "2")), {"rate": "kcat"},
-         r"folding `r1` leaves E out of the reaction of row 'r2', and then nothing drives it"),
+         r"'r1' fold into the rate of row 'r2' with nothing carrying their effect"),
         (None, (DecreaseAmount(None, Agent("E")), Phosphorylation(Agent("E"), _A, "S", "2")),
-         {"rate": "kcat"}, r"leaves E out of the reaction of row 'r2', and then nothing drives it"),
+         {"rate": "kcat"}, r"'r1' fold into the rate of row 'r2' with nothing carrying their effect"),
+        # The input the last row changes, multiplied in as its reactant, carries nothing of the
+        # row it drives: RAF -> MEK -> RAF{pS338} at `kcat` is MEK held constant.
+        (None, (_RAF_MEK, Phosphorylation(_MEK, _RAF, "S", "338")), {"rate": "kcat"},
+         r"'r1' fold into the rate of row 'r2' with nothing carrying their effect"),
+        # One molecule both enzyme and substrate of the last row: which one a folded step changes
+        # is no rate's to guess.
+        (None, (Phosphorylation(_MEK, _ERK, "T", "185"), Phosphorylation(_P_ERK, _ERK, "Y", "187")),
+         {"rate": "kcat"}, r"'r1' change ERK, both the enzyme and the substrate of row 'r2'"),
         # What the reaction makes acts on it only with the product present, which J holds absent.
         (None, (Inhibition(_B, _A), Conversion(None, [_A], [_B])), {"rate": "kcat"},
-         r"B, which row 'r2' makes, drives its reaction through the chain"),
+         r"B, in the form row 'r2' makes, drives its reaction through the chain.*Product "
+         r"inhibition needs no row"),
         # A step's catalyst that a folded row makes leaves nothing driving the composite.
         (None, (IncreaseAmount(None, Agent("K")), Conversion(Agent("K"), [_A], [_B]),
                 Conversion(None, [_B], [_C])), {"rate": "kcat"},
-         r"leaves K out of the reaction of row 'r3', and then nothing drives it"),
+         r"'r1' fold into the rate of row 'r3' with nothing carrying their effect"),
         # The rate reading what the chain folds away would read a constant.
         (None, (Conversion(None, [_A], [_B]), Conversion(None, [_B], [_C])),
          {"rate": "kcat*obj_to_0"}, r"its rate reads B, which folding `r1` forms nowhere"),

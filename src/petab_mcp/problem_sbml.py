@@ -176,7 +176,7 @@ def to_antimony(
     M.refuse_unfolded(
         rows, emissions,
         {f"seed {name!r}": agent for name, agent, _ in seeds},
-        {f"species {sid!r}": agent for sid, agent in entities.items()},
+        {f"species {sid!r}": agent for sid, agent in entities.items()}, model,
     )
     made, synthesised = set(), set()
     for rule in model.rules:

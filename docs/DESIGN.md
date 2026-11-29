@@ -51,11 +51,14 @@ Principles to hold onto when extending this package.
   not at all, RAF in the rate or a reactant; "A becomes B" and "B becomes C" into A becoming C; two
   phosphorylations of one molecule, or their removal, into one step. A form a chain folds away is
   formed nowhere, so nothing else in the model may make or need it; a control row folds no form
-  away, though one acting on the reaction's enzyme takes the enzyme out of the rule unless the rate
-  reads it. A claim the maths would drop is refused: a chain leaving nothing that drives its
-  reaction, a rate reading a form folded away, an input of a control row the reaction takes but the
-  rate never reads, one molecule entering twice. A scheme folds a row it writes no step for, reading its input as an amount or binding it as
-  a molecule (sorafenib sequestering RAF). Each input is recorded as the kind the reaction's rate
+  away, but the enzyme it acts on leaves the rule, and read nowhere its amount is no longer
+  followed, so nothing else may make, take away, seed or read it. A claim the maths would drop is
+  refused: a folded row whose effect nothing in the rate carries, a rate reading a form folded
+  away, an input of a control row the reaction takes that the rate never reads or reads against
+  its sign, one molecule entering twice, a row feeding back through the reaction's own product
+  (read the product in that row's rate instead). A scheme folds a row it writes no step for,
+  reading its input as an amount or binding it as a molecule (sorafenib sequestering RAF); a
+  control row's step changes its object alone. Each input is recorded as the kind the reaction's rate
   shows for every value of its names within their bounds: inhibited where it never rises with it,
   activated where it never falls, modulated where neither can be shown; a rate shown to move against
   the chain's sign is refused, since a reactant raises the rate and an input that lowers it is read
