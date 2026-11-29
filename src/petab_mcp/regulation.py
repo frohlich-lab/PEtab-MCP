@@ -168,7 +168,7 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None) -> N
     # "E3 decreases S", ubiquitinated before it is degraded).
     stated = set()
     for agent in _reactants(stmt):
-        found = lumped(_matching(model, agent))
+        found = lumped(_containing(model, [agent], alone=True))
         stated |= found - made if len(found) > 1 and found - made else found
     # Else what the reactions use and never make, however their lines are written.
     reactants = (stated | (used - made)) - products
@@ -478,37 +478,22 @@ def _own_form(model: pysb.Model, stated_at: str, observables, inside: list[int])
     )
 
 
-def _matching(model: pysb.Model, agent) -> set[int]:
-    """The species that are ``agent`` exactly, its molecules and no more."""
-    from pysb.pattern import match_complex_pattern
+def _containing(model: pysb.Model, agents, alone: bool = False) -> set[int]:
+    """The species holding one of ``agents``, alone or with partners
+    (:class:`pysb.pattern.SpeciesPatternMatcher`); ``alone``, those that are one exactly, its
+    molecules and no more."""
+    from pysb.pattern import SpeciesPatternMatcher
 
     from .mechanisms import agent_pattern
 
-    try:
-        pattern = pysb.ComplexPattern(agent_pattern(model, agent), None)
-    except (MechanismError, KeyError):  # an agent the model never forms
-        return set()
-    return {
-        i for i, species in enumerate(model.species)
-        if len(species.monomer_patterns) == len(pattern.monomer_patterns)
-        and match_complex_pattern(pattern, species)
-    }
-
-
-def _containing(model: pysb.Model, agents) -> set[int]:
-    """The species holding one of ``agents``, alone or with partners."""
-    from pysb.pattern import match_complex_pattern
-
-    from .mechanisms import agent_pattern
-
-    found = set()
-    for agent in agents:
+    found, matcher = set(), SpeciesPatternMatcher(model) if model.species else None
+    for agent in agents if matcher else ():
         try:
             pattern = pysb.ComplexPattern(agent_pattern(model, agent), None)
         except (MechanismError, KeyError):  # an agent the model never forms
             continue
-        found |= {i for i, species in enumerate(model.species)
-                  if match_complex_pattern(pattern, species)}
+        found |= {i for i in matcher.match(pattern, index=True) if not alone
+                  or len(model.species[i].monomer_patterns) == len(pattern.monomer_patterns)}
     return found
 
 
@@ -516,7 +501,8 @@ def _effects(model: pysb.Model, stmt) -> dict[int, int]:
     """The species ``stmt`` makes, each ``1``, or takes away, ``-1`` (:func:`statements._products`)."""
     from .statements import _products
 
-    effects = {i: effect for agent, effect in _products(stmt) for i in _matching(model, agent)}
+    effects = {i: effect for agent, effect in _products(stmt)
+               for i in _containing(model, [agent], alone=True)}
     if isinstance(stmt, Complex):
         # Its members joined in one complex, in a chain or around one of them alike.
         members = sorted(_n(m.name) for m in stmt.members)
@@ -525,6 +511,22 @@ def _effects(model: pysb.Model, stmt) -> dict[int, int]:
             if sorted(mp.monomer.name for mp in species.monomer_patterns) == members
         }
     return effects
+
+
+def _claim(model: pysb.Model, stmt) -> dict[int, int]:
+    """What ``stmt`` changes, as its net rate reads it: each species holding an agent it makes,
+    ``1``, or takes away, ``-1``, alone or in a complex, its members joined (:func:`_effects`)."""
+    from .statements import _products
+
+    return {i: e for a, e in _products(stmt) for i in _containing(model, [a])} | _effects(
+        model, stmt)
+
+
+def _runs(rx: dict, claim: dict[int, int]) -> set[int]:
+    """The ways reaction ``rx`` runs ``claim`` (:func:`_claim`): ``1`` for each species it changes
+    as the claim does, ``-1`` for each it changes back; empty where it changes none."""
+    return {1 if (rx["products"].count(i) - rx["reactants"].count(i)) * e > 0 else -1
+            for i, e in claim.items() if rx["products"].count(i) != rx["reactants"].count(i)}
 
 
 def _arborescences(reactions, intermediates) -> int:
@@ -883,17 +885,16 @@ def _written(model: pysb.Model, emission, stmt, stated: dict) -> tuple[list[NetR
     of the row that neither makes the reaction nor takes its product away reads (a step on its way,
     a side reaction), which J would see and these rates cannot. A way back is silent, as in J, its
     product absent."""
-    inputs = {f"{kind}_{i}": _matching(model, agent)
+    inputs = {f"{kind}_{i}": _containing(model, [agent], alone=True)
               for kind, agents in stated.items() for i, agent in enumerate(agents)}
-    products = {i for i, effect in _effects(model, stmt).items() if effect > 0}
+    claim = _claim(model, stmt)
     rates, unsigned = [], set()
     for rx in (rx for rx in model.reactions if set(rx["rule"]) & set(emission.rules)):
-        change = [rx["products"].count(i) - rx["reactants"].count(i) for i in products]
-        if any(c < 0 for c in change):
+        if -1 in (runs := _runs(rx, claim)):
             continue
         value, amounts = _reading(model, rx, inputs)
         reads = sorted(s for s, x in amounts.items() if x in value.free_symbols)
-        if not any(change):
+        if not runs:
             unsigned |= set(reads)
         elif reads:
             rates.append(NetRate(value, {s: (amounts[s],) for s in reads},
@@ -933,7 +934,7 @@ def refuse_against_chain(model: pysb.Model, rows: list[tuple], emissions) -> Non
     back is no input's, as its net rate, its products absent, sees none."""
     from .constraints import _subject
     from .mechanisms import _chain_links, _signs, _toward, _way
-    from .statements import taken_and_made
+    from .statements import _reactants
 
     stmts = {row[2]: row[0] for row in rows}
     for emission in emissions:
@@ -945,33 +946,47 @@ def refuse_against_chain(model: pysb.Model, rows: list[tuple], emissions) -> Non
         links, reached = _chain_links(over)
         sign = _signs(over, links, reached)
         steps = [k for k in range(end) if key[k] not in emission.folded]
-        claims = {}  # each claim: the species it makes, and those it starts from
-        for k, stmt in [*((k, over[k]) for k in steps), (end, _reaction_of(over[end], emission))]:
-            taken, given = taken_and_made(stmt)
-            claims[k] = ({i for i, e in _effects(model, stmt).items() if e > 0},
-                         {i for x in taken if any(a.name == x.name for a, e in given if e > 0)
-                          for i in _matching(model, x)})
-        # Each row driving each claim by its subject, the way it does, and its species.
+        # Each claim: each species it changes, 1 made or -1 taken away; and what it starts from.
+        claims = {k: (_claim(model, stmt), _containing(model, _reactants(stmt), alone=True))
+                  for k, stmt in [*((k, over[k]) for k in steps),
+                                  (end, _reaction_of(over[end], emission))]}
+        # Each row driving each claim by its subject, the way it does, its species, and those
+        # holding it.
         drivers = {k: [(j, c, 1 if j == k else sign(j) if k == end else _toward(over, links, k)(j),
-                        _matching(model, c))
+                        _containing(model, [c], alone=True), _containing(model, [c]))
                        for j in range(min(k + 1, end)) if (c := _subject(over[j])) is not None]
                    for k in claims}
+        # A step's claim is made only where its subject drives it, as at build time.
+        subjects = {k: _containing(model, [c]) for k in steps if (c := _subject(over[k]))}
+
+        def driven(rx: dict, k: int) -> bool:
+            if k not in subjects:
+                return True
+            value, amounts = _reading(model, rx, {"c": subjects[k]})
+            return bool(set(rx["reactants"]) & subjects[k]) or amounts["c"] in value.free_symbols
+
         for rx in (rx for rx in model.reactions if set(rx["rule"]) & set(emission.rules)):
-            for k, (made, start) in claims.items():
-                gain = {i: rx["products"].count(i) - rx["reactants"].count(i) for i in made | start}
-                # Its way back takes what it makes and gives back what it starts from.
-                back = any(gain[i] < 0 for i in made) and any(gain[i] > 0 for i in start)
-                if back and k == end or not back and (
-                        not any(gain[i] > 0 for i in made) or any(gain[i] < 0 for i in made)):
+            runs = {k: _runs(rx, effects) for k, (effects, _) in claims.items()}
+            # A reaction is the latest claim's it makes (a phosphotransfer is the next row's, not
+            # the way back of the step that made its donor); the way back of a step only where it
+            # makes none, undoing that claim and giving back what it starts from.
+            latest = max((k for k, way in runs.items() if way == {1} and driven(rx, k)),
+                         default=None)
+            for k, (effects, start) in claims.items():
+                back = latest is None and runs[k] == {-1} and any(
+                    rx["products"].count(i) > rx["reactants"].count(i) for i in start - set(effects))
+                if back and k == end or not back and k != latest:
                     continue
-                for j, agent, way_k, species in drivers[k]:
-                    taken = any(rx["reactants"].count(i) > rx["products"].count(i) for i in species)
+                for j, agent, way_k, species, holding in drivers[k]:
+                    taken = any(rx["reactants"].count(i) > rx["products"].count(i) for i in holding)
                     # Toward the last row's reaction, J signs a folded input it does not take.
                     if not way_k or k == end and j not in steps and not taken:
                         continue
                     want = -way_k if back else way_k
                     value, amounts = _reading(model, rx, {"c": species})
                     if (way := _way(value, amounts["c"])) == -want:
+                        catalyst = back and any(rx["reactants"].count(i) == rx["products"].count(i)
+                                                > 0 for i in species)
                         what = ("the step it drives" if j == k else f"the step of row {key[k]!r}"
                                 if k < end else f"the reaction of row {key[-1]!r}")
                         raise MechanismError(
@@ -979,8 +994,10 @@ def refuse_against_chain(model: pysb.Model, rows: list[tuple], emissions) -> Non
                             f"{'raises' if want > 0 else 'lowers'} "
                             f"{'the way back of ' if back else ''}{what}, but the rate of rule "
                             f"{rx['rule'][0]!r} {'falls' if way < 0 else 'rises'} as {agent.name} "
-                            f"rises{', beside what mass action does' if taken else ''}: write it "
-                            "to move the way the chain says"
+                            f"rises{', beside what mass action does' if taken else ''}"
+                            + (f", {agent.name} catalysing it by mass action: write that way back "
+                               f"as a rule of its own without {agent.name}" if catalyst else
+                               ": write it to move the way the chain says")
                         )
 
 
@@ -1029,9 +1046,9 @@ def _consuming(model: pysb.Model, emission, stmt, stated: dict) -> dict[str, lis
     """For each regulator ``stated`` (kind to agents), by position, the steps of the row that read
     it (:func:`_reading`) or bind it and take a product away (a degradation of what a synthesis
     makes), each as ``before >> after``."""
-    inputs = {f"{kind}_{i}": _matching(model, agent)
+    inputs = {f"{kind}_{i}": _containing(model, [agent], alone=True)
               for kind, agents in stated.items() for i, agent in enumerate(agents)}
-    products = {i for i, effect in _effects(model, stmt).items() if effect > 0}
+    products = {i for i, effect in _claim(model, stmt).items() if effect > 0}
     out: dict[str, list[str]] = {}
     for rx in model.reactions:
         if not set(rx["rule"]) & set(emission.rules) or not any(
@@ -1386,7 +1403,7 @@ def _unseen(model, emission, stmt, policy, prefix, stated, s: str) -> str:
     from .mechanisms import _direction
 
     kind_, i = s.rpartition("_")[0], int(s.rpartition("_")[2])
-    species = _matching(model, stated[kind_][i])
+    species = _containing(model, [stated[kind_][i]], alone=True)
     steps = {}  # each step of the row reading it, as it runs: its sides, and the way its rate moves
     for rx in (rx for rx in model.reactions if set(rx["rule"]) & set(emission.rules)):
         value, amounts = _reading(model, rx, {s: species})
@@ -1445,7 +1462,7 @@ def _product_needed(model, emission, stmt, species) -> tuple[str, int | None, ob
     from .statements import _products
 
     made = [agent for agent, effect in _products(stmt) if effect > 0]
-    products = {i for i, effect in _effects(model, stmt).items() if effect > 0}
+    products = {i for i, effect in _claim(model, stmt).items() if effect > 0}
     holding = _containing(model, made)
     how, ways, read = set(), set(), []
     for rx in (rx for rx in model.reactions if set(rx["rule"]) & set(emission.rules)):

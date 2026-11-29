@@ -748,11 +748,16 @@ def _pattern_side(over, model, side, agents, fresh):
     out = []
     for complex_ in side:
         mps = []
+        inside = {_molecule_agent(over, mol.name, agents).name for mol in complex_}
         for mol in complex_:
             agent = _molecule_agent(over, mol.name, agents)
             monomer = model.monomers[_n(agent.name)]
-            # Alone, its bonds held as written (`ANY`); in a complex, the scheme writes them.
-            stated = _plain(get_site_pattern(agent), bound=len(complex_) == 1)
+            # Its bonds held as written (`ANY`), but to a partner in this complex, whose bond the
+            # scheme writes; a molecule made new is free of all but those it writes.
+            stated = {site: value for site, value in _plain(get_site_pattern(agent)).items()
+                      if value is not ANY or not any(
+                          get_binding_site_name(bc.agent) == site and bc.agent.name in inside
+                          for bc in agent.bound_conditions)}
             given = {
                 _site_name(over, mol.name, s, agents): _site_value(over, s, v) for s, v in mol.sites
             }
@@ -760,6 +765,7 @@ def _pattern_side(over, model, side, agents, fresh):
             if fresh is not None:
                 left[monomer.name] = left.get(monomer.name, 0) - 1
                 if left[monomer.name] < 0:
+                    state = {k: v for k, v in state.items() if k in given or v is not ANY}
                     for site, value in default_state(monomer).items():
                         state.setdefault(site, value)
             unknown = sorted(set(state) - set(monomer.sites))

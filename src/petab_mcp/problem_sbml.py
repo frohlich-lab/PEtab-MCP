@@ -253,6 +253,19 @@ def to_antimony(
         if m.name in made - held.keys() - reached - declared and m.name not in folded_only
     ]
     if unreached:
+        # Seeded in its default state, which a chain may fold away: formed nowhere, not seeded.
+        if folded := next(((e, f, m) for e in emissions for f in e.folded_forms
+                           for m in unreached if M._fresh(model, Agent(m.name), f)), None):
+            from .notation import agent_text
+
+            e, f, m = folded
+            form = M._agent_said(Agent._from_json(f["agent"]), agent_text)
+            raise MechanismError(
+                f"binding {M.JOIN.join(e.joint)!r} folds `{form}` away, so nothing forms it, but "
+                f"nothing forms {m.name} from what the model starts with either, so it would be "
+                "seeded in that form: declare in `seeds` what it starts from, or bind the rows "
+                "apart"
+            )
         _seed(model, unreached)
         model.reset_equations()
         _expand(model)

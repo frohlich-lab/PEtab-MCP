@@ -915,11 +915,6 @@
   "verdict": "refused"
  },
  "refusals/t8/gated": {
-  "derived": {
-   "a": {
-    "activated_by_0": "modulated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "refusals/t9/any": {
