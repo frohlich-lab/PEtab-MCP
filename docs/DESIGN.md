@@ -52,13 +52,18 @@ Principles to hold onto when extending this package.
   phosphorylations of one molecule, or their removal, into one step. A form a chain folds away is
   formed nowhere, so nothing else in the model may make or need it; a control row folds no form
   away, but the enzyme it acts on leaves the rule, and read nowhere its amount is no longer
-  followed, so nothing else may make, take away, seed or read it. A claim the maths would drop is
-  refused: a folded row whose effect nothing in the rate carries, a rate reading a form folded
-  away, an input of a control row the reaction takes that the rate never reads or reads against
-  its sign, one molecule entering twice, a row feeding back through the reaction's own product
-  (read the product in that row's rate instead). A scheme folds a row it writes no step for,
-  reading its input as an amount or binding it as a molecule (sorafenib sequestering RAF); a
-  control row's step changes its object alone. Each input is recorded as the kind the reaction's rate
+  followed, so nothing else may make, change, take away, seed or read it as a species; the form
+  the last row asks of it must then be the one it starts in. A binding's partner (the ligand) read
+  in the rate is an input too. A claim the maths would drop is refused: a folded row whose effect
+  nothing in the rate carries, a row that changes nothing, a rate reading a form folded away or one
+  nothing forms, an input of a control row the reaction takes that the rate never reads or reads
+  against its sign, one molecule entering twice, a row feeding back through the reaction's own
+  product (read the product in that row's rate instead). A scheme folds a row it writes no step
+  for, reading its input as an amount or binding it as a molecule (sorafenib sequestering RAF); it
+  composes nothing, so a row making what the last row takes needs its step written, and no rule
+  may take what a folded row makes. A control row's step turns its object's activity alone, its
+  subject binding it or not, without driving the way back, and the reaction takes the object in
+  the activity its row writes. Each input is recorded as the kind the reaction's rate
   shows for every value of its names within their bounds: inhibited where it never rises with it,
   activated where it never falls, modulated where neither can be shown; a rate shown to move against
   the chain's sign is refused, since a reactant raises the rate and an input that lowers it is read

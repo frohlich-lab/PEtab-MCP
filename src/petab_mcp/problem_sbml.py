@@ -341,6 +341,24 @@ def to_antimony(
             observable = model.observables[name]
             if not reduction.reads(reduced.amounts.get(observable, observable), present):
                 raise MechanismError(_unformed(e, observable, written))
+        # An input of a chain its rate reads, formed nowhere, reads 0 throughout, whether or not
+        # the row's net rate could be read (:func:`regulation.record`).
+        stated = {kind: [Agent._from_json(a) for a in given] for kind, given in e.implied.items()}
+        for rule in (model.rules[r] for r in e.rules if r in model.rules.keys()):
+            for observable in regulation._observables(rule.rate_forward):
+                found = regulation._READ.search(observable.name)
+                s = found and regulation.position(found.group(1))
+                if s and s.rpartition("_")[0] in stated and not reduction.reads(
+                    reduced.amounts.get(observable, observable), present
+                ):
+                    raise MechanismError(
+                        f"row {e.prefix!r}: its rate reads `{regulation._said(s, stated)}`, but "
+                        f"nothing in the model forms {regulation._agent(stated, s)}, so the rate "
+                        "does not change with it. Add the statement that forms it, declare it "
+                        "present in "
+                        f"`seeds`, or rewrite the rows folded into its rate "
+                        f"({', '.join(e.folded)})"
+                    )
     if notes is not None:
         # On the reduced rules' expansion, where a catalyst is its amount (:mod:`reduction`).
         constant = {

@@ -428,8 +428,9 @@ def _lumped(model: pysb.Model, rules: set, stmt, reactions: list) -> tuple[dict[
         numbers.append(known | (lumped_point if lumps else point))
 
     def at(rate, lumps: bool) -> complex:
+        rate = sympy.sympify(rate)
         rate = rate.xreplace(to_lump) if lumps else rate
-        return complex(rate.xreplace(numbers[lumps]).evalf())
+        return complex(sympy.sympify(rate.xreplace(numbers[lumps])).evalf())
 
     out = []
     for (rule, reverse, reactants, products), members in alike.items():

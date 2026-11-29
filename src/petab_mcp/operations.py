@@ -1575,21 +1575,33 @@ def refuse_reversed_chains(record: dict) -> None:
     from .statements import REGULATORS
 
     opposite = {"inhibited_by": "activated_by", "activated_by": "inhibited_by"}
+    emissions = {row["prefix"]: row.get("emission") or {} for row in record.get("rows", [])}
+
+    def role(emission: dict, agent: str) -> str:
+        """The role the joint rate reads ``agent`` by: its folded row's, by that row's place."""
+        joint = emission.get("joint") or []
+        for at, prefix in enumerate(joint[:-1]):
+            for found, name in (emissions.get(prefix, {}).get("roles") or {}).items():
+                if name == agent:
+                    return f"{found}_{at}"
+        return "subj_0"
+
     for row in record.get("rows", []):
         emission = row.get("emission") or {}
         for name, shown in (emission.get("derived") or {}).items():
             kind, _, i = name.rpartition("_")
             if emission.get("implied") and opposite.get(kind) == shown:
                 agent = emission["implied"][kind][int(i)]["name"]
+                r = role(emission, agent)
                 raise MechanismError(
                     f"row {row['prefix']!r}: folding `{'`, `'.join(emission['folded'])}` into its "
                     f"rate implies `{REGULATORS[kind]} {agent}`, but its rate never "
                     f"{'falls' if kind == 'inhibited_by' else 'rises'} as {agent} rises. A "
                     "chain's signs hold in the rate law it folds into: rewrite the rate "
-                    + ("so it falls as the input rises (`k/(1 + subj_0/K)`, in a scheme "
-                       "`amount(subj_0)`); a reactant raises it"
+                    + (f"so it falls as the input rises (`k/(1 + {r}/K)`, in a scheme "
+                       f"`amount({r})`); a reactant raises it"
                        if kind == "inhibited_by" else
-                       "so it rises as the input rises (`k*subj_0/(K + subj_0)`), or leave the "
+                       f"so it rises as the input rises (`k*{r}/(K + {r})`), or leave the "
                        "input a reactant")
                 )
 

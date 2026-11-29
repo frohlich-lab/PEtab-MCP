@@ -770,25 +770,25 @@ def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
         (None, (Autophosphorylation(Agent("E"), "S", "1"),
                 Phosphorylation(Agent("E", mods=[ModCondition("phosphorylation", "S", "1")]), _A,
                                 "S", "2")), {"rate": "kcat"},
-         r"'r1' fold into the rate of row 'r2' with nothing carrying their effect"),
+         r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
         (None, (DecreaseAmount(None, Agent("E")), Phosphorylation(Agent("E"), _A, "S", "2")),
-         {"rate": "kcat"}, r"'r1' fold into the rate of row 'r2' with nothing carrying their effect"),
+         {"rate": "kcat"}, r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
         # The input the last row changes, multiplied in as its reactant, carries nothing of the
         # row it drives: RAF -> MEK -> RAF{pS338} at `kcat` is MEK held constant.
         (None, (_RAF_MEK, Phosphorylation(_MEK, _RAF, "S", "338")), {"rate": "kcat"},
-         r"'r1' fold into the rate of row 'r2' with nothing carrying their effect"),
+         r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
         # One molecule both enzyme and substrate of the last row: which one a folded step changes
         # is no rate's to guess.
         (None, (Phosphorylation(_MEK, _ERK, "T", "185"), Phosphorylation(_P_ERK, _ERK, "Y", "187")),
          {"rate": "kcat"}, r"'r1' change ERK, both the enzyme and the substrate of row 'r2'"),
         # What the reaction makes acts on it only with the product present, which J holds absent.
         (None, (Inhibition(_B, _A), Conversion(None, [_A], [_B])), {"rate": "kcat"},
-         r"B, in the form row 'r2' makes, drives its reaction through the chain.*Product "
+         r"B, which row 'r2' makes, drives its reaction through the chain.*Product "
          r"inhibition needs no row"),
         # A step's catalyst that a folded row makes leaves nothing driving the composite.
         (None, (IncreaseAmount(None, Agent("K")), Conversion(Agent("K"), [_A], [_B]),
                 Conversion(None, [_B], [_C])), {"rate": "kcat"},
-         r"'r1' fold into the rate of row 'r3' with nothing carrying their effect"),
+         r"row 'r1' folds into the rate of row 'r3' with nothing carrying its effect"),
         # The rate reading what the chain folds away would read a constant.
         (None, (Conversion(None, [_A], [_B]), Conversion(None, [_B], [_C])),
          {"rate": "kcat*obj_to_0"}, r"its rate reads B, which folding `r1` forms nowhere"),
