@@ -836,7 +836,7 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
     (:func:`_well_posed`) claims no direction: ``modulated_by``. A ``modulated_by`` that also acts
     on a step taking the product away (:func:`_consuming`) is not signed. ``rows`` are :func:`mechanisms.assemble`'s, ``model`` expanded, ``time`` over
     ``times`` (:func:`times`)."""
-    refuse_against_chain(model, rows, emissions)
+    readings = refuse_against_chain(model, rows, emissions, times)
     out = []
     for (stmt, policy, prefix, *_), emission in zip(rows, emissions):
         stated = {
@@ -875,7 +875,8 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
         kept = stored(rate) | ({"consumes": consumes} if consumes else {}) | (
             {"ill_posed": True} if ill else {})
         out.append(replace(emission, derived=_derived(_unupgraded(found, consumes)), rate=kept))
-    return out
+    return [replace(e, rate={**e.rate, "coefficients": readings[e.prefix]})
+            if e.prefix in readings else e for e in out]
 
 
 def _written(model: pysb.Model, emission, stmt, stated: dict) -> tuple[list[NetRate], set[str]]:
@@ -924,19 +925,23 @@ def _reading(model: pysb.Model, rx: dict, inputs: dict[str, set[int]]
     return over(rate, species | _named(model.parameters, [rate]) | {time.name: TIME}), amounts
 
 
-def refuse_against_chain(model: pysb.Model, rows: list[tuple], emissions) -> None:
+def refuse_against_chain(model: pysb.Model, rows: list[tuple], emissions, times=None
+                         ) -> dict[str, list[dict]]:
     """Refuse a joint binding whose reactions, read as :func:`_reading` reads them, move against
-    its chain where its net rate cannot show it. A reaction making a row's claim moves with each
+    its chain where its net rate cannot show it, each reading signed as J is (:func:`_coefficient`),
+    ``time`` over ``times``; and each binding's readings, by the prefix of its row joined last,
+    for :func:`resign` to sign again on a version's bounds. A reaction making a row's claim moves with each
     row's subject the way the chain drives that claim: a step's own catalyst up, a later step's
     as the rows before drive it (:func:`mechanisms._toward`), the last row's reaction as each
     step's subject drives it, and each subject it takes, whose coefficient alone is read (J signs
     every other input). One taking a step's product away moves the other way. The last row's way
     back is no input's, as its net rate, its products absent, sees none."""
     from .constraints import _subject
-    from .mechanisms import _chain_links, _signs, _toward, _way
+    from .mechanisms import _chain_links, _signs, _toward
     from .statements import _reactants
 
     stmts = {row[2]: row[0] for row in rows}
+    readings: dict[str, list[dict]] = {}
     for emission in emissions:
         if not emission.joint or emission.prefix != emission.joint[-1]:
             continue
@@ -984,21 +989,51 @@ def refuse_against_chain(model: pysb.Model, rows: list[tuple], emissions) -> Non
                         continue
                     want = -way_k if back else way_k
                     value, amounts = _reading(model, rx, {"c": species})
-                    if (way := _way(value, amounts["c"])) == -want:
-                        catalyst = back and any(rx["reactants"].count(i) == rx["products"].count(i)
-                                                > 0 for i in species)
-                        what = ("the step it drives" if j == k else f"the step of row {key[k]!r}"
-                                if k < end else f"the reaction of row {key[-1]!r}")
-                        raise MechanismError(
-                            f"binding {binding!r}: by row {key[j]!r}, {agent.name} "
-                            f"{'raises' if want > 0 else 'lowers'} "
-                            f"{'the way back of ' if back else ''}{what}, but the rate of rule "
-                            f"{rx['rule'][0]!r} {'falls' if way < 0 else 'rises'} as {agent.name} "
-                            f"rises{', beside what mass action does' if taken else ''}"
-                            + (f", {agent.name} catalysing it by mass action: write that way back "
-                               f"as a rule of its own without {agent.name}" if catalyst else
-                               ": write it to move the way the chain says")
-                        )
+                    if amounts["c"] not in value.free_symbols:
+                        continue
+                    rate = NetRate(value, {"c": (amounts["c"],)},
+                                   parameters={p.name: p.name for p in model.parameters})
+                    what = ("the step it drives" if j == k else f"the step of row {key[k]!r}"
+                            if k < end else f"the reaction of row {key[-1]!r}")
+                    reading = {
+                        "rate": stored(rate), "want": want, "binding": binding,
+                        "says": f"by row {key[j]!r}, {agent.name} "
+                                f"{'raises' if want > 0 else 'lowers'} "
+                                f"{'the way back of ' if back else ''}{what}",
+                        "rule": rx["rule"][0], "agent": agent.name, "taken": taken,
+                        "catalyst": back and any(
+                            rx["reactants"].count(i) == rx["products"].count(i) > 0
+                            for i in species),
+                    }
+                    reading["way"] = _coefficient(*_timed(rate, times), emission.prefix)
+                    if reading["way"] == -want:
+                        raise MechanismError(against(reading))
+                    readings.setdefault(emission.prefix, []).append(reading)
+    return readings
+
+
+def _coefficient(rate: NetRate, domain, prefix: str) -> int | None:
+    """How a reading of :func:`refuse_against_chain` moves with its input: as J is shown to
+    (:func:`shown`), else the one way every point :func:`sampled` reads shows (a ``piecewise``
+    rising on both sides of its switch). Only a way against the chain is used, to refuse: no kind
+    is recorded from it, so a pole or a negative value claims nothing here."""
+    if (way := _shown_safely(rate, "c", prefix, domain)) is None:
+        seen = sampled(rate, "c", domain) - {0}
+        way = seen.pop() if len(seen) == 1 else None
+    return way
+
+
+def against(reading: dict) -> str:
+    """The refusal of a reading of :func:`refuse_against_chain` moving against its chain."""
+    agent = reading["agent"]
+    return (
+        f"binding {reading['binding']!r}: {reading['says']}, but the rate of rule "
+        f"{reading['rule']!r} {'falls' if reading['want'] > 0 else 'rises'} as {agent} rises"
+        + (", beside what mass action does" if reading["taken"] else "")
+        + (f", {agent} catalysing it by mass action: write that way back as a rule of its own "
+           f"without {agent}" if reading["catalyst"] else ": write it to move the way the chain "
+           "says")
+    )
 
 
 def _as_written(signed, positions, unsigned, prefix: str) -> dict[str, int | None]:
@@ -1343,7 +1378,8 @@ def resign(record: dict, problem) -> tuple[dict, int, list[str]]:
     ``problem``'s parameter table, conditions and measurements (:func:`bounded`): the kinds a
     version records are its own bounds', so a bound or a scale an edit changes can change them.
     Never refuses: a regulator J is not shown to move with is ``modulated_by``; a row with no one
-    net rate is signed on the written rates :func:`record` kept (:func:`_written`). A row built
+    net rate is signed on the written rates :func:`record` kept (:func:`_written`), and each
+    reading :func:`refuse_against_chain` kept is signed again (its ``way``). A row built
     before its net rate was kept with it (provenance older than this) keeps the kinds it had:
     unsigned, not downgraded. Returns the record, the prefixes of the rows the check failed on
     (each logged, each claiming no direction, their count kept in the record as
@@ -1355,6 +1391,14 @@ def resign(record: dict, problem) -> tuple[dict, int, list[str]]:
     record, failed, unsigned = deepcopy(record), [], []
     for row in record.get("rows", []):
         emission = row.get("emission") or {}
+        for reading in (emission.get("rate") or {}).get("coefficients") or ():
+            try:
+                reading["way"] = _coefficient(*bounded(restored(reading["rate"]), problem),
+                                              row.get("prefix"))
+            except Exception:  # noqa: BLE001 - a sign that breaks is not shown; never a crash
+                logger.exception("row %r: signing a reading on the version's bounds failed",
+                                 row.get("prefix"))
+                reading["way"] = None
         stated = row_regulators(row)
         positions = [f"{kind}_{i}" for kind, agents in stated.items() for i in range(len(agents))]
         if not positions:

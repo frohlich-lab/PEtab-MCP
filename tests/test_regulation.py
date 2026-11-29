@@ -2936,3 +2936,29 @@ def test_a_removal_without_a_net_rate_is_signed_on_the_reactions_making_it():
                      _joint_scheme("DecreaseAmount", "None >> obj_0() @ k0\n"
                                    "subj_2() + obj_2() >> subj_2() @ k2*amount(subj_1)", "k0", "k2"))
     assert end.derived == {"inhibited_by_0": "activated_by"}
+
+
+def test_a_chain_reaction_is_signed_again_on_a_versions_bounds():
+    """A reading of a chain's reactions (`refuse_against_chain`) is kept and signed again on each
+    version's bounds, as J is: `k*exp(-a*S)` falls with the S inhibiting E while `a` is positive,
+    and a bound making it negative is refused at the commit."""
+    from petab_mcp.operations import refuse_reversed_chains
+
+    record = _record([(("x: S inhibits E", "r: E phosphorylates S at Y1"), "fold")],
+                     _rate_of("Phosphorylation", "k*exp(-a*sub)", "k", "a"))
+    refuse_reversed_chains(regulation.resign(record, _Problem([_parameter("x_r_a", 1e-3, 1.0)]))[0])
+    signed, failed, _ = regulation.resign(record, _Problem([_parameter("x_r_a", -1.0, -0.01)]))
+    assert failed == []
+    with pytest.raises(MechanismError, match=r"by row 'x', S lowers the reaction of row 'r', but "
+                                             r"the rate of rule 'x_r_r0' rises as S rises"):
+        refuse_reversed_chains(signed)
+
+
+def test_a_chain_reaction_whose_sign_cannot_be_shown_is_said():
+    from petab_mcp.operations import regulator_warning
+
+    record = _record([(("x: S inhibits E", "r: E phosphorylates S at Y1"), "fold")],
+                     _rate_of("Phosphorylation", "k*sub/(K + sub^2)", "k", "K"))
+    signed, _, _ = regulation.resign(record, _Problem([_parameter("x_r_K", 1e-3, 1e3)]))
+    assert "the rate of rule 'x_r_r0' cannot be shown to move one way as S rises" in (
+        regulator_warning(signed, None))

@@ -1570,8 +1570,11 @@ def _statements_base(session, rebuilt: bool) -> dict | None:
 
 def refuse_reversed_chains(record: dict) -> None:
     """Refuse a row whose rate moves against a regulator the rows folded into it imply
-    (:attr:`mechanisms.Emission.implied`): that sign is the folded rows' statements', which the
-    rate law keeps. A direction the rate cannot show stays ``modulated by``."""
+    (:attr:`mechanisms.Emission.implied`), or whose reactions move against its chain on the
+    version's bounds (:func:`regulation.refuse_against_chain`): that sign is the folded rows'
+    statements', which the rate law keeps. A direction the rate cannot show stays ``modulated
+    by``."""
+    from . import regulation
     from .statements import REGULATORS
 
     opposite = {"inhibited_by": "activated_by", "activated_by": "inhibited_by"}
@@ -1588,6 +1591,9 @@ def refuse_reversed_chains(record: dict) -> None:
 
     for row in record.get("rows", []):
         emission = row.get("emission") or {}
+        for reading in (emission.get("rate") or {}).get("coefficients") or ():
+            if reading.get("way") == -reading["want"]:
+                raise MechanismError(regulation.against(reading))
         for name, shown in (emission.get("derived") or {}).items():
             kind, _, i = name.rpartition("_")
             if emission.get("implied") and opposite.get(kind) == shown:
@@ -1637,6 +1643,7 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
     restored: dict[tuple[str, str, str], list[str]] = {}
     negative: list[tuple[str, list[str]]] = []
     taking: dict[tuple[str, str, str], list[str]] = {}
+    unshown: list[str] = []  # readings of a chain's reactions whose sign cannot be shown
     broken = []
     for row in record.get("rows", []):
         emission = row.get("emission") or {}
@@ -1657,6 +1664,14 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
         )
         was = (old.get("emission") or {}).get("derived") or {} if same else {}
         how = f"folding `{'`, `'.join(emission.get('folded') or ())}` into its rate implies"
+        olds = [r.get("way") for r in (((old or {}).get("emission") or {}).get("rate") or {}).get(
+            "coefficients") or ()] if same else []
+        unshown += [
+            f"`{row['prefix']}`: {reading['says']}, but the rate of rule {reading['rule']!r} "
+            f"cannot be shown to move one way as {reading['agent']} rises, so that is not checked"
+            for at, reading in enumerate(rate.get("coefficients") or ())
+            if reading.get("way") is None and not (at < len(olds) and olds[at] is None)
+        ]
         if not same:
             for name, steps in (rate.get("consumes") or {}).items():
                 stated, agent = said(row, name)
@@ -1705,6 +1720,7 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
         f"`{', '.join(prefixes)}`: its rate shows `{REGULATORS[stated]} {agent}` again, as {how} it"
         for (how, stated, agent), prefixes in restored.items()
     ]
+    parts += unshown
     if broken:
         parts.append(
             f"`{', '.join(broken)}`: the server failed checking its regulators (a bug of its own, "

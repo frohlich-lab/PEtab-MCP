@@ -74,7 +74,9 @@ Principles to hold onto when extending this package.
   chain's way: a step's own up, its way back not up, a later step's as the rows before drive it,
   and the last row's where the row is a step or its subject takes part, its coefficient alone read
   for what the reaction takes. Every sign is read on the expanded reactions, as the net rate is:
-  mass action and the way each runs are BioNetGen's. Each input is recorded as the kind the reaction's rate
+  mass action and the way each runs are BioNetGen's; each such reading is kept and signed again on
+  every version's bounds, as the net rate is, a reversal refused and a sign that cannot be shown
+  said. Each input is recorded as the kind the reaction's rate
   shows for every value of its names within their bounds: inhibited where it never rises with it,
   activated where it never falls, modulated where neither can be shown (where the reaction has no
   one net rate, the rates of the reactions making it show it instead, unless another reaction of
