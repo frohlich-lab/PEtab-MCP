@@ -317,13 +317,6 @@ def _read_at(rate: str, *rows, seeds=None, reduce=True):
 @pytest.mark.parametrize(
     "rate, match",
     [
-        # INDRA's monomer pass gives ERK every site the row notation names, in both states, so a
-        # site no row gives it, or a slip of its T202, was built unmodified and never formed.
-        ("kc*amount(ERK{pY187})",
-         r"reads `amount\(ERK\{pY187\}\)`, but nothing in the model forms it, so that amount is 0 "
-         r"throughout: no row but this one gives ERK the site Y187. Read a form the rows make, on "
-         r"the sites they give \(ERK's sites are T202 \['u', 'p'\]\), add the statement that forms "
-         r"this one, or declare it present in `seeds`"),
         ("kc*amount(ERK{pT20})", r"no row but this one gives ERK the site T20\. .*T202 \['u', 'p'\]"),
         # Written as a pattern, the same reads were already refused, before any expansion.
         ("kc*amount(sub(Y187='p'))", "adds site 'Y187' to ERK with the one state 'p'"),

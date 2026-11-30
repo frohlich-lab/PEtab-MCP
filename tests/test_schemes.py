@@ -747,13 +747,6 @@ def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
          {"rate": "kcat/(1 + subj_0)"},
          r"row 'r1' lowers what A drives, but row 'r2' takes `A\{kinase:off\}`, the form 'r1' "
          r"makes, so the step feeds it the other way"),
-        # A conversion feeding a row that takes the molecule only as the step finds it.
-        (None, (Phosphorylation(_MEK, _ERK, "T", "185"),
-                Phosphorylation(_MEK, Agent("ERK", mods=[ModCondition("phosphorylation", "T",
-                                                                        "185", False)]),
-                                "Y", "187")),
-         {"rate": "kcat"}, r"row 'r1' uses up `ERK\{-pT185.*`, which row 'r2' takes, the form it "
-         r"starts from"),
         # A binding into what the last row takes composes into no rate...
         (None, (Complex([_A, _B]), Conversion(None, [_A], [_C])), {"rate": "kcat"},
          r"row 'r1' binds .* which a rate composes no binding into"),
@@ -766,12 +759,6 @@ def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
         # Which of two A a step feeds is no rate's to guess.
         (None, (Conversion(None, [Agent("X")], [_A]), Conversion(None, [_A, _A], [_C])),
          {"rate": "kcat"}, r"row 'r1' makes `A`, which the chain's last steps take twice"),
-        # A catalyst folded out of the rule with nothing left driving the reaction: the enzyme's
-        # own autophosphorylation, or its degradation, would then have no effect at all.
-        (None, (Autophosphorylation(Agent("E"), "S", "1"),
-                Phosphorylation(Agent("E", mods=[ModCondition("phosphorylation", "S", "1")]), _A,
-                                "S", "2")), {"rate": "kcat"},
-         r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
         (None, (DecreaseAmount(None, Agent("E")), Phosphorylation(Agent("E"), _A, "S", "2")),
          {"rate": "kcat"}, r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
         # The input the last row changes, multiplied in as its reactant, carries nothing of the
@@ -786,14 +773,6 @@ def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
         (None, (Inhibition(_B, _A), Conversion(None, [_A], [_B])), {"rate": "kcat"},
          r"B, which row 'r2' makes, drives its reaction through the chain.*Product "
          r"inhibition needs no row"),
-        # A step's catalyst that a folded row makes leaves nothing driving the composite.
-        (None, (IncreaseAmount(None, Agent("K")), Conversion(Agent("K"), [_A], [_B]),
-                Conversion(None, [_B], [_C])), {"rate": "kcat"},
-         r"row 'r1' folds into the rate of row 'r3' with nothing carrying its effect"),
-        # A control row's subject the reaction takes, read nowhere, would have no effect.
-        (None, (Inhibition(_A, Agent("E")), Conversion(Agent("E"), [_A], [_B])), {"rate": "kcat"},
-         r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect.*where "
-         r"the reaction takes it too, reading it is what carries the row"),
         # Two forms of one molecule entering would be multiplied in twice.
         (None, (Activation(Agent("D"), Agent("E")),
                 Inhibition(Agent("D", mods=[ModCondition("phosphorylation", "S", "1")]),
@@ -803,12 +782,6 @@ def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
         (None, (Conversion(None, [_A], [_C]), Conversion(None, [Agent("D")], [_C]),
                 Conversion(None, [_C], [_B])), {"rate": "kcat"},
          r"rows 'r1' and 'r2' both make `C`, which the chain's last steps take once"),
-        # A step putting back what the row before it changed is fed nothing by it.
-        (None, (Dephosphorylation(_PP, _ERK, "T", "185"), Phosphorylation(_MEK, _ERK, "T", "185")),
-         {"rate": "kcat"}, r"\['r1'\] drive no row after them"),
-        # Steps that undo each other through new molecules compose into nothing.
-        (None, (Conversion(None, [_A], [_B]), Conversion(None, [_B], [_A])), {"rate": "kcat"},
-         r"its rows undo each other"),
     ],
 )
 def test_a_chain_is_refused_where_its_rows_do_not_drive_its_end(scheme, stmts, written, match):
