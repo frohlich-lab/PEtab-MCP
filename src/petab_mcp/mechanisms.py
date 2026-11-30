@@ -1434,30 +1434,15 @@ def _coarse_grained(
     over: tuple[Statement, ...], prefix: str, model: pysb.Model
 ) -> tuple[tuple[Statement, ...], list[tuple[str, Agent, bool]], set[str], Composed | None,
            list[dict], set[int], dict]:
-    """The statements joint binding ``prefix`` joins, as one rate law over them reads them; what
-    drives the last one's reaction; the molecules the folded rows change, folded away; the reaction
-    the conversions among them compose into (:func:`_compose`), ``None`` where none does; and the
-    forms the conversions fold away, which nothing else may take or make (:func:`refuse_unfolded`);
-    the rows composed into that reaction; and the links among the rows (:func:`_links`).
-
-    Every statement before the last drives it (:func:`_links`), directly or through the others. A
-    control row (:data:`_CONTROL`) is read: the state it makes is left off every agent it makes it
-    on (:func:`_without_made`), and its subject drives the reaction as INDRA signs the statement. A
-    conversion feeding what the last row takes is a step of that reaction; one changing its catalyst
-    is folded away with the catalyst (MEK of RAF -> MEK -> ERK), the state left off too.
-
-    Each driver is ``(kind, agent, input)``, once by name: a folded row's catalyst (a
-    self-modification's enzyme, :func:`constraints._subject`), ``activated_by`` where the signs
-    along its way to the last row multiply to up, ``inhibited_by`` to down, ``modulated_by`` where
-    one has none or two ways disagree, as two rows it catalyses may. A step's catalyst speeds the
-    step, so it drives a reaction it is a step of up, whichever way it moves its site; a control
-    row by INDRA's sign (:func:`_polarity`); a conversion of the catalyst by the form the row driven
-    takes it in, where it writes one (:func:`_written_way`), else by INDRA's sign. Refused: a row
-    reversed by its own writing (:func:`_refuse_contrary`), and a step changing the molecule that is
-    both the enzyme and the substrate of the last row (:func:`_refuse_one_molecule`). A driver is an input
-    where no folded row changes it (RAF of RAF -> MEK -> ERK), else folded away itself; the last
-    row's own catalyst drives it up. "sorafenib inhibits RAF" before "RAF phosphorylates MEK"
-    implies "inhibited by sorafenib"."""
+    """The rows of joint binding ``prefix`` as one rate law reads them (:func:`_links`): a control
+    row (:data:`_CONTROL`) left off what it acts on, its subject an input signed as INDRA signs it
+    (:func:`_polarity`); a conversion feeding the last row composed into its reaction
+    (:func:`_compose`), or, changing its catalyst, folded away with it (MEK of RAF -> MEK -> ERK).
+    Returns the statements; the drivers, ``(kind, agent, input)``, signed along the chain
+    (``modulated_by`` where two ways disagree); the molecules folded away; the composed reaction,
+    ``None`` where none; the forms folded away (:func:`refuse_unfolded`); the composed rows; and the
+    links. Refused: a row reversed by its own writing (:func:`_refuse_contrary`), and a step on the
+    molecule that is both the last row's enzyme and substrate (:func:`_refuse_one_molecule`)."""
     from .constraints import _subject
 
     end = len(over) - 1
@@ -1788,19 +1773,11 @@ def _compose(
     over: tuple[Statement, ...], out: tuple[Statement, ...], links: dict, rows: list[str],
     model: pysb.Model,
 ) -> tuple[Composed | None, list[dict], set[int]]:
-    """The one reaction the last statement composes into with the conversions feeding what it takes
-    (``A -> B`` and ``B -> C`` into ``A -> C``; ERK phosphorylated at T185, then Y187, from
-    ``ERK(T185u, Y187u)`` to ``ERK(T185p, Y187p)``), ``None`` where none feeds it; and the forms
-    the chain's conversions fold away, each ``{"agent", "any"}``, ``any`` where no form of the
-    agent is left (B of ``A -> B -> C``), else the form the last steps took it in, and ``"amount"``
-    for what a conversion of the catalyst uses up (:attr:`Emission.folded_forms`). A molecule a
-    step makes new is in its default state wherever it is not written (:func:`default_state`). The
-    rows are composed last first, each into what the reaction takes by then, what else it makes
-    made by the reaction too, each step's molecule taken in every state the step writes of it; a
-    conversion of the catalyst instead folds away the state it makes.
-    Refused: a row feeding the reaction twice, or one of two molecules of a name; two rows making
-    what the reaction takes once; a complex, which a rule rebuilt from agents cannot write; and
-    steps that undo each other."""
+    """The one reaction the last statement composes into with the conversions feeding what it
+    takes (``A -> B`` and ``B -> C`` into ``A -> C``; T185 then Y187 into one double
+    phosphorylation), ``None`` where none feeds it; the forms folded away
+    (:attr:`Emission.folded_forms`); and the rows composed. Refused: a row feeding the reaction
+    twice, two rows making what it takes once, a complex, and steps that undo each other."""
     from .constraints import _subject
     from .notation import agent_text
     from .statements import taken_and_made
@@ -1970,22 +1947,12 @@ def refuse_unfolded(
     rows: list[tuple], emissions: list[Emission], made: dict[str, Agent], read: dict[str, Agent],
     model: pysb.Model,
 ) -> None:
-    """Refuse a chain that folds away a form (:attr:`Emission.folded_forms`) anything outside it
-    makes or acts on: a row of another binding or bound alone, ``made`` (seeds) or ``read``
-    (species the problem reads), each by how the refusal names it. No rule makes the form, so what
-    makes it would make what the chain no longer takes, and what acts on it would act on nothing.
-
-    A form is made where something makes, or takes and changes, the agent in states the form may
-    be in, on a state the form writes (dephosphorylating ERK at Y187, or at T185, between its two
-    folded steps); it is only read where a pattern writes every state of it, since a catalyst or
-    readout of ERK{pT185} reads the composite's product too. What a row makes new, and a seed, is
-    in its default state wherever it is not written. Every form of an agent a chain makes and takes
-    in one step (B of ``A -> B -> C``) counts. A molecule folded out of the rule and read nowhere
-    (``amount``) is one whose amount the rate no longer follows: a row making or taking it away
-    counts, and a seed or species of it, a constant. Another binding is read as it is built: a
-    rate by its composite reaction, or its last row without the molecules its folded rows change;
-    a scheme by its last row and each row it writes a step for; either by its inputs and what it
-    folds out unread, which it takes as present."""
+    """Refuse a chain that folds away a form (:attr:`Emission.folded_forms`) that a row outside it,
+    a seed (``made``) or a species the problem reads (``read``) makes or acts on: no rule makes the
+    form any more. A form counts as made where something makes, or takes and changes, the agent in
+    states the form may be in, and as read only where a pattern writes every state of it. A
+    molecule folded out and read nowhere (``amount``) counts where anything makes, takes or seeds
+    it. Another binding is read as it is built."""
     from .constraints import _subject
     from .notation import agent_text
     from .statements import taken_and_made
@@ -2333,23 +2300,14 @@ def _fold_schemes(
     rows: list[tuple], emissions: list[Emission], model: pysb.Model, library
 ) -> list[Emission]:
     """``emissions`` with each joint scheme's rows (:mod:`schemes`) read as a joint rate reads
-    them (:func:`_coarse_grained`): a row before the last whose claim a rule makes the way it runs
-    forward, its subject in that rule or read by its rate, is a step of it, a state it changes
-    taken from the state it starts in; any other is folded. A folded row's subject is an input of
-    the reaction of the row joined last, signed along the chain (:func:`_signs`) and read as the
-    scheme reads it: an amount (``amount(subj_0)``), or a molecule its rules hold, bound to one the
-    last row names (a drug sequestering its enzyme) or a catalyst of the reaction. A
-    subject that takes part in the reaction is none, its amount written to move the way the chain
-    says; one another folded row changes is an input only where the scheme reads it (RAF of RAF ->
-    MEK -> ERK). Refused: a folded row driving no row after it, or with nothing carrying its
-    effect, its input read nowhere and no row driving it read, a written step carrying none on; a
-    rule making what a folded row makes, formed nowhere; an input read in a form no row
-    names; a subject the last row makes, which its net rate holds absent; a control row's step
-    changing more than its object and subject, or a written step feeding no row it drives
-    (:func:`_refuse_step`); a row reversed by its own writing (:func:`_refuse_contrary`); a rule's
-    rate moving
-    against a joined row's subject where the net rate cannot show it: a step's subject, or one the
-    reaction takes."""
+    them (:func:`_coarse_grained`): a row before the last whose claim a rule makes, its subject in
+    that rule or read by its rate, is a step; any other is folded, its subject an input of the last
+    row's reaction, signed along the chain (:func:`_signs`) and read as an amount
+    (``amount(subj_0)``) or as a molecule the rules hold (a drug sequestering its enzyme).
+    Refused: a folded row with nothing carrying its effect (:func:`_traced`); a rule making what a
+    folded row makes; an input read in a form no row names; a subject the last row makes; a step
+    feeding no row it drives (:func:`_refuse_step`); a row reversed by its own writing
+    (:func:`_refuse_contrary`)."""
     from .constraints import _subject
     from .notation import agent_text
     from .regulation import _inlined
