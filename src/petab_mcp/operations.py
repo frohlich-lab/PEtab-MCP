@@ -1592,7 +1592,7 @@ def refuse_reversed_chains(record: dict) -> None:
     for row in record.get("rows", []):
         emission = row.get("emission") or {}
         for reading in (emission.get("rate") or {}).get("coefficients") or ():
-            if reading.get("way") == -reading["want"]:
+            if reading.get("way") and reading["way"] == -reading["want"]:  # no way refuses nothing
                 raise MechanismError(regulation.against(reading))
         for name, shown in (emission.get("derived") or {}).items():
             kind, _, i = name.rpartition("_")

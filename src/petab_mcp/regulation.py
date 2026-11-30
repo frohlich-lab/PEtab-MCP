@@ -155,9 +155,9 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
     steps = {s: molecules[s] for s in present}
     roles = {_n(agent.name) for agent in [*stmt.real_agent_list(), *steps.values()]}
 
-    def apart(i: int) -> bool:
-        """Whether species ``i`` holds none of the statement's agents."""
-        return not {mp.monomer.name for mp in model.species[i].monomer_patterns} & roles
+    def apart(i: int, names: set[str] = roles) -> bool:
+        """Whether species ``i`` holds none of the statement's agents (of ``names``)."""
+        return not {mp.monomer.name for mp in model.species[i].monomer_patterns} & names
 
     # A regulator the rules bind is read where it holds none of the statement's agents, free, at
     # its amount as a ligand is; bound to the enzyme it is one of the enzyme's forms.
@@ -371,13 +371,14 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
         raise MechanismError("its net rate is not finite with its products absent")
     groups = [sorted(lump), sorted((stated - removed_lump) & set(net))]
     groups += [[i] for i in sorted(moving - lump - stated)]
-    # A removal's rule taking intermediates to nothing (a branch degraded on the chain's way)
-    # changes no species J lumps: its flux is a group of its own.
+    # A removal's rule taking intermediates on the chain's way to nothing (a branch degraded; not a
+    # step's catalyst turning over) changes no species J lumps: its flux is a group of its own.
+    way = roles - {_n(c.name) for c in steps.values()}
     sinks: dict[tuple, list[int]] = {}
     for k, rx in enumerate(reactions):
         if sign < 0 and all(rx["products"].count(i) <= rx["reactants"].count(i) for i in involved
                             ) and any(rx["reactants"].count(i) > rx["products"].count(i)
-                                      for i in intermediates):
+                                      for i in intermediates if not apart(i, way)):
             sinks.setdefault(tuple(rx["rule"]), []).append(k)
     groups += [[tuple(ks)] for ks in sinks.values()]
     for group in (g for g in groups if g):
@@ -585,7 +586,7 @@ def _claim(model: pysb.Model, stmt) -> dict[int, int]:
         pattern = pysb.ComplexPattern(agent_pattern(model, a), None) if found else None
         out |= {i: e * match_complex_pattern(pattern, model.species[i], count=True)
                 for i in found}
-    return out | _effects(model, stmt)
+    return _effects(model, stmt) | out  # a homodimer's count, not 1
 
 
 def _runs(rx: dict, claim: dict[int, int]) -> int:
@@ -1119,7 +1120,8 @@ def _reaction_of(stmt, emission, stmts: dict, chain: bool = False):
     ``chain``, a joint scheme's whole chain: each form a written step makes for it taken as that
     step takes it, so the net rate holds only what the chain takes from outside and solves what
     its steps make at their steady state (BCAT{pS33}, which GSK3 makes for its degradation)."""
-    from .mechanisms import _as_read, _chain_links, _changed, _compatible, _refuse_undone, _with_facets
+    from .mechanisms import (_as_read, _chain_links, _changed, _compatible, _link_way, _refuse_undone,
+                             _with_facets)
     from .statements import Composed, taken_and_made
 
     if emission.reaction:
@@ -1129,10 +1131,11 @@ def _reaction_of(stmt, emission, stmts: dict, chain: bool = False):
         return reaction
     over = tuple(stmts[p] for p in emission.joint)
     links = _chain_links(over)[0]
-    # A written step feeding no row (putting back what one changed, or an input of the last row
-    # alone) acts beside the chain, composing into nothing.
+    # A written step composes where it feeds a row what that row takes, up (:func:`_link_way`); one
+    # driving no row so (putting back what one changed, an input, a control using it up) acts beside.
     written = [over[i] for i, p in enumerate(emission.joint[:-1]) if p not in emission.folded
-               and any(links[(i, k)] - {"input"} for k in range(i + 1, len(over)))]
+               and any("takes" in links[(i, k)] and _link_way(over, i, k, "takes") == 1
+                       for k in range(i + 1, len(over)))]
     if not written:
         return reaction
     takes, makes = (list(x) for x in taken_and_made(reaction))
@@ -1244,9 +1247,9 @@ def _signed(rate: NetRate | None, none: str | None, direct, s: str, agent, want:
         return
 
     def read(on: NetRate, way: int, row: str | None) -> dict:
-        return reading | {"rate": stored(on), "want": want * way, "row": row, "drives": way,
-                          "way": _coefficient(*_timed(on, times), prefix, want * way)
-                          if monotonic() < deadline else None}
+        late = monotonic() >= deadline  # past the row's time: no sign, nor a rate to sign again
+        return reading | {"want": want * way, "row": row, "drives": way} | ({"way": None} if late else {
+            "rate": stored(on), "way": _coefficient(*_timed(on, times), prefix, want * way)})
 
     found = [read(replace(rate, regulators={"c": rate.regulators[s]}), 1, None)] if (
         rate.regulators.get(s)) else []

@@ -2523,6 +2523,11 @@ def _joint(rows, scheme, parameters) -> tuple:
                     "agent_1(loc='cytoplasm') >> agent_1(loc='nucleus') @ ki*amount(members_0_0)**2",
                     "kf", "kr", "ki")], MechanismError,
      r"IKBA lowers the reaction of row 'm', but the chain's net rate rises as IKBA rises"),
+    # round fifteen: the last row's rule written without its subject (FOS): no reaction to drive.
+    ([(("b: TF increases FOS", "c: FOS phosphorylates S at S1"), "joint")],
+     [_joint_scheme("Phosphorylation", "subj_0() >> subj_0() + obj_0() @ ks\nobj_0() >> None @ kd\n"
+                    "sub_1(mod_1='off') >> sub_1(mod_1='on') @ k1", "ks", "kd", "k1")], MechanismError,
+     r"no rule of the scheme changes what row 'c' claims with FOS in it"),
 ])
 def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definitions, error, match):
     with pytest.raises(error, match=match):
@@ -2989,6 +2994,46 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
                 "kp\nenz_2() + sub_2(mod_2='off') >> enz_2() + sub_2(mod_2='on') @ kc/(1+amount(subj_0))",
                 "kp", "kc"), {"inhibited_by": ["D"]}, {}, {}),
         ]],
+    # round fifteen
+    *[(rows, [definition], {"implied": implied, "derived": derived, "ways": ways})
+      for rows, definition, implied, derived, ways in [
+            # A control row on what the reaction takes, beside a state it turns on another agent:
+            # signed by its own sign, not an input of that turn.
+            ([(("x: X inhibits A", "r: A + B{activity:off} -> B{activity:on}"), "fold"),
+              ("z: B{activity:on} becomes B{activity:off}", "mass_action")],
+             _rate_of("Conversion", "k*subj_0", "k", based_on="mass_action"),
+             {"inhibited_by": ["X"]}, {"inhibited_by_0": "activated_by"}, {}),
+            # An input of a conversion turning the state keeps that turn.
+            ([(("x: X inhibits EGFR", "a: EGFR{activity:off} becomes EGFR{activity:on}"), "fold")],
+             _rate_of("PopulationTransition", "k/(1+subj_0)", "k", based_on="mass_action"),
+             {"inhibited_by": ["X"]}, {}, {}),
+            # A control step using up what the reaction takes composes into nothing: J holds
+            # EGFR's inactive form, cetuximab and EGF signed by their total effect.
+            ([(("x: CETUXIMAB inhibits EGFR", "a: EGF activates EGFR",
+                "b: EGFR{activity:on} binds GRB2"), "joint")], _joint_scheme(
+                "Complex", "subj_0() + obj_0(activity='active') >> subj_0() + "
+                f"obj_0(activity='inactive') @ kx\n{_EGF_ON}\nmembers_0_2(activity='active', "
+                "members_1_2=None) + members_1_2(members_0_2=None) | members_0_2(activity='active', "
+                "members_1_2=1) % members_1_2(members_0_2=1) @ kf, kr", "kx", "ka", "kf", "kr"),
+             {}, {}, {"CETUXIMAB": -1, "EGF": 1}),
+            # A catalyst made and degraded beside a removal chain is no branch of it.
+            ([(("x: D inhibits K", "p: K phosphorylates PX at S1", "d: PX{pS1} is degraded"),
+               "joint")], _joint_scheme(
+                "DecreaseAmount", "enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on') @ "
+                "ka/(1+amount(subj_0))\nsub_1(mod_1='on') >> sub_1(mod_1='off') @ kpp\nNone >> "
+                "enz_1() @ ks\nenz_1() >> None @ kt\nobj_2() >> None @ kd", "ka", "kpp", "ks", "kt",
+                "kd"), {"inhibited_by": ["D"]}, {}, {"K": None}),
+            # A binding into a partner the next row writes neither bound nor free drives it no
+            # way: no form asked of the import rule, and a drug binding its plain target signed by J alone.
+            ([(("b: IKBA binds NFKB", "m: NFKB moves from cytoplasm to nucleus"), "joint")],
+             _joint_scheme("Translocation", "members_0_0(members_1_0=None) + members_1_0("
+                           "members_0_0=None) | members_0_0(members_1_0=1) % members_1_0("
+                           "members_0_0=1) @ kf, kr\nagent_1(loc='cytoplasm') >> agent_1(loc="
+                           "'nucleus') @ ki", "kf", "kr", "ki"), {}, {}, {"IKBA": None}),
+            ([(("d: TRAMETINIB binds MEK", "a: MEK phosphorylates ERK at T185"), "fold")],
+             _rate_of("Phosphorylation", "k/(1+members_0_0/K)", "k", "K"),
+             {"modulated_by": ["TRAMETINIB"]}, {"modulated_by_0": "inhibited_by"}, {}),
+        ]],
 ])
 def test_a_chain_builds_as_a_fuzz_round_found_it_should(rows, definitions, expect):
     """Its last row records the inputs ``implied``, the kinds ``derived`` and the readings' ``ways``
@@ -3001,3 +3046,18 @@ def test_a_chain_builds_as_a_fuzz_round_found_it_should(rows, definitions, expec
         seen = {"implied": _kinds(end), "derived": end.derived,
                 "ways": {r["agent"]: r["way"] for r in (end.rate or {}).get("coefficients", ())}}
         assert {k: seen[k] for k in expect} == expect
+
+
+def test_a_step_driving_the_reaction_both_ways_commits():
+    """Round fifteen: a step subject recorded with no way (both ways along the chain) crashed the
+    commit's reversal check, which negated its missing sign."""
+    from petab_mcp.operations import refuse_reversed_chains
+
+    rows = [(("a: K phosphorylates M at S1", "b: M{pS1} inhibits E",
+              "p: E phosphorylates M{pS1} at T2"), "joint")]
+    record = _record(rows, _joint_scheme(
+        "Phosphorylation", f"{_STEP_0}\nsub_0(mod_0='on') >> sub_0(mod_0='off') @ kd\nenz_2() + "
+        "sub_2(mod_2='off') >> enz_2() + sub_2(mod_2='on') @ kc/(1+amount(subj_1))", "ka", "kd", "kc"))
+    signed, failed, _ = regulation.resign(record, _Problem([_parameter("x", 1e-3, 1.0)]))
+    assert failed == []
+    refuse_reversed_chains(signed)
