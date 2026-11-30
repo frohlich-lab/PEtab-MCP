@@ -43,6 +43,7 @@ import re
 from collections.abc import Callable, Collection
 from copy import deepcopy
 from dataclasses import dataclass
+from dataclasses import field as _field
 from typing import Any
 
 from indra.statements import (
@@ -407,9 +408,12 @@ class Composed:
 
     takes: list[Agent]
     makes: list[tuple[Agent, int]]
+    #: The agents it acts through beside what it changes: a joint scheme's last row's own, whose
+    #: forms its net rate solves rather than holds (:func:`regulation._reaction_of`).
+    through: list[Agent] = _field(default_factory=list)
 
     def real_agent_list(self) -> list[Agent]:
-        return [*self.takes, *(agent for agent, _ in self.makes)]
+        return [*self.takes, *(agent for agent, _ in self.makes), *self.through]
 
     def to_json(self) -> dict:
         return {"takes": [a.to_json() for a in self.takes],

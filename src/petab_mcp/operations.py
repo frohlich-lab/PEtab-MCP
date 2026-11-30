@@ -1621,7 +1621,7 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
     reason to change their mechanism. A row whose rate law can go negative or pass a pole says
     so, and a new or changed row whose regulator also acts on a step taking the product away names
     that step. ``None`` where there is nothing to say."""
-    from . import notation
+    from . import notation, regulation
     from .statements import JOIN, REGULATORS
 
     def text(agent: dict) -> str:
@@ -1639,8 +1639,8 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
     def unshown_of(row: dict) -> dict[str, None]:
         """What ``row``'s chain readings whose sign cannot be shown say, each once."""
         return dict.fromkeys(
-            f"`{row['prefix']}`: {reading['says']}, but the rate of rule {reading['rule']!r} "
-            f"cannot be shown to move one way as {reading['agent']} rises, so that is not checked"
+            f"`{row['prefix']}`: {reading['says']}, but {regulation.rate_of(reading)} cannot be "
+            f"shown to move one way as {reading['agent']} rises, so that is not checked"
             for reading in ((row.get("emission") or {}).get("rate") or {}).get("coefficients") or ()
             if reading.get("way") is None)
 

@@ -69,15 +69,16 @@ Principles to hold onto when extending this package.
   a folded row makes, and a rule taking it never fires. Each written step feeds the nearest rows it
   drives: their rules take what it changes in the form it makes, or, where it drives them down, the
   form it takes away; a control row's step turns its object's activity alone, its subject binding
-  it or not. A step uses up nothing a later row takes unless that row makes the same change. Where
-  the net rate cannot show a subject's sign, each reaction the rules make moves with it the
-  chain's way: a step's own up, its way back not up, a later step's as the rows before drive it,
-  and the last row's where the row is a step or its subject takes part, its coefficient alone read
-  for what the reaction takes. Every sign is read on the expanded reactions, as the net rate is:
-  mass action and the way each runs are BioNetGen's; each such reading is kept and signed again on
-  every version's bounds, as the net rate is, a reversal refused and a sign that cannot be shown
-  said. An input driving a step whose product the last row takes is signed on that step: the last
-  row's net rate holds the product at its amount and cannot see it. Each input is recorded as the kind the reaction's rate
+  it or not. A step uses up nothing a later row takes unless that row makes the same change. A
+  scheme's chain is read as one reaction: its net rate holds what the chain takes from outside and
+  each written step's subject at its conserved total, and solves what the steps make, so each
+  subject and input is signed by its total effect on the whole chain at equilibrium, a way back it
+  speeds or a reaction it slows beside its own claim included. Where the chain has no steady
+  state, the last row's net rate signs the inputs, and the rates of the reactions making its claim
+  each subject they read, its coefficient alone read for what a reaction takes. Every sign is read
+  on the expanded reactions, as the net rate is: mass action and the way each runs are BioNetGen's;
+  each such reading is kept and signed again on every version's bounds, as the net rate is, a
+  reversal refused and a sign that cannot be shown said. Each input is recorded as the kind the reaction's rate
   shows for every value of its names within their bounds: inhibited where it never rises with it,
   activated where it never falls, modulated where neither can be shown (where the reaction has no
   one net rate, the rates of the reactions making it show it instead, unless another reaction of
@@ -88,9 +89,10 @@ Principles to hold onto when extending this package.
   bindings, its intermediates steady and its products absent, since where a step sits decides which
   way its own rate moves the reaction. A direction counts where sympy proves it and the rate, read
   at points across its names' ranges, moves no other way; it is signed again whenever a row, a
-  binding or a bound changes. An input that rate does not change with, acting only on a step it
-  cannot see (a product's degradation, a complex coming apart), is refused, pointing to that step's
-  own row: an input is a claim about the reaction of its chain's last row, so each claim keeps one
+  binding or a bound changes. An input that rate does not change with is read by what its absence
+  does: where the reaction stops without it (E3 passing on all a kinase makes, whatever its
+  amount), it is activated; else, acting only on a step that rate cannot see (a product's
+  degradation, a complex coming apart), it is refused, pointing to that step's own row: an input is a claim about the reaction of its chain's last row, so each claim keeps one
   meaning. Products stay absent in that rate, so an input that acts only with the product present
   (feedback through it, autoregulation, autocatalysis) does not move it either, and is refused
   saying so

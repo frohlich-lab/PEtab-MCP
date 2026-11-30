@@ -1540,16 +1540,6 @@ def _signs(over: tuple[Statement, ...], links: dict, reached: set[int]
     return sign
 
 
-def _toward(over: tuple[Statement, ...], links: dict, k: int) -> Callable[[int], int | None]:
-    """The signs the rows before row ``k`` drive it with (:func:`_signs`), the chain cut there."""
-    cut = {ij: how for ij, how in links.items() if ij[1] <= k}
-    near, grew = {k}, True
-    while grew:
-        grew = {i for i in range(k) if i not in near and any(cut.get((i, j)) for j in near)}
-        near |= grew
-    return _signs(over[:k + 1], cut, near)
-
-
 def _link_way(over: tuple[Statement, ...], i: int, j: int, link: str) -> int | None:
     """The way row ``i`` drives row ``j`` through ``link`` (:func:`_signs`)."""
     control = isinstance(over[i], _CONTROL)
