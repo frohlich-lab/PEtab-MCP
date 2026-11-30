@@ -364,19 +364,19 @@ def _modification(stmt: Modification) -> tuple[list[Agent], list[tuple[Agent, in
 
 def _self_modification(stmt: SelfModification) -> tuple[list[Agent], list[tuple[Agent, int]]]:
     """An autophosphorylation modifies its enzyme; a transphosphorylation the partner its enzyme is
-    written bound to, in that complex."""
+    written bound to: that molecule, bound to the enzyme (`VK{-pT1, !VK}` to `VK{pT1, !VK}`)."""
     mod = stmt._get_mod_condition()
     if not isinstance(stmt, Transphosphorylation):
         return [_with_mod(stmt.enz, mod, False)], [(_with_mod(stmt.enz, mod, True), 1)]
 
-    def complex_(modified: bool) -> Agent:
+    def partner(modified: bool) -> Agent:
         enz = deepcopy(stmt.enz)
-        partner = enz.bound_conditions[0]
-        enz.bound_conditions = [BoundCondition(_with_mod(partner.agent, mod, modified)),
-                                *enz.bound_conditions[1:]]
-        return enz
+        out = _with_mod(enz.bound_conditions[0].agent, mod, modified)
+        enz.bound_conditions = enz.bound_conditions[1:]
+        out.bound_conditions = [BoundCondition(enz), *out.bound_conditions]
+        return out
 
-    return [complex_(False)], [(complex_(True), 1)]
+    return [partner(False)], [(partner(True), 1)]
 
 
 def _turned(

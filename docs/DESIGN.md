@@ -75,12 +75,13 @@ Principles to hold onto when extending this package.
   subject and input is signed by its total effect on the whole chain at equilibrium, a way back it
   speeds or a reaction it slows beside its own claim included. The steps are solved block by
   block, each block of forms a reaction changes together before the blocks it only catalyses
-  (MEK{pS218} before ERK's step), so a cascade has that rate too. Where the total effect is nil (a
-  step nothing undoes fixes the chain's flux: E3, and a drug on it, do not move it) or the chain
-  has no such rate (a Michaelis–Menten step, a dimer), each is signed by its direct effect: on the
-  net rate of each written row's own reaction, on the rules that run no other row's claim, its
-  reactants held as a lone row's are (else its written rates), times the sign that row drives the
-  chain with. Every sign is read
+  (MEK{pS218} before ERK's step), so a cascade has that rate too. Where the total effect is shown
+  nil (a step nothing undoes fixes the chain's flux: E3, and a drug on it, do not move it), each is
+  signed by its direct effect: on the net rate of each written row's own reaction, on the rules
+  that run no other row's claim with that row's subject in them, its reactants held as a lone
+  row's are, times the sign that row drives the chain with. Where the chain has no such rate (a
+  Michaelis–Menten step, a dimer, a feedback between tiers, nothing left at steady state), nothing
+  is claimed: each input is unsigned, and the warning says why. Every sign is read
   on the expanded reactions, as the net rate is: mass action and the way each runs are BioNetGen's;
   each such reading is kept and signed again on every version's bounds, as the net rate is, a
   reversal refused and a sign that cannot be shown said. Each input is recorded as the kind the reaction's rate

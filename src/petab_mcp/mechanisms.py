@@ -1936,6 +1936,13 @@ def _compose(
             "apart"
         )
 
+    _refuse_undone(key, takes, makes)
+    return Composed(takes, makes), forms, steps
+
+
+def _refuse_undone(key: str, takes: list, makes: list) -> None:
+    """Refuse a chain composed into a reaction that changes nothing (a synthesis, then the
+    degradation of what it makes), a rate's or a scheme's alike."""
     def side(agents) -> list:  # unmodified and inactive as a molecule made new is, unwritten
         return sorted((a.name, tuple(sorted((k, v) for k, v in _facets(a).items() if v is not False)))
                       for a in agents)
@@ -1945,7 +1952,6 @@ def _compose(
             f"binding {key!r}: its rows undo each other, composed into a reaction that changes "
             "nothing: bind them apart"
         )
-    return Composed(takes, makes), forms, steps
 
 
 def _fresh(model: pysb.Model, x: Agent, form: dict) -> bool:
