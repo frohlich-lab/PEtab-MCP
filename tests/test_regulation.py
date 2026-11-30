@@ -3414,3 +3414,32 @@ def test_a_cascades_sign_holds_on_bounds_within_those_it_was_shown_over():
     signed, _, _ = regulation.resign(record, problem)
     assert signed["rows"][-1]["emission"]["derived"] == {}
 
+
+
+# ----------------------------------------------------------- chains: twelfth round's review
+_SUBJECTLESS = ("y: D inhibits A", "r0: A becomes B", "r1: B is degraded")
+
+
+@pytest.mark.parametrize(
+    "rows, definition, derived",
+    [
+        # A chain whose written step has no subject is read whole, as one with a subject is: D
+        # slows what B's degradation drains, and a D written to speed it is recorded reversed.
+        ([(_SUBJECTLESS, "joint")], _joint_scheme(
+            "DecreaseAmount", "source_1() >> target_1() @ k0/(1 + amount(subj_0))\nobj_2() >> None "
+            "@ kd", "k0", "kd"), {}),
+        ([(_SUBJECTLESS, "joint")], _joint_scheme(
+            "DecreaseAmount", "source_1() >> target_1() @ k0*amount(subj_0)\nobj_2() >> None @ kd",
+            "k0", "kd"), {"inhibited_by_0": "activated_by"}),
+        # Each way of MEK's step only an input drives: with both absent MEK{pS218} has no unique
+        # steady state, in two tiers as in three, so neither is signed.
+        ([(("x: D activates RAF", "y: P inhibits MEK", "a: RAF phosphorylates MEK at S218",
+            "b: MEK{pS218} phosphorylates ERK at T185"), "joint")], _joint_scheme(
+            "Phosphorylation", "enz_2() + sub_2(mod_2='off') >> enz_2() + sub_2(mod_2='on') @ "
+            "ka*amount(subj_0)\nsub_2(mod_2='on') >> sub_2(mod_2='off') @ kd*amount(subj_1)\n"
+            "enz_3() + sub_3(mod_3='off') >> enz_3() + sub_3(mod_3='on') @ kc", "ka", "kd", "kc"),
+         {"activated_by_0": "modulated_by", "inhibited_by_0": "modulated_by"}),
+    ],
+)
+def test_a_chain_is_read_whole_where_round_twelves_review_found_it_not(rows, definition, derived):
+    assert _end(_build(rows, definition)).derived == derived
