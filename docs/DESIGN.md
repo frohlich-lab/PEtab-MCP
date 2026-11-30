@@ -45,7 +45,8 @@ Principles to hold onto when extending this package.
   them into one rate law of the row joined last. A row that changes an activity (an activation, an
   inhibition, a GEF, a GAP) is read as an input of that reaction, its state left off, and signed as
   INDRA signs it along the chain ("sorafenib inhibits RAF" before "RAF phosphorylates MEK":
-  inhibited by sorafenib), whether it acts on the reaction's enzyme or on what the reaction takes;
+  inhibited by sorafenib), whether it acts on the reaction's enzyme, on what the reaction takes,
+  or on the activity the reaction turns ("cetuximab inhibits EGFR" before "EGF activates EGFR");
   any other row is a step of the reaction it feeds: "RAF phosphorylates MEK" and "MEK
   phosphorylates ERK" coarse-grain into ERK's phosphorylation, MEK folded away, read in the rate or
   not at all, RAF in the rate or a reactant; "A becomes B" and "B becomes C" into A becoming C; two
@@ -86,9 +87,8 @@ Principles to hold onto when extending this package.
   each such reading is kept and signed again on every version's bounds, as the net rate is, a
   reversal refused and a sign that cannot be shown said. Each input is recorded as the kind the reaction's rate
   shows for every value of its names within their bounds: inhibited where it never rises with it,
-  activated where it never falls, modulated where neither can be shown (where the reaction has no
-  one net rate, the rates of the reactions making it show it instead, unless another reaction of
-  the row reads it too); a rate shown to move against
+  activated where it never falls, modulated where neither can be shown, or where the reaction has
+  no one net rate; a rate shown to move against
   the chain's sign is refused, since a reactant raises the rate and an input that lowers it is read
   in it. That rate is the row's net rate as the model builds it, read off the reactions its rules
   make in the whole model's expansion: the row's own agents, the states other rows give them and its

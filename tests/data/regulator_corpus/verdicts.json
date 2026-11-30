@@ -167,9 +167,19 @@
   "verdict": "accepted"
  },
  "netrate/t17/enzyme_degraded": {
+  "derived": {
+   "p": {
+    "inhibited_by_0": "modulated_by"
+   }
+  },
   "verdict": "accepted"
  },
  "netrate/t17/enzyme_turnover": {
+  "derived": {
+   "p": {
+    "inhibited_by_0": "modulated_by"
+   }
+  },
   "verdict": "accepted"
  },
  "netrate/t17/gap_step": {
@@ -277,9 +287,19 @@
   "verdict": "accepted"
  },
  "netrate/t9/5_all": {
+  "derived": {
+   "p": {
+    "inhibited_by_0": "modulated_by"
+   }
+  },
   "verdict": "accepted"
  },
  "netrate/t9/6_all": {
+  "derived": {
+   "p": {
+    "inhibited_by_0": "modulated_by"
+   }
+  },
   "verdict": "accepted"
  },
  "netrate/v3/four_regulators": {
@@ -761,6 +781,7 @@
  "prover/constant/exp": {
   "derived": {
    "conv": {
+    "activated_by_0": "modulated_by",
     "inhibited_by_0": "modulated_by"
    }
   },
@@ -769,6 +790,7 @@
  "prover/constant/linear": {
   "derived": {
    "conv": {
+    "activated_by_0": "modulated_by",
     "inhibited_by_0": "modulated_by"
    }
   },
@@ -915,6 +937,11 @@
   "verdict": "refused"
  },
  "refusals/t8/gated": {
+  "derived": {
+   "a": {
+    "activated_by_0": "modulated_by"
+   }
+  },
   "verdict": "accepted"
  },
  "refusals/t9/any": {

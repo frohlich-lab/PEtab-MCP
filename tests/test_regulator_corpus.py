@@ -17,7 +17,7 @@ the regulators a chain implies (:mod:`petab_mcp.regulation`).
 
 For each entry: no crash, done within :data:`BOUND` seconds, a refusal only of a kind
 :data:`PROVEN` lists, and each direction a built row records borne out by J at points of its own,
-apart from the check's (by its rules' written rates where it has no J). ``verdicts.json`` holds each entry's verdict and the kinds its rows record,
+apart from the check's; a row with no J records none. ``verdicts.json`` holds each entry's verdict and the kinds its rows record,
 so a change to any shows in review: ``python tests/test_regulator_corpus.py`` writes it again.
 """
 
@@ -240,12 +240,8 @@ def test_the_corpus_entry_keeps_its_verdict(entry):
                   if k != "modulated_by"}
         if not claims:
             continue
+        assert "none" not in emission.rate, "a row with no net rate records a sign"
         reaction = regulation._reaction_of(stmt, emission, {r[2]: r[0] for r in rows})
-        if "none" in emission.rate:  # no one net rate: signed on the rates of its reactions
-            for s, claim in claims.items():
-                for rate in map(regulation.restored, emission.rate["written"]):
-                    assert _against(rate, s, claim) == 0, f"{s}: a rate moves against its record"
-            continue
         rate = regulation.net_rate(model, emission.rules, reaction,
                                    regulation.bound(emission, implied))
         if entry.get("problem"):

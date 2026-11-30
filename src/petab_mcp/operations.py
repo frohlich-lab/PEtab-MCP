@@ -1641,10 +1641,12 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
         return dict.fromkeys(
             f"`{row['prefix']}`: {reading['says']}, but " + (
                 f"the chain has no one net rate to show it on ({reading['none']})"
-                if reading.get("none") else f"{regulation.rate_of(reading)} cannot be shown to "
-                f"move one way as {reading['agent']} rises") + ", so that is not checked"
+                if reading.get("none") else "the chain's net rate does not move with it, and no "
+                "row's own shows which way it moves" if reading.get("nil") else
+                f"{regulation.rate_of(reading)} cannot be shown to move one way as "
+                f"{reading['agent']} rises") + ", so that is not checked"
             for reading in ((row.get("emission") or {}).get("rate") or {}).get("coefficients") or ()
-            if reading.get("way") is None)
+            if not reading.get("way"))
 
     before = {row["prefix"]: row for row in (base or {}).get("rows", [])}
     now = {row["prefix"]: row for row in record.get("rows", [])}
