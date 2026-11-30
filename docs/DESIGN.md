@@ -73,9 +73,14 @@ Principles to hold onto when extending this package.
   scheme's chain is read as one reaction: its net rate holds what the chain takes from outside and
   each written step's subject at its conserved total, and solves what the steps make, so each
   subject and input is signed by its total effect on the whole chain at equilibrium, a way back it
-  speeds or a reaction it slows beside its own claim included. Where the chain has no steady
-  state, the last row's net rate signs the inputs, and the rates of the reactions making its claim
-  each subject they read, its coefficient alone read for what a reaction takes. Every sign is read
+  speeds or a reaction it slows beside its own claim included. The steps are solved block by
+  block, each block of forms a reaction changes together before the blocks it only catalyses
+  (MEK{pS218} before ERK's step), so a cascade has that rate too. Where the total effect is nil (a
+  step nothing undoes fixes the chain's flux: E3, and a drug on it, do not move it) or the chain
+  has no such rate (a Michaelis–Menten step, a dimer), each is signed by its direct effect: on the
+  net rate of each written row's own reaction, on the rules that run no other row's claim, its
+  reactants held as a lone row's are (else its written rates), times the sign that row drives the
+  chain with. Every sign is read
   on the expanded reactions, as the net rate is: mass action and the way each runs are BioNetGen's;
   each such reading is kept and signed again on every version's bounds, as the net rate is, a
   reversal refused and a sign that cannot be shown said. Each input is recorded as the kind the reaction's rate
@@ -89,10 +94,9 @@ Principles to hold onto when extending this package.
   bindings, its intermediates steady and its products absent, since where a step sits decides which
   way its own rate moves the reaction. A direction counts where sympy proves it and the rate, read
   at points across its names' ranges, moves no other way; it is signed again whenever a row, a
-  binding or a bound changes. An input that rate does not change with is read by what its absence
-  does: where the reaction stops without it (E3 passing on all a kinase makes, whatever its
-  amount), it is activated; else, acting only on a step that rate cannot see (a product's
-  degradation, a complex coming apart), it is refused, pointing to that step's own row: an input is a claim about the reaction of its chain's last row, so each claim keeps one
+  binding or a bound changes. An input neither that rate nor any row's own changes with, acting
+  only on a step they cannot see (a product's degradation, a complex coming apart), is refused,
+  pointing to that step's own row: an input is a claim about the reaction of its chain's last row, so each claim keeps one
   meaning. Products stay absent in that rate, so an input that acts only with the product present
   (feedback through it, autoregulation, autocatalysis) does not move it either, and is refused
   saying so
