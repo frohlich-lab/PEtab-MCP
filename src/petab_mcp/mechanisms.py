@@ -1340,14 +1340,23 @@ def _refuse_unlinked(joint: str, over: tuple[Statement, ...]) -> None:
 _CONTROL = (RegulateActivity, Gef, Gap)
 
 
+def _turns(stmt: Statement) -> dict[str, dict]:
+    """The states ``stmt`` turns, by agent: each to the value it turns it to."""
+    from .statements import taken_and_made
+
+    taken, given = taken_and_made(stmt)
+    return {a.name: {k: _facets(a).get(k) for k in _changed(b, a)} for a, e in given if e > 0
+            for b in taken if b.name == a.name}
+
+
 def _links(a: Statement, b: Statement) -> set[str]:
     """How ``a`` drives ``b``, a link of a causal chain: ``"catalyst"`` where it changes the agent
     that drives ``b``, its catalyst or the enzyme of a self-modification
     (:func:`constraints._subject`), as ``RAF phosphorylates MEK`` drives ``MEK phosphorylates
-    ERK``; ``"takes"`` where it makes an agent ``b`` takes (``A -> B`` before ``B -> C``), a
-    control row what ``b`` turns too (cetuximab before EGF's activation of EGFR). Both need the
-    forms to agree but for the states ``a`` changes: inhibiting E in the nucleus drives no row of E
-    in the cytoplasm. Which takes links a chain keeps is :func:`_chain_links`'s."""
+    ERK``; ``"takes"`` where it makes an agent ``b`` takes (``A -> B`` before ``B -> C``);
+    ``"input"`` where a control row acts on a state ``b`` turns too. All need the forms to agree but
+    for the states ``a`` changes: inhibiting E in the nucleus drives no row of E in the cytoplasm.
+    Which links a chain keeps is :func:`_chain_links`'s."""
     from .constraints import _subject
     from .statements import taken_and_made
 
@@ -1373,7 +1382,10 @@ def _links(a: Statement, b: Statement) -> set[str]:
     # only with what it makes as made (two kinases of one site act side by side).
     if any(x.name == t.name and _compatible(x, t, turned if control else set())
            for x in made for t in taken_and_made(b)[0]):
-        out.add("takes")
+        # A control row on the state ``b`` turns too drives it as an input, feeding it nothing
+        # (cetuximab before EGF's activation of EGFR, a GEF before a GAP).
+        out.add("input" if control and turned & {k for keys in _turns(b).values() for k in keys}
+                else "takes")
     return out
 
 
@@ -1383,7 +1395,7 @@ def _chain_links(over: tuple[Statement, ...]) -> tuple[dict, set[int]]:
     reaction, as a step feeding the last row or a step fed in turn, or where it makes a later
     catalyst in the form that row writes it (:func:`_written_way`), itself or through the rows it
     feeds (a phosphorylation, then a move, then a binding of what moved). A control row feeds no
-    row it does not drive on, nor a control row but the last."""
+    row it does not drive on, and is an input of the last row's reaction alone."""
     end = len(over) - 1
     links = {(i, j): _links(over[i], over[j])
              for i in range(end + 1) for j in range(i + 1, end + 1)}
@@ -1395,9 +1407,10 @@ def _chain_links(over: tuple[Statement, ...]) -> tuple[dict, set[int]]:
                or "takes" in links[(j, k)] and k in onward for k in range(j + 1, end + 1)):
             onward.add(j)
     for (i, j), how in links.items():
-        if j not in into | onward or j != end and isinstance(over[i], _CONTROL) and isinstance(
-                over[j], _CONTROL):  # two controls of one activity act side by side
+        if j not in into | onward:
             how.discard("takes")
+        if j != end:
+            how.discard("input")  # of the last row's reaction alone: two controls side by side
     reached, grew = {end}, True
     while grew:
         grew = {i for i in range(end) if i not in reached
@@ -1525,16 +1538,20 @@ def _signs(over: tuple[Statement, ...], links: dict, reached: set[int]
 
 
 def _link_way(over: tuple[Statement, ...], i: int, j: int, link: str) -> int | None:
-    """The way row ``i`` drives row ``j`` through ``link`` (:func:`_signs`): a binding uses up a
-    partner ``j`` takes free of the other (IkB holding NF-kB from its import)."""
+    """The way row ``i`` drives row ``j`` through ``link`` (:func:`_signs`): a binding feeds a
+    partner ``j`` takes bound and uses up one it takes free (IkB holding NF-kB from its import)."""
     from .statements import taken_and_made
 
     control = isinstance(over[i], _CONTROL)
+    if link == "input":  # up where row ``j`` turns the state toward what ``i`` makes, else down
+        mine, theirs = _turns(over[i]), _turns(over[j])
+        return next((1 if all(theirs[n][k] == mine[n][k] for k in shared) else -1
+                     for n in mine if (shared := set(mine[n]) & set(theirs.get(n, {})))), None)
     if link == "takes" and isinstance(over[i], Complex):
         names = {m.name for m in over[i].members}
-        return -1 if any(not bc.is_bound and bc.agent.name in names
-                         for x in taken_and_made(over[j])[0] if x.name in names
-                         for bc in x.bound_conditions) else 1
+        ways = {1 if bc.is_bound else -1 for x in taken_and_made(over[j])[0] if x.name in names
+                for bc in x.bound_conditions if bc.agent.name in names}
+        return ways.pop() if len(ways) == 1 else None  # a partner written neither way: none
     return (1 if link == "takes" and not control
             else (not control and _written_way(over[i], over[j])) or _polarity(over[i]))
 
@@ -1682,19 +1699,14 @@ def _refuse_contrary(over: tuple[Statement, ...], links: dict, rows: list[str]) 
             "reaction: bind it apart"
         )
 
-    def turns(stmt: Statement) -> dict[str, dict]:
-        taken, given = taken_and_made(stmt)
-        return {a.name: {k: _facets(a).get(k) for k in _changed(b, a)} for a, e in given if e > 0
-                for b in taken if b.name == a.name}
-
     for (i, j) in links:
         if isinstance(over[i], _CONTROL):
             continue
-        for name, turned in turns(over[i]).items():
+        for name, turned in _turns(over[i]).items():
             for x in taken_and_made(over[j])[0]:
                 written = {k: v for k, v in _facets(x).items() if k in turned}
                 if x.name == name and written and any(turned[k] != v for k, v in written.items()) \
-                        and {k: turns(over[j]).get(name, {}).get(k) for k in turned} != turned:
+                        and {k: _turns(over[j]).get(name, {}).get(k) for k in turned} != turned:
                     subject = _subject(over[i])
                     raise MechanismError(
                         f"binding {JOIN.join(rows)!r}: row {rows[i]!r} uses up "
@@ -1717,11 +1729,8 @@ def _refuse_contrary(over: tuple[Statement, ...], links: dict, rows: list[str]) 
                 continue
             keys = _changed(before, after)
             driver = _subject(over[j])
-            # A row turning that state back is driven by it as by an input (cetuximab before
-            # EGF's activation of EGFR), not fed what it makes.
-            back = set(turns(over[j]).get(after.name, {})) & keys
             targets = [x for x in taken_and_made(over[j])[0]
-                       if "takes" in how and x.name == after.name and not back] + [
+                       if "takes" in how and x.name == after.name] + [
                 driver for _ in [0]
                 if "catalyst" in how and driver is not None and driver.name == after.name]
             for target in targets:
@@ -2426,7 +2435,8 @@ def _fold_schemes(
 
         for j, stmt in enumerate(over[:-1]):
             if j not in folded:
-                written = [k for k in range(j + 1, end + 1) if links[(j, k)] and k not in folded]
+                written = [k for k in range(j + 1, end + 1)
+                           if links[(j, k)] - {"input"} and k not in folded]
                 _refuse_step(key, key[j], stmt, own[j], [
                     (key[k], over[k], making(k),
                      _link_way(over, j, k, "takes" if "takes" in links[(j, k)] else "catalyst"))
@@ -2549,8 +2559,8 @@ def _fold_schemes(
             raise MechanismError(
                 f"binding {JOIN.join(key)!r}: no rule of the scheme makes row {key[j]!r}'s "
                 "claim, so it is folded into the reaction of the row joined last, "
-                + (f"but its subject {c.name} is the catalyst of a step the scheme writes, which "
-                   "the rules read as that alone: write the row's step, or bind the row apart"
+                + (f"but its subject {c.name} is the catalyst of a step the scheme writes, so its "
+                   "reads cannot be told from that step's: bind the row apart"
                    if c is not None and _form(c) in catalysts else
                    f"its subject {c.name} "
                    + ("taking part in it" if c.name in taken_last else "an input of it")

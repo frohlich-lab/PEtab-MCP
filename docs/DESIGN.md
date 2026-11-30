@@ -45,8 +45,9 @@ Principles to hold onto when extending this package.
   them into one rate law of the row joined last. A row that changes an activity (an activation, an
   inhibition, a GEF, a GAP) is read as an input of that reaction, its state left off, and signed as
   INDRA signs it along the chain ("sorafenib inhibits RAF" before "RAF phosphorylates MEK":
-  inhibited by sorafenib), whether it acts on the reaction's enzyme, on what the reaction takes,
-  or on the activity the reaction turns ("cetuximab inhibits EGFR" before "EGF activates EGFR");
+  inhibited by sorafenib), whether it acts on the reaction's enzyme or on what the reaction takes;
+  on the activity the reaction turns, up where it moves it the way the reaction turns it, down
+  where against ("cetuximab inhibits EGFR" before "EGF activates EGFR": inhibited by cetuximab);
   any other row is a step of the reaction it feeds: "RAF phosphorylates MEK" and "MEK
   phosphorylates ERK" coarse-grain into ERK's phosphorylation, MEK folded away, read in the rate or
   not at all, RAF in the rate or a reactant; "A becomes B" and "B becomes C" into A becoming C; two
