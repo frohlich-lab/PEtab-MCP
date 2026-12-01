@@ -2236,13 +2236,14 @@ _EGF_BINDS = ("members_0_0(members_1_0=None) + members_1_0(members_0_0=None) | "
 def test_a_net_rate_is_of_its_own_reaction_not_another_steps_product():
     """Round ten: a turnover emptying the last row's catalyst left its net rate still, and J fell
     back to what an earlier step makes (T active), signing T as that step does. The chain then
-    has no net rate to show T's effect on (K decays for good): T is claimed nothing."""
+    has no net rate to show T's effect on (K decays for good): B is claimed nothing."""
     end = _end(_build([(("a: B activates T", "b: T{activity:on} ubiquitinates K at K5",
                          "c: K phosphorylates P at S1"), "joint")], _joint_scheme(
         "Phosphorylation", "subj_0() + obj_0(activity='inactive') >> subj_0() + "
         "obj_0(activity='active') @ k0\nenz_2() + sub_2(mod_2='off') >> enz_2() + "
         "sub_2(mod_2='on') @ k2/(1 + amount(enz_1))\nenz_2() >> None @ kd", "k0", "k2", "kd")))
-    assert end.derived == {"activated_by_0": "modulated_by"}
+    assert (_kinds(end), end.derived) == ({}, {})  # T a step makes: the chain's own, no input
+    assert {(r["agent"], r["way"]) for r in end.rate["coefficients"]} == {("B", None)}
 
 
 def test_a_transphosphorylation_without_its_bond_is_told_to_write_it():
@@ -2441,12 +2442,6 @@ def _joint(rows, scheme, parameters) -> tuple:
                      "@ kc*amount(A())", "kon", "koff", "kc", policy="joint"),
              r"by row 'r1', A lowers the reaction of row 'r2', but the rate of rule 'r1_r2_r1' rises "
              r"as A rises"),
-            # A step written backwards on a `|` line makes the form its row folds away.
-            ([(_RAF_MEK_ERK, "joint")], _joint_scheme(
-                "Phosphorylation", "enz_0() + sub_0(mod_0='on') | enz_0() + sub_0(mod_0='off') @ kd, ka\n"
-                "enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on') @ kb*amount(enz_0)",
-                "kd", "ka", "kb"),
-             r"yet rule 'r1_r2_r0' makes `MEK\{pS218\}`"),
             # A step's activity written over the one the last row turns.
             ([(("r1: K phosphorylates R{kinase:off} at Y3", "r2: D activates R{pY3}"), "fold")],
              _rate_of("Activation", "k*subj_1", "k"),
@@ -2535,6 +2530,21 @@ def _joint(rows, scheme, parameters) -> tuple:
                     "sub_1(mod_1='off') >> sub_1(mod_1='on') @ kq\nenz_1() + sub_1(mod_1='on') >> "
                     "enz_1() + sub_1(mod_1='off') @ kp", "ks", "kd", "kq", "kp")], MechanismError,
      r"no rule making row 'c''s claim \(b_c_r2\) takes `FOS`"),
+    # round nineteen: K's step feeds a folded control row whose D the rate reads in every form.
+    ([(("r1: K phosphorylates D at S1", "x: D inhibits E", "p: E phosphorylates S at S1"),
+       "joint")], [_joint_scheme(
+        "Phosphorylation", _STEP_BACK_0 + "enz_2() + sub_2(mod_2='off') >> enz_2() + sub_2(mod_2="
+        "'on') @ kc/(1+amount(subj_1)/Ki)\nsub_2(mod_2='on') >> sub_2(mod_2='off') @ ke", "ka",
+        "kd", "kc", "Ki", "ke")], MechanismError, r"no rule making row 'x''s claim \(r1_x_p_r2\) "
+     r"takes `D\{pS1\}`"),
+    # round nineteen: RAF phosphorylating S round a folded MEK -> ERK: the rows MEK drives count.
+    ([(("a: RAF phosphorylates MEK at S218", "b: MEK{pS218} phosphorylates ERK at T185",
+        "p: ERK{pT185} phosphorylates S at S1"), "joint")], [_joint_scheme(
+        "Phosphorylation", "enz_0() + sub_0(mod_0='off') >> enz_0() + sub_0(mod_0='on') @ ka\n"
+        "sub_0(mod_0='on') >> sub_0(mod_0='off') @ kd\nsub_2(mod_2='off') >> sub_2(mod_2='on') @ "
+        "kc*amount(enz_1)\nsub_2(mod_2='on') >> sub_2(mod_2='off') @ ke\nenz_0() + sub_2(mod_2="
+        "'off') >> enz_0() + sub_2(mod_2='on') @ kby", "ka", "kd", "kc", "ke", "kby")],
+     MechanismError, r"reading RAF round the step"),
     # round eighteen: an activation of RAS is no input of a GEF's GTP, another site: its step
     # must feed the GEF's rule.
     ([(("x: X activates RAS", "g: SOS is a GEF for RAS"), "joint")], [_joint_scheme(
@@ -3128,6 +3138,47 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
     ([(("x: D inhibits K", "p: K phosphorylates S at S1"), "joint")], [_joint_scheme(
         "Phosphorylation", "enz_1() + sub_1(mod_1='on') | enz_1() + sub_1(mod_1='off') @ kq, "
         "kc/(1+amount(subj_0))", "kq", "kc")], {"implied": {"inhibited_by": ["D"]}, "derived": {}}),
+    # round nineteen: what a step makes for a folded row is the chain's own, solved: RAF signed
+    # through MEK's folded phosphorylation of ERK, MEK read written plain or bound to a scaffold.
+    *[(rows, [_joint_scheme("Phosphorylation", _STEP_BACK_0 + f"sub_2(mod_2='off') >> sub_2(mod_2="
+                            f"'on') @ kc*amount({read})\nsub_2(mod_2='on') >> sub_2(mod_2='off') @ "
+                            "ke", "ka", "kd", "kc", "ke")], {"implied": {}, "ways": {"RAF": 1}})
+      for rows, read in [
+          ([(("r1: RAF phosphorylates MEK at S218", "r2: MEK{pS218} phosphorylates ERK at T185",
+              "r3: ERK phosphorylates RSK at S380"), "joint")], "enz_1"),
+          ([(("r1: RAF phosphorylates MEK at S218", "r2: MEK phosphorylates ERK at T185",
+              "r3: ERK phosphorylates RSK at S380"), "joint")], "MEK(S218='p')"),
+          ([(("r1: RAF phosphorylates MEK at S218", "r2: MEK{pS218} binds SCAF",
+              "r3: SCAF{!MEK} phosphorylates ERK at T185"), "joint")], "MEK(S218='p')")]],
+    # round nineteen: a control row feeds no row taking its object in no state it turns: PP1
+    # signed alike whether X's row comes before M's or after.
+    ([(("p: PP1 dephosphorylates K at S1", "x: X activates K", "k: M phosphorylates K at S1",
+        "r: K{pS1} phosphorylates S at T2"), "joint")], [_joint_scheme(
+        "Phosphorylation", "enz_0() + sub_0(mod_0='on') >> enz_0() + sub_0(mod_0='off') @ kp\n"
+        "enz_2() + sub_2(mod_2='off') >> enz_2() + sub_2(mod_2='on') @ kk\nenz_3() + sub_3(mod_3="
+        "'off') >> enz_3() + sub_3(mod_3='on') @ kr*amount(subj_1)", "kp", "kk", "kr")],
+     {"implied": {"activated_by": ["X"]}, "ways": {"PP1": -1, "M": 1}}),
+    # round nineteen: an activation of RAS's activity before a GAP taking it active acts beside.
+    ([(("x: SOS activates RAS", "a: NF1 is a GAP for RAS"), "joint")], [_joint_scheme(
+        "Gap", "subj_0() + obj_0(activity='inactive') >> subj_0() + obj_0(activity='active') @ ka\n"
+        "obj_0(activity='active') >> obj_0(activity='inactive') @ kd\ngap_1() + ras_1(activity="
+        "'active', gtpbound='active') >> gap_1() + ras_1(activity='active', gtpbound='inactive') @ "
+        "kl\nras_1(gtpbound='inactive') >> ras_1(gtpbound='active') @ kb", "ka", "kd", "kl", "kb")],
+     {"ways": {"SOS": 1}}),
+    # round nineteen: a step written product-first on a `|` line is turned round, as its
+    # forward-first twin builds.
+    ([(_RAF_MEK_ERK, "joint")], [_joint_scheme(
+        "Phosphorylation", "enz_0() + sub_0(mod_0='on') | enz_0() + sub_0(mod_0='off') @ kd, ka\n"
+        "enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on') @ kb*amount(enz_0)",
+        "kd", "ka", "kb")], {"ways": {"RAF": 1}}),
+    # round nineteen: E written bound at its X site names X: a way back X drives so is X's.
+    ([(("x: X inhibits E", "a: L inhibits E"), "joint")], [_joint_scheme(
+        "Inhibition", "subj_0(obj_0=None) + obj_0(subj_0=None, activity='active') >> subj_0(obj_0="
+        "None) + obj_0(subj_0=None, activity='inactive') @ kx\nsubj_1() + obj_1(activity='active') "
+        ">> subj_1() + obj_1(activity='inactive') @ kl\nobj_1(activity='inactive') >> obj_1("
+        "activity='active') @ kb\nsubj_0(obj_0=None) + obj_0(subj_0=None) | subj_0(obj_0=1) % "
+        "obj_0(subj_0=1) @ kon, koff\nobj_1(subj_0=ANY, activity='inactive') >> obj_1(subj_0=ANY, "
+        "activity='active') @ kr", "kx", "kl", "kb", "kon", "koff", "kr")], {"ways": {"X": None}}),
     # round eighteen: X bound to E is no driver of E's way back: a rule must name X. Signed.
     ([(("x: X inhibits E", "a: L inhibits E"), "joint")], [_joint_scheme(
         "Inhibition", "subj_0(e=None) + obj_0(x=None, activity='active') | subj_0(e=1) % obj_0(x=1, "

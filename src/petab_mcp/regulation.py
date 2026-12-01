@@ -264,10 +264,11 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
         at = [k for k, c in enumerate(vector) if c]
         if len(at) == 1 and not any(within.row(at[0])):
             fixed[amounts[intermediates[at[0]]]] = total / vector[at[0]]
+    absent = set(regulator_amounts.values())
     if any(_meets(rx, rate.xreplace(fixed), {amounts[i]: i for i in intermediates
                                               if amounts[i] not in fixed})
            for rx, rate in zip(reactions, rates)):
-        fixed = _peeled(reactions, rates, intermediates, amounts, conserved, totals, fixed)
+        fixed = _peeled(reactions, rates, intermediates, amounts, conserved, totals, fixed, absent)
     xs, unknown = unknown, [x for x in unknown if x not in fixed]
     coefficients, opaque = {}, []
     for k, (rx, rate) in enumerate(zip(reactions, rates)):
@@ -297,16 +298,9 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
         for vector, total in zip(conserved, totals)
         if all(x in set(unknown) for c, x in zip(vector, xs) if c)
     ]
-    if unknown and (solution := _solved(equations, unknown)) is None:
-        raise MechanismError("its intermediates have no unique steady state")
-    # Solved for regulators of any amount but 0, where a step only a regulator drives stops: an
-    # enzyme it activates for good keeps whatever form it starts in, and J is the seed's.
-    if unknown and not _unique_without(
-        [e.xreplace(coefficients) for e in equations], unknown, set(regulator_amounts.values())
-    ):
-        raise MechanismError(
-            "its intermediates have no unique steady state where a regulator is absent"
-        )
+    if unknown and (solution := _solved(equations, unknown, coefficients, absent)) is None:
+        raise MechanismError("its intermediates have no unique steady state, or none where a "
+                             "regulator is absent")
     steady = dict(zip(unknown, solution)) if unknown else {}
     # Kept as built, its factors apart, for the sign prover; cancelled only to tell zero. A
     # regulator held at its amount moves with no reaction of the row's but the one it is.
@@ -592,7 +586,8 @@ def _meets(rx: dict, rate: sympy.Expr, unknown: dict[sympy.Symbol, int]) -> bool
         (rate / sympy.Mul(*inside)).free_symbols & set(unknown)) if rate != 0 else False
 
 
-def _peeled(reactions, rates, intermediates, amounts, conserved, totals, solved: dict) -> dict:
+def _peeled(reactions, rates, intermediates, amounts, conserved, totals, solved: dict,
+            absent: set) -> dict:
     """``solved`` (an intermediate's amount to its steady state) with each block of the others
     solved before the blocks that read it: the forms a reaction changes together are a block,
     solved where every reaction changing it is linear in it and reads no block still unsolved
@@ -629,21 +624,29 @@ def _peeled(reactions, rates, intermediates, amounts, conserved, totals, solved:
                 sum(c * x[i] for c, i in zip(vector, intermediates) if c) - total
                 for vector, total in zip(conserved, totals)
                 if any(vector) and all(i in forms for c, i in zip(vector, intermediates) if c)
-            ], order)
+            ], order, names, absent)
             if solution is not None:
                 solved |= {s: v.xreplace(names) for s, v in zip(order, solution)}
                 grew = True
     return solved
 
 
-def _solved(equations, unknown) -> list | None:
+def _solved(equations, unknown, names: dict, absent: set) -> list | None:
     """The one solution of ``equations``, linear in ``unknown``, each cancelled; ``None`` where
-    there is none or many. Fraction-free (:meth:`DomainMatrix.solve_den`): a fraction field's
-    Gauss-Jordan (:func:`sympy.linsolve`) cancels at every step, a minute on nine intermediates."""
+    there is none or many, or many with every one of ``absent`` at 0, each of ``names`` (a step's
+    coefficient) read so: a step only a regulator drives stops, an enzyme it activates for good
+    keeps whatever form it starts in, and J is the seed's. Fraction-free
+    (:meth:`DomainMatrix.solve_den`): a fraction field's Gauss-Jordan (:func:`sympy.linsolve`)
+    cancels at every step, a minute on nine intermediates."""
     from sympy.polys.matrices import DomainMatrix
     from sympy.polys.matrices.exceptions import DMNonInvertibleMatrixError, DMShapeError
 
+    from .mechanisms import _vanishes
+
     a, b = sympy.linear_eq_to_matrix(equations, unknown)
+    stopped = {c: 0 for c, e in names.items() if _vanishes(e.xreplace(dict.fromkeys(absent, 0)))}
+    if stopped and DomainMatrix.from_Matrix(a.xreplace(stopped)).rank() < len(unknown):
+        return None
     m = DomainMatrix.from_Matrix(a.row_join(b))
     try:
         num, den = m[:, :-1].solve_den(m[:, -1:])
@@ -679,17 +682,6 @@ def _arborescences(reactions, intermediates) -> int:
         rest = [k for k in range(len(index)) if k != root and find(k) == find(root)]
         total += round(abs(np.linalg.det(laplacian[np.ix_(rest, rest)]))) if rest else 1
     return total
-
-
-def _unique_without(equations, unknown, regulators) -> bool:
-    """Whether ``equations``, linear in ``unknown``, still fix them with every one of
-    ``regulators`` at 0, read at a point of positive values of every other name."""
-    matrix, _ = sympy.linear_eq_to_matrix(equations, unknown)
-    absent = matrix.xreplace({r: 0 for r in regulators})
-    draw = random.Random(0)
-    point = {s: 10 ** draw.uniform(-1, 1) for s in absent.free_symbols}
-    values = np.array(absent.xreplace(point).evalf(), dtype=float)
-    return np.linalg.matrix_rank(values) == len(unknown)
 
 
 def _inlined(rate: sympy.Expr) -> sympy.Expr:
@@ -1123,8 +1115,9 @@ def _reaction_of(stmt, emission, stmts: dict, chain: bool = False):
     ``chain``, a joint scheme's whole chain: each form a written step makes for it taken as that
     step takes it, so the net rate holds only what the chain takes from outside and solves what
     its steps make at their steady state (BCAT{pS33}, which GSK3 makes for its degradation)."""
-    from .mechanisms import (_as_read, _chain_links, _changed, _compatible, _link_way, _refuse_undone,
-                             _with_facets)
+    from .constraints import _subject
+    from .mechanisms import (_as_read, _chain_links, _changed, _compatible, _facets, _link_way,
+                             _refuse_undone, _with_facets)
     from .statements import Composed, taken_and_made
 
     if emission.reaction:
@@ -1139,15 +1132,21 @@ def _reaction_of(stmt, emission, stmts: dict, chain: bool = False):
     written = [over[i] for i, p in enumerate(emission.joint[:-1]) if p not in emission.folded
                and any("takes" in links[(i, k)] and _link_way(over, i, k, "takes") == 1
                        for k in range(i + 1, len(over)))]
-    if not written:
+    # What a step with a subject makes is the chain's own, solved, though it composes into nothing
+    # (MEK a folded row reads, RAF's step making it).
+    made = [a for i, p in enumerate(emission.joint[:-1]) if p not in emission.folded
+            and _subject(over[i]) is not None for a, e in taken_and_made(over[i])[1] if e > 0]
+    if not written and not made:
         return reaction
     takes, makes = (list(x) for x in taken_and_made(reaction))
-    through = reaction.real_agent_list()
+    through = reaction.real_agent_list() + made
     for step in reversed(written):
         taken, given = taken_and_made(step)
         for after in (a for a, e in given if e > 0):
-            ats = [i for i, t in enumerate(takes)
-                   if t.name == after.name and _compatible(t, after, set())]
+            # One molecule holds one activity: a step on another type acts beside (RAS's GTP).
+            ats = [i for i, t in enumerate(takes) if t.name == after.name and _compatible(
+                t, after, set()) and {f for f in _facets(t) if f[0] == "activity"} <= set(
+                _facets(after))]
             before = next((x for x in taken if x.name == after.name), None)
             for at in reversed(ats):  # each copy it makes (both partners of a homodimer)
                 through.append(takes[at])  # what a step hands on is the chain's own, solved
@@ -1170,25 +1169,19 @@ def _direct(model, emission, stmts: dict, molecules: dict, steps: dict, prefix: 
     total effect on the chain is shown nil (E3 or a drug on it, after a step nothing undoes,
     which fixes the chain's flux). And whether every row's net rate was read."""
     from .constraints import _subject
-    from .mechanisms import _chain_links
+    from .mechanisms import _chain_links, _mentions
 
     over = tuple(stmts[p] for p in emission.joint)
     sign = _chain_links(over)[2]
     rows = {row: _reaction_of(over[k], emission, stmts) for k, row in enumerate(emission.joint)
             if row not in emission.folded}
-    claims = {row: (_claim(model, claim), _containing(model, [c]) if (
-        c := _subject(stmts[row])) else None) for row, claim in rows.items()}
-
-    def drives(rx: dict, species: set[int] | None) -> bool:
-        """Whether the subject's ``species`` take part in ``rx`` or its rate reads them."""
-        return species is None or bool(set(rx["reactants"]) & species) or (
-            (read := _reading(model, rx, {"c": species}))[1]["c"] in read[0].free_symbols)
-
+    claims = {row: (_claim(model, claim), _subject(stmts[row])) for row, claim in rows.items()}
     runs: dict[str, set[str]] = {rule: set() for rule in emission.rules}
     for rx in (rx for rx in model.reactions if set(rx["rule"]) & set(emission.rules)):
         claimed = {row for row, (effects, _) in claims.items() if _runs(rx, effects)}
-        for rule in rx["rule"]:  # no subject driving it, the rows whose claim it runs
-            runs[rule] |= {row for row in claimed if drives(rx, claims[row][1])} or claimed
+        for rule, back in zip(rx["rule"], rx["reverse"]):  # its rule naming the row's subject
+            runs[rule] |= {row for row in claimed if (c := claims[row][1]) is None or _mentions(
+                model.rules[rule], _n(c.name), back)} or claimed  # else every row it runs
     out, complete = [], True
     for k, row in enumerate(emission.joint):
         way = 1 if k == len(over) - 1 else sign(k)
