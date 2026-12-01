@@ -2237,7 +2237,7 @@ def test_a_net_rate_is_of_its_own_reaction_not_another_steps_product():
     """Round ten: a turnover emptying the last row's catalyst left its net rate still, and J fell
     back to what an earlier step makes (T active), signing T as that step does. The chain then
     has no net rate to show T's effect on (K decays for good): T is claimed nothing."""
-    end = _end(_build([(("a: B activates T", "b: T ubiquitinates K at K5",
+    end = _end(_build([(("a: B activates T", "b: T{activity:on} ubiquitinates K at K5",
                          "c: K phosphorylates P at S1"), "joint")], _joint_scheme(
         "Phosphorylation", "subj_0() + obj_0(activity='inactive') >> subj_0() + "
         "obj_0(activity='active') @ k0\nenz_2() + sub_2(mod_2='off') >> enz_2() + "
@@ -2535,6 +2535,18 @@ def _joint(rows, scheme, parameters) -> tuple:
                     "sub_1(mod_1='off') >> sub_1(mod_1='on') @ kq\nenz_1() + sub_1(mod_1='on') >> "
                     "enz_1() + sub_1(mod_1='off') @ kp", "ks", "kd", "kq", "kp")], MechanismError,
      r"no rule making row 'c''s claim \(b_c_r2\) takes `FOS`"),
+    # round eighteen: an activation of RAS is no input of a GEF's GTP, another site: its step
+    # must feed the GEF's rule.
+    ([(("x: X activates RAS", "g: SOS is a GEF for RAS"), "joint")], [_joint_scheme(
+        "Gef", "subj_0()+obj_0(activity='inactive') >> subj_0()+obj_0(activity='active') @ kx\n"
+        "obj_0(activity='active') >> obj_0(activity='inactive') @ kd\ngef_1()+ras_1(activity="
+        "'inactive',gtpbound='inactive') >> gef_1()+ras_1(activity='inactive',gtpbound='active') @ "
+        "kg\nras_1(gtpbound='active') >> ras_1(gtpbound='inactive') @ kh", "kx", "kd", "kg", "kh")],
+     MechanismError, r"no rule making row 'g''s claim \(x_g_r2\) takes `RAS\{activity:on\}`"),
+    # round eighteen: a folded input read only in a product-first line's undo half reads nowhere.
+    ([(("x: S inhibits K", "p: K phosphorylates S at S1"), "joint")], [_joint_scheme(
+        "Phosphorylation", "enz_1() + sub_1(mod_1='on') | enz_1() + sub_1(mod_1='off') @ "
+        "kq/(1+amount(subj_0)), kc", "kq", "kc")], MechanismError, r"the scheme reads S nowhere"),
     # round seventeen: no rule makes the claim at all: said so, not asked to take PX.
     ([(("b: TF increases PX", "c: PX autophosphorylates at S1"), "joint")],
      [_joint_scheme("Autophosphorylation", "subj_0() >> subj_0() + obj_0() @ ks\nobj_0() >> None @ "
@@ -3111,12 +3123,25 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
                 "enz_1() + sub_1(mod_1='on') | enz_1() + sub_1(mod_1='off') @ kq, kc", "ks", "kd",
                 "kq", "kc"), {"TF": 1}),
         ]],
-    # round seventeen: an activation before a GAP is an input of the GTP it turns, though INDRA
-    # types the two activities apart: SOS slowing the GAP is signed inhibiting it.
-    ([(("c: SOS activates RAS", "r: NF1 is a GAP for RAS"), "joint")], [_joint_scheme(
-        "Gap", "gap_1() + ras_1(gtpbound='active') >> gap_1() + ras_1(gtpbound='inactive') @ "
-        "kl/(1 + amount(subj_0)/K)\nras_1(gtpbound='inactive') >> ras_1(gtpbound='active') @ kb",
-        "kl", "K", "kb")], {"implied": {"inhibited_by": ["SOS"]}, "derived": {}}),
+    # round eighteen: a `|` line making the last row's claim product-first is turned round: D
+    # read on the claim's own half.
+    ([(("x: D inhibits K", "p: K phosphorylates S at S1"), "joint")], [_joint_scheme(
+        "Phosphorylation", "enz_1() + sub_1(mod_1='on') | enz_1() + sub_1(mod_1='off') @ kq, "
+        "kc/(1+amount(subj_0))", "kq", "kc")], {"implied": {"inhibited_by": ["D"]}, "derived": {}}),
+    # round eighteen: X bound to E is no driver of E's way back: a rule must name X. Signed.
+    ([(("x: X inhibits E", "a: L inhibits E"), "joint")], [_joint_scheme(
+        "Inhibition", "subj_0(e=None) + obj_0(x=None, activity='active') | subj_0(e=1) % obj_0(x=1, "
+        "activity='active') @ kon, koff\nsubj_0(e=1) % obj_0(x=1, activity='active') >> subj_0("
+        "e=None) + obj_0(x=None, activity='inactive') @ kc\nsubj_1() + obj_1(activity='active') >> "
+        "subj_1() + obj_1(activity='inactive') @ kl\nobj_1(activity='inactive') >> obj_1(activity="
+        "'active') @ kb", "kon", "koff", "kc", "kl", "kb")], {"ways": {"X": 1}}),
+    # round eighteen: a step subject's every form drives the turned state, as J reads them all.
+    ([(("x: X{pS5} inhibits E", "a: L inhibits E"), "joint")], [_joint_scheme(
+        "Inhibition", "subj_0()+obj_0(activity='active') >> subj_0()+obj_0(activity='inactive') @ "
+        "kx\nX(S5='u') >> X(S5='p') @ kp\nX(S5='p') >> X(S5='u') @ kq\nsubj_1()+obj_1(activity="
+        "'active') >> subj_1()+obj_1(activity='inactive') @ kl\nX(S5='u')+obj_1(activity="
+        "'inactive') >> X(S5='u')+obj_1(activity='active') @ kb", "kx", "kp", "kq", "kl", "kb")],
+     {"ways": {"X": None}}),
     # round seventeen: a `|` line making the last row's claim product-first, fed by a step.
     ([(("b: TF increases E3", "p: E3 decreases X"), "joint")], [_joint_scheme(
         "DecreaseAmount", "subj_0() >> subj_0() + obj_0() @ ks\nobj_0() >> None @ kd\nNone | "

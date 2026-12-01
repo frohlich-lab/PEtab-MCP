@@ -46,9 +46,9 @@ Principles to hold onto when extending this package.
   inhibition, a GEF, a GAP) is read as an input of that reaction, its state left off, and signed as
   INDRA signs it along the chain ("sorafenib inhibits RAF" before "RAF phosphorylates MEK":
   inhibited by sorafenib), whether it acts on the reaction's enzyme or on what the reaction takes;
-  on the activity the reaction turns, of any type (a GAP's GTP), up where it moves it the way the
-  reaction turns it, down where against ("cetuximab inhibits EGFR" before "EGF activates EGFR":
-  inhibited by cetuximab);
+  on the state the reaction turns, up where it moves it the way the reaction turns it, down where
+  against ("cetuximab inhibits EGFR" before "EGF activates EGFR": inhibited by cetuximab), an
+  activity of another type (a GAP's GTP) being another site, which the reaction takes;
   any other row is a step of the reaction it feeds: "RAF phosphorylates MEK" and "MEK
   phosphorylates ERK" coarse-grain into ERK's phosphorylation, MEK folded away, read in the rate or
   not at all, RAF in the rate or a reactant; "A becomes B" and "B becomes C" into A becoming C; two

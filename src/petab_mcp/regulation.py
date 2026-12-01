@@ -297,8 +297,7 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
         for vector, total in zip(conserved, totals)
         if all(x in set(unknown) for c, x in zip(vector, xs) if c)
     ]
-    solution = list(sympy.linsolve(equations, unknown))
-    if unknown and (len(solution) != 1 or any(set(unknown) & v.free_symbols for v in solution[0])):
+    if unknown and (solution := _solved(equations, unknown)) is None:
         raise MechanismError("its intermediates have no unique steady state")
     # Solved for regulators of any amount but 0, where a step only a regulator drives stops: an
     # enzyme it activates for good keeps whatever form it starts in, and J is the seed's.
@@ -308,7 +307,7 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
         raise MechanismError(
             "its intermediates have no unique steady state where a regulator is absent"
         )
-    steady = dict(zip(unknown, solution[0])) if unknown else {}
+    steady = dict(zip(unknown, solution)) if unknown else {}
     # Kept as built, its factors apart, for the sign prover; cancelled only to tell zero. A
     # regulator held at its amount moves with no reaction of the row's but the one it is.
     held_regulators = regulator_species - products - set(effects)
@@ -510,23 +509,18 @@ def _as_totals(weights: list, conserved: list, totals: list) -> sympy.Expr | Non
 
 
 def _own_form(model: pysb.Model, stated_at: str, observables, inside: list[int]) -> str:
-    """Why a regulator whose pattern matches forms of the row's own (``inside``) but no total of
-    them gives no net rate, and how to state one that does."""
+    """Why a regulator whose pattern matches forms of the row's own (``inside``) gives no net
+    rate, and, where they are bound, how to state one that does."""
     mine = {mp.monomer.name for o in observables for cp in o.reaction_pattern.complex_patterns
             for mp in cp.monomer_patterns}
     partners = sorted({mp.monomer.name for i in inside for mp in model.species[i].monomer_patterns}
                       - mine)
-    alone = any(len(model.species[i].monomer_patterns) == 1 for i in inside)
-    hint = (
-        "the input's agent with no state or bond, every form of it" if alone or not partners
-        else f"write on it the bond it lacks there (`~{partners[0]}`, not bound to {partners[0]})"
-    )
     return (
         f"the regulator implied at `{stated_at}` reads "
         f"{', '.join(str(model.species[i]) for i in inside)}, a form this row makes and uses on "
         "its way, which the net rate solves for rather than holds: a regulator reads an amount "
-        "held apart from the reaction, or a total the row's steps conserve (its enzyme, free and "
-        f"bound), so read one that reads either ({hint})"
+        "held apart from the reaction"
+        + (f" (write on it the bond it lacks there, `~{partners[0]}`)" if partners else "")
     )
 
 
@@ -631,16 +625,31 @@ def _peeled(reactions, rates, intermediates, amounts, conserved, totals, solved:
                     change[i] += (rx["products"].count(i) - rx["reactants"].count(i)) * (
                         name * sympy.Mul(*inside))
             order = sorted(mine, key=str)
-            solution = list(sympy.linsolve(list(change.values()) + [
+            solution = _solved(list(change.values()) + [
                 sum(c * x[i] for c, i in zip(vector, intermediates) if c) - total
                 for vector, total in zip(conserved, totals)
                 if any(vector) and all(i in forms for c, i in zip(vector, intermediates) if c)
-            ], order))
-            if len(solution) == 1 and not set(order) & set().union(
-                    *(v.free_symbols for v in solution[0])):
-                solved |= {s: v.xreplace(names) for s, v in zip(order, solution[0])}
+            ], order)
+            if solution is not None:
+                solved |= {s: v.xreplace(names) for s, v in zip(order, solution)}
                 grew = True
     return solved
+
+
+def _solved(equations, unknown) -> list | None:
+    """The one solution of ``equations``, linear in ``unknown``, each cancelled; ``None`` where
+    there is none or many. Fraction-free (:meth:`DomainMatrix.solve_den`): a fraction field's
+    Gauss-Jordan (:func:`sympy.linsolve`) cancels at every step, a minute on nine intermediates."""
+    from sympy.polys.matrices import DomainMatrix
+    from sympy.polys.matrices.exceptions import DMNonInvertibleMatrixError, DMShapeError
+
+    a, b = sympy.linear_eq_to_matrix(equations, unknown)
+    m = DomainMatrix.from_Matrix(a.row_join(b))
+    try:
+        num, den = m[:, :-1].solve_den(m[:, -1:])
+    except (DMNonInvertibleMatrixError, DMShapeError):
+        return None
+    return list((num.to_field() / den).to_Matrix())
 
 
 def _arborescences(reactions, intermediates) -> int:
@@ -1170,12 +1179,16 @@ def _direct(model, emission, stmts: dict, molecules: dict, steps: dict, prefix: 
     claims = {row: (_claim(model, claim), _containing(model, [c]) if (
         c := _subject(stmts[row])) else None) for row, claim in rows.items()}
 
+    def drives(rx: dict, species: set[int] | None) -> bool:
+        """Whether the subject's ``species`` take part in ``rx`` or its rate reads them."""
+        return species is None or bool(set(rx["reactants"]) & species) or (
+            (read := _reading(model, rx, {"c": species}))[1]["c"] in read[0].free_symbols)
+
     runs: dict[str, set[str]] = {rule: set() for rule in emission.rules}
     for rx in (rx for rx in model.reactions if set(rx["rule"]) & set(emission.rules)):
         claimed = {row for row, (effects, _) in claims.items() if _runs(rx, effects)}
         for rule in rx["rule"]:  # no subject driving it, the rows whose claim it runs
-            runs[rule] |= {row for row in claimed if claims[row][1] is None
-                           or _drives(model, rx, claims[row][1])} or claimed
+            runs[rule] |= {row for row in claimed if drives(rx, claims[row][1])} or claimed
     out, complete = [], True
     for k, row in enumerate(emission.joint):
         way = 1 if k == len(over) - 1 else sign(k)
@@ -1191,12 +1204,6 @@ def _direct(model, emission, stmts: dict, molecules: dict, steps: dict, prefix: 
             logger.exception("row %r: reading row %r's net rate failed", prefix, row)
             complete = False
     return out, complete
-
-
-def _drives(model: pysb.Model, rx: dict, species: set[int]) -> bool:
-    """Whether ``species`` take part in reaction ``rx`` or its rate reads them."""
-    return bool(set(rx["reactants"]) & species) or (
-        (read := _reading(model, rx, {"c": species}))[1]["c"] in read[0].free_symbols)
 
 
 def _direct_way(signed: list[tuple[tuple[NetRate, object], int]], s: str, prefix: str
@@ -1266,7 +1273,7 @@ def _steps(model: pysb.Model, emission, stmts: dict) -> dict[str, tuple]:
     state's amount, which J, the product absent, cannot show where it drives the state both ways
     (a GEF catalysing the exchange back): none."""
     from .constraints import _subject
-    from .mechanisms import _chain_links, _converts_on
+    from .mechanisms import _chain_links, _converts_on, _mentions
     from .statements import taken_and_made
 
     if not emission.joint or emission.prefix != emission.joint[-1] or emission.reaction:
@@ -1283,8 +1290,8 @@ def _steps(model: pysb.Model, emission, stmts: dict) -> dict[str, tuple]:
             a for a in _converts_on(over[k], over) if a.name not in taken] if isinstance(
             over[k], Complex) else []
         for n, c in enumerate(drivers):
-            ways = {_runs(rx, turned) for rx in reactions
-                    if _drives(model, rx, _containing(model, [c]))}
+            ways = {_runs(rx, turned) for rx in reactions if any(  # a rule naming it, any form
+                _mentions(model.rules[r], _n(c.name), back) for r, back in zip(rx["rule"], rx["reverse"]))}
             want = None if "input" in links[(k, len(key) - 1)] and {1, -1} <= ways else sign(k)
             out[f"step_{k}" + (f"_{n}" if n else "")] = (c, want, f"by row {key[k]!r}, {c.name} "
                 + (f"{'raises' if want > 0 else 'lowers'} the reaction of row {key[-1]!r}"
