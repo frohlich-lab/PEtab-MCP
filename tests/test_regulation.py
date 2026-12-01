@@ -2535,6 +2535,10 @@ def _joint(rows, scheme, parameters) -> tuple:
                     "sub_1(mod_1='off') >> sub_1(mod_1='on') @ kq\nenz_1() + sub_1(mod_1='on') >> "
                     "enz_1() + sub_1(mod_1='off') @ kp", "ks", "kd", "kq", "kp")], MechanismError,
      r"no rule making row 'c''s claim \(b_c_r2\) takes `FOS`"),
+    # round seventeen: no rule makes the claim at all: said so, not asked to take PX.
+    ([(("b: TF increases PX", "c: PX autophosphorylates at S1"), "joint")],
+     [_joint_scheme("Autophosphorylation", "subj_0() >> subj_0() + obj_0() @ ks\nobj_0() >> None @ "
+                    "kd", "ks", "kd")], MechanismError, r"no rule makes row 'c''s claim: write it"),
 ])
 def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definitions, error, match):
     with pytest.raises(error, match=match):
@@ -3083,6 +3087,55 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
         "Inhibition", "subj_0() + obj_0(activity='active') | subj_0() + obj_0(activity='inactive') "
         "@ kx, kxr\nsubj_1() + obj_1(activity='active') >> subj_1() + obj_1(activity='inactive') @ "
         "kl", "kx", "kxr", "kl")], {"ways": {"X": None}}),
+    # round seventeen
+    *[(rows, [definition], {"ways": ways}) for rows, definition, ways in [
+            # X driving inactive E back however written: no one way J, the product absent, shows.
+            ([(("x: X inhibits E", "a: L inhibits E"), "joint")], _joint_scheme(
+                "Inhibition", "subj_0() + obj_0(activity='active') >> subj_0() + obj_0(activity="
+                "'inactive') @ kx\nobj_0(activity='inactive') >> obj_0(activity='active') @ "
+                "kxr*amount(subj_0)\nsubj_1() + obj_1(activity='active') >> subj_1() + obj_1("
+                "activity='inactive') @ kl", "kx", "kxr", "kl"), {"X": None}),
+            # A GEF catalysing the exchange both ways, before a GAP: no one way, not refused.
+            ([(("g: SOS is a GEF for RAS", "a: NF1 is a GAP for RAS"), "joint")], _joint_scheme(
+                "Gap", "gef_0() + ras_0(gtpbound='inactive') | gef_0() + ras_0(gtpbound='active') @ "
+                "kf, kr\ngap_1() + ras_1(gtpbound='active') >> gap_1() + ras_1(gtpbound='inactive') "
+                "@ kg", "kf", "kr", "kg"), {"SOS": None}),
+            # A kinase catalysing its step both ways feeds the next phosphorylation: signed.
+            ([(("r1: K phosphorylates S at S1", "r2: J phosphorylates S{pS1} at S2"), "joint")],
+             _joint_scheme("Phosphorylation", "enz_0() + sub_0(mod_0='off') | enz_0() + sub_0("
+                           "mod_0='on') @ ka, kb\nenz_1() + sub_1(mod_1='off') >> enz_1() + sub_1("
+                           "mod_1='on') @ kc", "ka", "kb", "kc"), {"K": 1}),
+            # A `|` line written product-first makes the claim a synthesis step feeds.
+            ([(("b: TF increases FOS", "c: FOS phosphorylates S at S1"), "joint")], _joint_scheme(
+                "Phosphorylation", "subj_0() >> subj_0() + obj_0() @ ks\nobj_0() >> None @ kd\n"
+                "enz_1() + sub_1(mod_1='on') | enz_1() + sub_1(mod_1='off') @ kq, kc", "ks", "kd",
+                "kq", "kc"), {"TF": 1}),
+        ]],
+    # round seventeen: an activation before a GAP is an input of the GTP it turns, though INDRA
+    # types the two activities apart: SOS slowing the GAP is signed inhibiting it.
+    ([(("c: SOS activates RAS", "r: NF1 is a GAP for RAS"), "joint")], [_joint_scheme(
+        "Gap", "gap_1() + ras_1(gtpbound='active') >> gap_1() + ras_1(gtpbound='inactive') @ "
+        "kl/(1 + amount(subj_0)/K)\nras_1(gtpbound='inactive') >> ras_1(gtpbound='active') @ kb",
+        "kl", "K", "kb")], {"implied": {"inhibited_by": ["SOS"]}, "derived": {}}),
+    # round seventeen: a `|` line making the last row's claim product-first, fed by a step.
+    ([(("b: TF increases E3", "p: E3 decreases X"), "joint")], [_joint_scheme(
+        "DecreaseAmount", "subj_0() >> subj_0() + obj_0() @ ks\nobj_0() >> None @ kd\nNone | "
+        "obj_1() @ ksx, kdx*amount(subj_1)", "ks", "kd", "ksx", "kdx")], {}),
+    # round seventeen: P53 held as it is made new, though a deubiquitinase makes it too.
+    ([(("x: NUTLIN inhibits MDM2", "d: MDM2 decreases P53"), "joint")], [_joint_scheme(
+        "DecreaseAmount", "obj_1(ub='n') | obj_1(ub='y') @ ku*amount(subj_1)/(1+amount(subj_0)), "
+        "kdub\nobj_1(ub='y') >> None @ kd\nNone >> obj_1() @ ks", "ku", "kdub", "kd", "ks")],
+     {"implied": {"inhibited_by": ["NUTLIN"]}, "derived": {}}),
+    # round seventeen: a catalyst written on both sides turns nothing: X acts on C's turn alone.
+    ([(("x: X inhibits C", "r: K{activity:on} + C{activity:off} -> K{activity:on} + "
+        "C{activity:on}"), "fold"), ("z: L activates K", "indra_default")],
+     [_rate_of("Conversion", "k/(1+subj_0)", "k", based_on="mass_action")],
+     {"implied": {"inhibited_by": ["X"]}, "derived": {}}),
+    # round seventeen: a binding's catalyst link written both ways is both ways, not no way.
+    ([(("b: X binds K binds Y", "q: K{!X, !Y} phosphorylates S at S1",
+        "p: K{!X, ~Y} phosphorylates S{pS1} at S2"), "fold")],
+     [_rate_of("Phosphorylation", "k*members_2_0", "k")],
+     {"implied": {"modulated_by": ["Y"]}, "derived": {"modulated_by_0": "activated_by"}}),
 ])
 def test_a_chain_builds_as_a_fuzz_round_found_it_should(rows, definitions, expect):
     """Its last row records the inputs ``implied``, the kinds ``derived`` and the readings' ``ways``
