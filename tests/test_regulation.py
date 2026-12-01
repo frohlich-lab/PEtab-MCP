@@ -2530,6 +2530,22 @@ def _joint(rows, scheme, parameters) -> tuple:
                     "sub_1(mod_1='off') >> sub_1(mod_1='on') @ kq\nenz_1() + sub_1(mod_1='on') >> "
                     "enz_1() + sub_1(mod_1='off') @ kp", "ks", "kd", "kq", "kp")], MechanismError,
      r"no rule making row 'c''s claim \(b_c_r2\) takes `FOS`"),
+    # round twenty: a folded MEK read only on RSK's way back is no trace of RAF's step.
+    ([(("r1: RAF phosphorylates MEK at S218", "r2: MEK{pS218} phosphorylates ERK at T185",
+        "r3: ERK phosphorylates RSK at S380"), "joint")], [_joint_scheme(
+        "Phosphorylation", _STEP_BACK_0 + "sub_2(mod_2='off') >> sub_2(mod_2='on') @ kc\nsub_2("
+        "mod_2='on') >> sub_2(mod_2='off') @ ke*amount(enz_1)", "ka", "kd", "kc", "ke")],
+     MechanismError, r"no rule making row 'r2''s claim \(r1_r2_r3_r2\) takes `MEK\{pS218\}`"),
+    # round twenty: a step's product is no input, yet still the reaction's product fed back.
+    ([(("r1: K phosphorylates B at S1", "x: B{pS1} inhibits E", "p: A -> B by E"), "joint")],
+     [_joint_scheme("Conversion", _STEP_BACK_0 + "subj_2()+obj_from_0_2() >> subj_2()+obj_to_0_2() "
+                    "@ kc*(1+amount(B(S1='p')))", "ka", "kd", "kc")], MechanismError,
+     r"B, which row 'p' makes, drives its reaction through the chain"),
+    # round twenty: a binding driving a folded row no way carries it nowhere.
+    ([(("r1: EGF binds EGFR", "r2: EGFR phosphorylates SHC at Y317",
+        "r3: SHC{pY317} phosphorylates GRB2 at Y1"), "joint")], [_joint_scheme(
+        "Phosphorylation", _EGF_BINDS + "enz_2()+sub_2(mod_2='off') >> enz_2()+sub_2(mod_2='on') @ "
+        "kc", "kf", "kr", "kc")], MechanismError, r"the scheme reads EGFR nowhere"),
     # round nineteen: K's step feeds a folded control row whose D the rate reads in every form.
     ([(("r1: K phosphorylates D at S1", "x: D inhibits E", "p: E phosphorylates S at S1"),
        "joint")], [_joint_scheme(
@@ -3179,6 +3195,45 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
         "activity='active') @ kb\nsubj_0(obj_0=None) + obj_0(subj_0=None) | subj_0(obj_0=1) % "
         "obj_0(subj_0=1) @ kon, koff\nobj_1(subj_0=ANY, activity='inactive') >> obj_1(subj_0=ANY, "
         "activity='active') @ kr", "kx", "kl", "kb", "kon", "koff", "kr")], {"ways": {"X": None}}),
+    # round twenty: a drug's step with its way back feeds a folded K read active: the way back
+    # is no rule the folded row drives by.
+    ([(("y: DRUG inhibits K", "x: K{activity:on} activates E", "p: E phosphorylates S at S1"),
+       "joint")], [_joint_scheme(
+        "Phosphorylation", "subj_0() + obj_0(activity='active') >> subj_0() + obj_0(activity="
+        "'inactive') @ ky\nobj_0(activity='inactive') >> obj_0(activity='active') @ kyb\nenz_2() + "
+        "sub_2(mod_2='off') >> enz_2() + sub_2(mod_2='on') @ kc*amount(subj_1)\nsub_2(mod_2='on') "
+        ">> sub_2(mod_2='off') @ ke", "ky", "kyb", "kc", "ke")], {"ways": {"DRUG": -1}}),
+    # round twenty: RAF's line written product-first beside PP2A's row is turned round: its
+    # forward half is PP2A's claim without PP2A in it.
+    ([(("p: PP2A dephosphorylates MEK at S218", "a: RAF phosphorylates MEK at S218",
+        "b: MEK{pS218} phosphorylates ERK at T185"), "joint")], [_joint_scheme(
+        "Phosphorylation", "enz_0() + sub_0(mod_0='on') >> enz_0() + sub_0(mod_0='off') @ kp\n"
+        "enz_1() + sub_1(mod_1='on') | enz_1() + sub_1(mod_1='off') @ kbw, ka\nenz_2() + sub_2("
+        "mod_2='off') >> enz_2() + sub_2(mod_2='on') @ kc\nsub_2(mod_2='on') >> sub_2(mod_2='off')"
+        " @ ke", "kp", "ka", "kbw", "kc", "ke")], {"ways": {"PP2A": -1, "RAF": 1}}),
+    # round twenty: a step feeding no later row makes no input the chain's own: D stays signed.
+    ([(("y: D inhibits E", "a: K phosphorylates D at S1", "p: E phosphorylates S at S1"),
+       "joint")], [_joint_scheme(
+        "Phosphorylation", "enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on') @ ka\n"
+        "sub_1(mod_1='on') >> sub_1(mod_1='off') @ kd\nenz_2() + sub_2(mod_2='off') >> enz_2() + "
+        "sub_2(mod_2='on') @ kc/(1+amount(subj_0))\nsub_2(mod_2='on') >> sub_2(mod_2='off') @ ke",
+        "ka", "kd", "kc", "ke")],
+     {"implied": {"inhibited_by": ["D"]}}),
+    # round twenty: E bound at a site the scheme names itself, where X binds it, names X too.
+    ([(("x: X inhibits E", "a: L inhibits E"), "joint")], [_joint_scheme(
+        "Inhibition", "subj_0(e=None)+obj_0(s=None, activity='active') >> subj_0(e=None)+obj_0("
+        "s=None, activity='inactive') @ kx\nsubj_1()+obj_1(activity='active') >> subj_1()+obj_1("
+        "activity='inactive') @ kl\nsubj_0(e=None)+obj_0(s=None) | subj_0(e=1)%obj_0(s=1) @ kon, "
+        "koff\nobj_1(s=ANY, activity='inactive') >> obj_1(s=ANY, activity='active') @ kr", "kx",
+        "kl", "kon", "koff", "kr")], {"ways": {"X": None}}),
+    # round twenty: a binding row driving another no way keeps no row on the chain's way: X
+    # signed alike whichever of L's binding and M's step comes first.
+    *[([(rows, "fold")], [_rate_of("Phosphorylation", rate, "k")],
+        {"implied": {"activated_by": ["X", "M"], "modulated_by": ["L"]}}) for rows, rate in [
+        (("x: X activates K", "b: K{activity:on} binds L", "k: M phosphorylates K at S1",
+          "r: K{pS1} phosphorylates S at T2"), "k*(1+subj_0)*members_1_1"),
+        (("x: X activates K", "k: M phosphorylates K at S1", "b: K{activity:on} binds L",
+          "r: K{pS1} phosphorylates S at T2"), "k*(1+subj_0)*members_1_2")]],
     # round eighteen: X bound to E is no driver of E's way back: a rule must name X. Signed.
     ([(("x: X inhibits E", "a: L inhibits E"), "joint")], [_joint_scheme(
         "Inhibition", "subj_0(e=None) + obj_0(x=None, activity='active') | subj_0(e=1) % obj_0(x=1, "
@@ -3240,5 +3295,5 @@ def test_a_step_driving_the_reaction_both_ways_commits():
     signed, failed, _ = regulation.resign(record, _Problem([_parameter("x", 1e-3, 1.0)]))
     assert failed == []
     refuse_reversed_chains(signed)
-    assert "drives the reaction of row 'p' no one way, so that is not checked" in (
+    assert "is given no one way on the reaction of row 'p', so that is not checked" in (
         regulator_warning(record, None))

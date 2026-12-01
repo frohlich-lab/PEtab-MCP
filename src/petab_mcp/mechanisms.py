@@ -1148,6 +1148,10 @@ def refuse_unnamed(
     listed = ", ".join(dict.fromkeys(noted(a) for s in over for a in named_agents(s)))
     head = (f"row {prefix!r}: {reads} reads {noted(agent)}, which its statement does not name. A "
             f"rate reads only the agents its statements name ({listed}). ")
+    if len(over) == 1 and re.search(r"_\d+$", agent.name):  # a joint binding's role, positioned
+        raise MechanismError(
+            head + f"A role's position (`{agent.name}`) names a row of a joint binding; a lone row "
+                   f"reads its roles bare (`{re.sub(r'_[0-9]+$', '', agent.name)}`)")
     taken, given = taken_and_made(over[-1])
     target = _subject(over[-1]) or next(iter(taken), None)
     if target is None:  # a synthesis from nothing: no agent of it a row could drive
@@ -1381,13 +1385,7 @@ def _links(a: Statement, b: Statement) -> set[str]:
     taken, given = taken_and_made(a)
     made = [x for x, e in given if e > 0] + (list(a.members) if isinstance(a, Complex) else [])
     turned = {k for x in taken for y in made for k in _changed(x, y)}
-    # A step putting back what ``a`` changed (a kinase after its phosphatase) acts beside it.
-    pairs = [(x, y) for y in made for x in taken if x.name == y.name and not control]
-    if any(x.name == u.name and all(_facets(v).get(k) == _facets(x).get(k) for k in keys)
-           for x, y in pairs for u, v in (
-               (u, v) for v, e in taken_and_made(b)[1] if e > 0
-               for u in taken_and_made(b)[0] if u.name == v.name)
-           if (keys := _changed(x, y) & _changed(u, v))):
+    if _undoes(a, b):
         return out
     # A control row turns one state, so the row it drives may write the other; a step feeds a row
     # only with what it makes as made (two kinases of one site act side by side).
@@ -1397,6 +1395,21 @@ def _links(a: Statement, b: Statement) -> set[str]:
         # (cetuximab before EGF's activation of EGFR, a GEF before a GAP).
         out.add("input" if control and _turn(a)[1] in _turns(b).get(_turn(a)[0], {}) else "takes")
     return out
+
+
+def _undoes(a: Statement, b: Statement) -> bool:
+    """Whether step ``a`` puts back what ``b`` changes (a phosphatase after its kinase): it acts
+    beside ``b``, its way back."""
+    from .statements import taken_and_made
+
+    taken, given = taken_and_made(a)
+    made = [x for x, e in given if e > 0] + (list(a.members) if isinstance(a, Complex) else [])
+    return not isinstance(a, _CONTROL) and any(
+        x.name == u.name and all(_facets(v).get(k) == _facets(x).get(k) for k in keys)
+        for x, y in ((x, y) for y in made for x in taken if x.name == y.name)
+        for u, v in ((u, v) for v, e in taken_and_made(b)[1] if e > 0
+                     for u in taken_and_made(b)[0] if u.name == v.name)
+        if (keys := _changed(x, y) & _changed(u, v)))
 
 
 def _chain_links(over: tuple[Statement, ...]) -> tuple[dict, set[int], Callable]:
@@ -1414,9 +1427,11 @@ def _chain_links(over: tuple[Statement, ...]) -> tuple[dict, set[int], Callable]
              for i in range(end + 1) for j in range(i + 1, end + 1)}
 
     def feeds(i: int, k: int) -> bool:
-        """A control row feeds a row only that takes its object in a state it turns."""
-        return not isinstance(over[i], _CONTROL) or _way(
-            over[i], taken_and_made(over[k])[0]) in (1, -1)
+        """A row feeds a row only taking what it changes in a form it drives some way (0: none); a
+        control row, or a row into one, only in a state it turns."""
+        way = _way(over[i], taken_and_made(over[k])[0])
+        return way in (1, -1) if isinstance(over[i], _CONTROL) or isinstance(
+            over[k], _CONTROL) else way != 0
 
     into, onward = {end}, set()
     for j in range(end - 1, -1, -1):
@@ -1694,7 +1709,8 @@ def _refuse_contrary(over: tuple[Statement, ...], links: dict, rows: list[str]) 
                 not control or "takes" in how)] + ([driver] if control and "catalyst" in how
                                                    and driver is not None and driver.name in mine else []):
             way, said, name = _way(over[i], [target]), _polarity(over[i]), target.name
-            if not control and way == -1 and mine[name] != {
+            if not control and way == -1 and not any(
+                    _undoes(over[i], b) for b in over if b is not over[i]) and mine[name] != {
                     k: _turns(over[j]).get(name, {}).get(k) for k in mine[name]}:
                 subject = _subject(over[i])
                 raise MechanismError(
@@ -2363,7 +2379,11 @@ def _fold_schemes(
             rule.rate_forward, rule.rate_reverse = rule.rate_reverse, rule.rate_forward
 
         def making_any(rule: pysb.Rule) -> bool:
-            return any(rule in claims(stmt, False) for stmt in over)
+            """Whether ``rule`` makes a row's claim with its subject; the last row's, without
+            where its subject is in no rule (folded away)."""
+            c = _subject(over[-1])
+            return any(rule in claims(stmt) for stmt in over) or rule in claims(
+                over[-1], False) and not any(drives(r, c) for r in rules if c is not None)
 
         for rule in [r for r in rules if r.is_reversible and not making_any(r)]:
             turn(rule)
@@ -2420,19 +2440,12 @@ def _fold_schemes(
                 r.name for r in own[k]}
             return [r for r in claims(over[k], False) if r.name not in theirs]
 
-        stepped = {r.name for k in range(end) for r in own[k]}
-
         def driving(k: int) -> list[pysb.Rule]:
-            """The rules row ``k``'s claim drives by: a folded row's, those reading what carries it
-            (its subject, or what it binds or converts on) and those making the claims of the rows
-            it drives."""
-            if k not in folded:
-                return making(k)
-            on = [c] if (c := _subject(over[k])) is not None else _converts_on(over[k], over)
-            return [r for r in rules if any(_mentions(r, _n(x.name)) for x in on)
-                    and r.name not in stepped] + [r for m in range(k + 1, end + 1)
-                                                  if links[(k, m)] and m not in folded
-                                                  for r in making(m)]
+            """The rules row ``k``'s claim drives by: a folded row's, those making the claims of the
+            rows it drives."""
+            return making(k) if k not in folded else [
+                r for m in range(k + 1, end + 1) if links[(k, m)] and m not in folded
+                for r in making(m)]
 
         for j, stmt in enumerate(over[:-1]):
             if j not in folded:
@@ -2457,8 +2470,8 @@ def _fold_schemes(
                 raise MechanismError(
                     f"binding {JOIN.join(key)!r}: no rule of the scheme makes row {key[j]!r}'s "
                     "claim, so it is folded into the reaction of the row joined last, but it "
-                    "drives no row after it, through an agent it changes or makes: write the step "
-                    "that makes it, or bind the row apart"
+                    "drives no row after it, through an agent it changes or makes: join the rows "
+                    "in the chain's order, write the step that makes it, or bind the row apart"
                 )
         last_names = {a.name for a in named_agents(over[-1])}
 
@@ -2520,9 +2533,7 @@ def _fold_schemes(
         # What takes part in the reaction is no input of it: a conversion step's catalyst and what
         # a step with one makes, and what the last row takes, makes or is driven by.
         taking = {(_subject(over[k]) or Agent("")).name for k in range(len(over))
-                  if k not in folded} | taken_last | {
-            a.name for k in range(end) if k not in folded and _subject(over[k]) is not None
-            for a, e in taken_and_made(over[k])[1] if e > 0}
+                  if k not in folded} | taken_last
         products = {a.name for a, effect in last_made if effect > 0} - taking
         if made := sorted({x.name for j in folded for x in (
             [_subject(over[j])] if isinstance(over[j], _CONTROL)
@@ -2534,7 +2545,10 @@ def _fold_schemes(
                 "products absent, so no rate shows the sign the chain gives it. Product inhibition "
                 "needs no row: write it on a step the product acts on, or bind the rows apart"
             )
-        taking |= {a.name for a, _ in last_made}
+        taking |= {a.name for a, _ in last_made} | {  # and what a step feeding on makes
+            a.name for k in range(end) if k not in folded and _subject(over[k]) is not None
+            and any(links[(k, m)] - {"input"} for m in range(k + 1, end + 1))
+            for a, e in taken_and_made(over[k])[1] if e > 0}
         # Each folded row leaves a trace (:func:`_traced`), carried by its subject, read or held,
         # or by what a row with no subject binds or converts on.
         catalysts = {_form(x) for k in range(end + 1)
@@ -2544,7 +2558,8 @@ def _fold_schemes(
             c = _subject(over[j])
             if c is not None and _form(c) in catalysts:
                 return False  # a written step's own catalyst, read as such
-            if any(links[(m, j)] - {"input"} for m in range(j) if m not in folded):
+            if any(links[(m, j)] - {"input"} and _link_way(over, m, j, "takes" if "takes" in links[
+                    (m, j)] else "catalyst") in (1, -1) for m in range(j) if m not in folded):
                 return True  # fed by a written step, whose product some rule reads (_refuse_step)
             if c is not None and c.name in taken_last:  # its read moves a rate, or it is bound
                 return bool(names := reads(c)) and any(
@@ -2752,10 +2767,10 @@ def _refuse_step(
             form = agent_pattern(model, want, partners=False)[0]
             # Each rule's every reading of the molecule, in the step's form or not.
             said = {r.name: [_count(pysb.ReactionPattern([cp]), form) > 0
-                             for cp in _mentions(r, _n(name))] for r in rules}
+                             for cp in _mentions(model, r, _n(name))] for r in rules}
             # A rule reading the step's subject but not what it makes goes round the step.
             around = [r.name for r in rules if subject is not None
-                      and subject.name not in names and _mentions(r, _n(subject.name))
+                      and subject.name not in names and _mentions(model, r, _n(subject.name))
                       and not any(said[r.name])]
             wrong = [r for r, v in said.items() if v and not all(v)] if name in names else []
             if around or wrong or name in names and not any(any(v) for v in said.values()):
@@ -2771,17 +2786,26 @@ def _refuse_step(
                 )
 
 
-def _mentions(rule: pysb.Rule, name: str, reverse: bool = False) -> list:
+def _mentions(model: pysb.Model, rule: pysb.Rule, name: str, reverse: bool = False) -> list:
     """Where ``rule`` names molecule ``name``: what it takes, and what its rate reads (run in
-    ``reverse``, what it makes and its reverse rate); a molecule written bound at the site it binds
-    ``name`` at names it too."""
+    ``reverse``, what it makes and its reverse rate); a molecule written bound at a site a rule of
+    ``model`` binds ``name`` at names it too."""
+    def bond(v) -> bool:
+        return v is ANY or isinstance(v, int) and not isinstance(v, bool)
+
+    sites = {(mp.monomer.name, s) for r in model.rules
+             for cp in (*r.reactant_pattern.complex_patterns, *r.product_pattern.complex_patterns)
+             if cp is not None for bonds in [{v for x in cp.monomer_patterns if x.monomer.name == name
+                                              for v in x.site_conditions.values() if bond(v)}]
+             for mp in cp.monomer_patterns if mp.monomer.name != name
+             for s, v in mp.site_conditions.items() if bond(v) and v in bonds}
     side, rate = (rule.product_pattern, rule.rate_reverse) if reverse else (
         rule.reactant_pattern, rule.rate_forward)
-    site = get_binding_site_name(Agent(name))
     return [cp for pattern in (side, *(o.reaction_pattern for o in _observables(rate)))
             for cp in pattern.complex_patterns if cp is not None and any(
-                mp.monomer.name == name or (v := mp.site_conditions.get(site)) is ANY
-                or isinstance(v, int) and not isinstance(v, bool) for mp in cp.monomer_patterns)]
+                mp.monomer.name == name or any((mp.monomer.name, s) in sites and bond(v)
+                                               for s, v in mp.site_conditions.items())
+                for mp in cp.monomer_patterns)]
 
 
 def _changed_monomers(rule: pysb.Rule) -> set[str]:

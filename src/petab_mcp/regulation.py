@@ -633,7 +633,7 @@ def _peeled(reactions, rates, intermediates, amounts, conserved, totals, solved:
 
 def _solved(equations, unknown, names: dict, absent: set) -> list | None:
     """The one solution of ``equations``, linear in ``unknown``, each cancelled; ``None`` where
-    there is none or many, or many with every one of ``absent`` at 0, each of ``names`` (a step's
+    there is none or many, or many with any one of ``absent`` at 0, each of ``names`` (a step's
     coefficient) read so: a step only a regulator drives stops, an enzyme it activates for good
     keeps whatever form it starts in, and J is the seed's. Fraction-free
     (:meth:`DomainMatrix.solve_den`): a fraction field's Gauss-Jordan (:func:`sympy.linsolve`)
@@ -644,9 +644,10 @@ def _solved(equations, unknown, names: dict, absent: set) -> list | None:
     from .mechanisms import _vanishes
 
     a, b = sympy.linear_eq_to_matrix(equations, unknown)
-    stopped = {c: 0 for c, e in names.items() if _vanishes(e.xreplace(dict.fromkeys(absent, 0)))}
-    if stopped and DomainMatrix.from_Matrix(a.xreplace(stopped)).rank() < len(unknown):
-        return None
+    for gone in absent:
+        stopped = {c: 0 for c, e in names.items() if _vanishes(e.xreplace({gone: 0}))}
+        if stopped and DomainMatrix.from_Matrix(a.xreplace(stopped)).rank() < len(unknown):
+            return None
     m = DomainMatrix.from_Matrix(a.row_join(b))
     try:
         num, den = m[:, :-1].solve_den(m[:, -1:])
@@ -1135,7 +1136,9 @@ def _reaction_of(stmt, emission, stmts: dict, chain: bool = False):
     # What a step with a subject makes is the chain's own, solved, though it composes into nothing
     # (MEK a folded row reads, RAF's step making it).
     made = [a for i, p in enumerate(emission.joint[:-1]) if p not in emission.folded
-            and _subject(over[i]) is not None for a, e in taken_and_made(over[i])[1] if e > 0]
+            and _subject(over[i]) is not None and any(
+                links[(i, k)] - {"input"} for k in range(i + 1, len(over)))
+            for a, e in taken_and_made(over[i])[1] if e > 0]
     if not written and not made:
         return reaction
     takes, makes = (list(x) for x in taken_and_made(reaction))
@@ -1145,8 +1148,8 @@ def _reaction_of(stmt, emission, stmts: dict, chain: bool = False):
         for after in (a for a, e in given if e > 0):
             # One molecule holds one activity: a step on another type acts beside (RAS's GTP).
             ats = [i for i, t in enumerate(takes) if t.name == after.name and _compatible(
-                t, after, set()) and {f for f in _facets(t) if f[0] == "activity"} <= set(
-                _facets(after))]
+                t, after, set()) and len({f[1] for x in (t, after) for f in _facets(x)
+                                          if f[0] == "activity"}) < 2]
             before = next((x for x in taken if x.name == after.name), None)
             for at in reversed(ats):  # each copy it makes (both partners of a homodimer)
                 through.append(takes[at])  # what a step hands on is the chain's own, solved
@@ -1181,13 +1184,14 @@ def _direct(model, emission, stmts: dict, molecules: dict, steps: dict, prefix: 
         claimed = {row for row, (effects, _) in claims.items() if _runs(rx, effects)}
         for rule, back in zip(rx["rule"], rx["reverse"]):  # its rule naming the row's subject
             runs[rule] |= {row for row in claimed if (c := claims[row][1]) is None or _mentions(
-                model.rules[rule], _n(c.name), back)} or claimed  # else every row it runs
+                model, model.rules[rule], _n(c.name), back)} or claimed  # else every row it runs
     out, complete = [], True
     for k, row in enumerate(emission.joint):
         way = 1 if k == len(over) - 1 else sign(k)
         if row in emission.folded or not way:
             continue
-        own = [rule for rule in emission.rules if not runs[rule] or row in runs[rule]]
+        own = [rule for rule in emission.rules if row in runs[rule] or not runs[rule] and any(
+            _mentions(model, model.rules[rule], _n(a.name)) for a in rows[row].real_agent_list())]
         mine = [s for s in steps if s.split("_")[1] == str(k)]  # another step's, only where read
         try:
             out.append((net_rate(model, own, rows[row], molecules, present=mine), way, row))
@@ -1284,11 +1288,12 @@ def _steps(model: pysb.Model, emission, stmts: dict) -> dict[str, tuple]:
             over[k], Complex) else []
         for n, c in enumerate(drivers):
             ways = {_runs(rx, turned) for rx in reactions if any(  # a rule naming it, any form
-                _mentions(model.rules[r], _n(c.name), back) for r, back in zip(rx["rule"], rx["reverse"]))}
+                _mentions(model, model.rules[r], _n(c.name), back)
+                for r, back in zip(rx["rule"], rx["reverse"]))}
             want = None if "input" in links[(k, len(key) - 1)] and {1, -1} <= ways else sign(k)
             out[f"step_{k}" + (f"_{n}" if n else "")] = (c, want, f"by row {key[k]!r}, {c.name} "
                 + (f"{'raises' if want > 0 else 'lowers'} the reaction of row {key[-1]!r}"
-                   if want else f"drives the reaction of row {key[-1]!r} no one way"))
+                   if want else f"is given no one way on the reaction of row {key[-1]!r}"))
     return out
 
 
