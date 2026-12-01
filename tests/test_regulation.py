@@ -2369,10 +2369,11 @@ def _joint(rows, scheme, parameters) -> tuple:
         ]],
     # a_chain_is_refused_where_round_four_found_it_unfaithful
     *[(rows, definitions, MechanismError, match) for rows,definitions,match in [
-            # A composed step's product drives no row of its own: it is formed nowhere.
+            # A composed step's product drives no row of its own: it is formed nowhere, so the
+            # row it drives leaves no trace.
             ([(("r1: G6P becomes F6P", "r2: F6P activates PFK", "r3: F6P -> FBP by PFK"), "fold")],
              [_rate_of("Conversion", "k", "k")],
-             r"'r2' is driven by what a step composed into the reaction makes"),
+             r"row 'r2' folds into the rate of row 'r3' with nothing carrying its effect"),
             # A rate reading what the chain composes away reads nothing.
             ([(("r1: A -> B{-pS1}", "r2: B is phosphorylated at S1"), "fold")],
              [_rate_of("Phosphorylation", "k*obj_to_0_0", "k", based_on="basal")],
@@ -2527,7 +2528,13 @@ def _joint(rows, scheme, parameters) -> tuple:
     ([(("b: TF increases FOS", "c: FOS phosphorylates S at S1"), "joint")],
      [_joint_scheme("Phosphorylation", "subj_0() >> subj_0() + obj_0() @ ks\nobj_0() >> None @ kd\n"
                     "sub_1(mod_1='off') >> sub_1(mod_1='on') @ k1", "ks", "kd", "k1")], MechanismError,
-     r"no rule of the scheme changes what row 'c' claims with FOS in it"),
+     r"no rule making row 'c''s claim \(b_c_r2\) takes `FOS`"),
+    # round sixteen: FOS only on the way back; TF "raised" the phosphorylation it lowers.
+    ([(("b: TF increases FOS", "c: FOS phosphorylates S at S1"), "joint")],
+     [_joint_scheme("Phosphorylation", "subj_0() >> subj_0() + obj_0() @ ks\nobj_0() >> None @ kd\n"
+                    "sub_1(mod_1='off') >> sub_1(mod_1='on') @ kq\nenz_1() + sub_1(mod_1='on') >> "
+                    "enz_1() + sub_1(mod_1='off') @ kp", "ks", "kd", "kq", "kp")], MechanismError,
+     r"no rule making row 'c''s claim \(b_c_r2\) takes `FOS`"),
 ])
 def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definitions, error, match):
     with pytest.raises(error, match=match):
@@ -3034,6 +3041,48 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
              _rate_of("Phosphorylation", "k/(1+members_0_0/K)", "k", "K"),
              {"modulated_by": ["TRAMETINIB"]}, {"modulated_by_0": "inhibited_by"}, {}),
         ]],
+    # round sixteen
+    *[(rows, [definition], {"implied": implied, "derived": derived})
+      for rows, definition, implied, derived in [
+            # A `|` line written product-first still makes the last row's claim with its subject.
+            ([(("x: D inhibits E3", "p: E3 decreases X"), "joint")], _joint_scheme(
+                "DecreaseAmount", "None | obj_1() @ ks, kd*amount(subj_1)/(1+amount(subj_0))", "ks",
+                "kd"), {"inhibited_by": ["D"]}, {}),
+            # A link driving no way is no way of its row: EGF drives SHC's phosphorylation through
+            # the receptor's autophosphorylation, though that row writes EGFR unbound to EGF.
+            ([(("b: EGF binds EGFR", "t: EGFR{!EGF} autophosphorylates at Y1068",
+                "p: EGFR{pY1068} phosphorylates SHC at Y317"), "fold")],
+             _rate_of("Phosphorylation", "k*members_0_0/(K+members_0_0)", "k", "K"),
+             {"activated_by": ["EGF"]}, {}),
+            # A bond to its own name is a homodimer's, not the binding of EGF.
+            ([(("b: EGF binds EGFR", "p: EGFR{!EGFR} phosphorylates SHC at Y317"), "fold")],
+             _rate_of("Phosphorylation", "k*members_0_0", "k"),
+             {"modulated_by": ["EGF"]}, {"modulated_by_0": "activated_by"}),
+            # The substrate's synthesis makes no form on the degradation's way: NUTLIN is read on
+            # the ubiquitination, P53 held unmodified.
+            ([(("x: NUTLIN inhibits MDM2", "d: MDM2 decreases P53"), "joint")], _joint_scheme(
+                "DecreaseAmount", "obj_1(ub='n') >> obj_1(ub='y') @ ku*amount(subj_1)/(1+amount("
+                "subj_0))\nobj_1(ub='y') >> None @ kd\nNone >> obj_1() @ ks", "ku", "kd", "ks"),
+             {"inhibited_by": ["NUTLIN"]}, {}),
+            # An autophosphorylating step's substrate degraded on a branch: two reactions.
+            ([(("x: D inhibits PX", "a: PX autophosphorylates at S1",
+                "b: PX{pS1} autophosphorylates at S2", "d: PX{pS1, pS2} is degraded"), "joint")],
+             _joint_scheme("DecreaseAmount", "enz_1(S1='u') >> enz_1(S1='p') @ ka/(1+amount(subj_0))"
+                           "\nenz_2(S1='p', S2='u') >> enz_2(S1='p', S2='p') @ kb\nobj_3() >> None "
+                           "@ kd\nenz_1(S1='p', S2='u') >> None @ kx", "ka", "kb", "kd", "kx"),
+             {"inhibited_by": ["D"]}, {"inhibited_by_0": "modulated_by"}),
+            # An input of a row turning two molecules, one spent on the other, drives it both ways.
+            ([(("x: X activates K", "r: K{activity:on} + C{activity:off} -> K{activity:off} + "
+                "C{activity:on}"), "fold"), ("z: L activates K", "indra_default")],
+             _rate_of("Conversion", "k*(1+subj_0)", "k", based_on="mass_action"),
+             {"modulated_by": ["X"]}, {"modulated_by_0": "activated_by"}),
+        ]],
+    # round sixteen: a step's subject catalysing its own claim back too: J, its products absent,
+    # sees the forward half alone, and X lowers inactive E as it rises.
+    ([(("x: X inhibits E", "a: L inhibits E"), "joint")], [_joint_scheme(
+        "Inhibition", "subj_0() + obj_0(activity='active') | subj_0() + obj_0(activity='inactive') "
+        "@ kx, kxr\nsubj_1() + obj_1(activity='active') >> subj_1() + obj_1(activity='inactive') @ "
+        "kl", "kx", "kxr", "kl")], {"ways": {"X": None}}),
 ])
 def test_a_chain_builds_as_a_fuzz_round_found_it_should(rows, definitions, expect):
     """Its last row records the inputs ``implied``, the kinds ``derived`` and the readings' ``ways``
@@ -3050,8 +3099,9 @@ def test_a_chain_builds_as_a_fuzz_round_found_it_should(rows, definitions, expec
 
 def test_a_step_driving_the_reaction_both_ways_commits():
     """Round fifteen: a step subject recorded with no way (both ways along the chain) crashed the
-    commit's reversal check, which negated its missing sign."""
-    from petab_mcp.operations import refuse_reversed_chains
+    commit's reversal check, which negated its missing sign. Round sixteen: its warning said the net
+    rate, never read for it, could not be shown to move."""
+    from petab_mcp.operations import refuse_reversed_chains, regulator_warning
 
     rows = [(("a: K phosphorylates M at S1", "b: M{pS1} inhibits E",
               "p: E phosphorylates M{pS1} at T2"), "joint")]
@@ -3061,3 +3111,5 @@ def test_a_step_driving_the_reaction_both_ways_commits():
     signed, failed, _ = regulation.resign(record, _Problem([_parameter("x", 1e-3, 1.0)]))
     assert failed == []
     refuse_reversed_chains(signed)
+    assert "drives the reaction of row 'p' no one way, so that is not checked" in (
+        regulator_warning(record, None))

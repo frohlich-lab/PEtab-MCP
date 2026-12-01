@@ -1639,12 +1639,13 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
     def unshown_of(row: dict) -> dict[str, None]:
         """What ``row``'s chain readings whose sign cannot be shown say, each once."""
         return dict.fromkeys(
-            f"`{row['prefix']}`: {reading['says']}, but " + (
+            f"`{row['prefix']}`: {reading['says']}" + (reading.get("want") and ", but " + (
                 f"the chain has no one net rate to show it on ({reading['none']})"
                 if reading.get("none") else "the chain's net rate does not move with it, and no "
                 "row's own shows which way it moves" if reading.get("nil") else
+                "its row ran out of time to show which way it moves" if reading.get("late") else
                 f"{regulation.rate_of(reading)} cannot be shown to move one way as "
-                f"{reading['agent']} rises") + ", so that is not checked"
+                f"{reading['agent']} rises") or "") + ", so that is not checked"
             for reading in ((row.get("emission") or {}).get("rate") or {}).get("coefficients") or ()
             if not reading.get("way"))
 

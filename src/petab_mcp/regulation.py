@@ -175,12 +175,13 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
     products = {i for i, e in effects.items() if e > 0} | {
         i for i in made - used if not apart(i)}
     # A reactant a step back makes again (`obj_to >> obj_from`) is still the statement's; of the
-    # forms an agent written without states matches, those the row makes are on the way (`S` of
-    # "E3 decreases S", ubiquitinated before it is degraded).
+    # forms an agent written without states matches, those the row makes from another are on the
+    # way (`S` of "E3 decreases S", ubiquitinated before it is degraded), not those it synthesises.
     stated = set()
     for agent in _reactants(stmt):
         found = lumped(_containing(model, [agent], alone=True))
-        stated |= found - made if len(found) > 1 and found - made else found
+        onward = {i for rx in reactions if set(rx["reactants"]) & found for i in rx["products"]}
+        stated |= found - onward if len(found) > 1 and found - onward else found
     # Else what the reactions use and never make, however their lines are written, but a form of
     # a molecule the reaction holds without taking it (MEK, as RAF first finds it): solved.
     held_only = roles - {_n(a.name) for a in _reactants(stmt)}
@@ -371,9 +372,9 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
         raise MechanismError("its net rate is not finite with its products absent")
     groups = [sorted(lump), sorted((stated - removed_lump) & set(net))]
     groups += [[i] for i in sorted(moving - lump - stated)]
-    # A removal's rule taking intermediates on the chain's way to nothing (a branch degraded; not a
-    # step's catalyst turning over) changes no species J lumps: its flux is a group of its own.
-    way = roles - {_n(c.name) for c in steps.values()}
+    # A removal's rule taking intermediates of the reaction's own agents to nothing (a branch
+    # degraded; not a step's catalyst turning over) changes no species J lumps: a group of its own.
+    way = {_n(agent.name) for agent in stmt.real_agent_list()}
     sinks: dict[tuple, list[int]] = {}
     for k, rx in enumerate(reactions):
         if sign < 0 and all(rx["products"].count(i) <= rx["reactants"].count(i) for i in involved
@@ -962,7 +963,7 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
             kind: [Agent._from_json(a) for a in given] for kind, given in emission.implied.items()
         }
         positions = [f"{kind}_{i}" for kind, agents in stated.items() for i in range(len(agents))]
-        steps = _steps(emission, stmts)
+        steps = _steps(model, emission, stmts)
         if not positions and not steps:
             out.append(emission)
             continue
@@ -1238,8 +1239,8 @@ def _signed(rate: NetRate | None, none: str | None, direct, s: str, agent, want:
     where that moves, else, shown nil, by its direct effect on each row's own (``direct``,
     :func:`_direct`), each reading kept for :func:`resign`. Refused where one moves against the
     chain's ``want``; its own step's net rate reads it, the scheme's claims seeing to that. With
-    no net rate (``none``, why), driving the reaction both ways (no ``want``), or past the row's
-    ``deadline``, nothing is claimed, and the reading kept says so."""
+    no net rate (``none``, why), driving the reaction no one way (no ``want``), or past the row's
+    ``deadline`` (``late``), nothing is claimed, and the reading kept says so."""
     reading = {"want": want, "binding": JOIN.join(emission.joint), "says": says, "rule": None,
                "agent": agent.name}
     if rate is None or not want:
@@ -1248,7 +1249,7 @@ def _signed(rate: NetRate | None, none: str | None, direct, s: str, agent, want:
 
     def read(on: NetRate, way: int, row: str | None) -> dict:
         late = monotonic() >= deadline  # past the row's time: no sign, nor a rate to sign again
-        return reading | {"want": want * way, "row": row, "drives": way} | ({"way": None} if late else {
+        return reading | {"want": want * way, "row": row, "drives": way} | ({"way": None, "late": True} if late else {
             "rate": stored(on), "way": _coefficient(*_timed(on, times), prefix, want * way)})
 
     found = [read(replace(rate, regulators={"c": rate.regulators[s]}), 1, None)] if (
@@ -1263,10 +1264,11 @@ def _signed(rate: NetRate | None, none: str | None, direct, s: str, agent, want:
         [r for r in found if r["way"] != 0] or [reading | {"way": None, "nil": True}])  # warned
 
 
-def _steps(emission, stmts: dict) -> dict[str, tuple]:
+def _steps(model: pysb.Model, emission, stmts: dict) -> dict[str, tuple]:
     """For a joint scheme's row joined last, each written step's subject, by a position of its
-    own: the agent, the sign the chain drives the last row's reaction with it, and the words of a
-    refusal (:func:`against`)."""
+    own: the agent, the sign the chain drives the last row's reaction with it, none where it
+    catalyses its own row's claim back out of the last row's product (which J holds absent), and
+    the words of a refusal (:func:`against`)."""
     from .constraints import _subject
     from .mechanisms import _chain_links, _converts_on, _signs
     from .statements import taken_and_made
@@ -1278,16 +1280,22 @@ def _steps(emission, stmts: dict) -> dict[str, tuple]:
     links, reached = _chain_links(over)
     sign = _signs(over, links, reached)
     taken = {a.name for a in taken_and_made(over[-1])[0]}
+    reactions = [rx for rx in model.reactions if set(rx["rule"]) & set(emission.rules)]
+    made = {i for i, e in _claim(model, over[-1]).items() if e > 0}
     out = {}
     for k in (k for k in range(len(key) - 1) if key[k] not in emission.folded and k in reached):
         drivers = [c] if (c := _subject(over[k])) else [  # a binding's partners
             a for a in _converts_on(over[k], over) if a.name not in taken] if isinstance(
             over[k], Complex) else []
+        back = _claim(model, over[k])
         for n, c in enumerate(drivers):
-            want = sign(k)
+            mine = _containing(model, [c])
+            want = None if any(_runs(rx, back) < 0 and made & set(rx["reactants"]) and any(
+                i in rx["reactants"] and i in rx["products"] for i in mine)
+                for rx in reactions) else sign(k)
             out[f"step_{k}" + (f"_{n}" if n else "")] = (c, want, f"by row {key[k]!r}, {c.name} "
                 + (f"{'raises' if want > 0 else 'lowers'} the reaction of row {key[-1]!r}"
-                   if want else f"drives the reaction of row {key[-1]!r} both ways"))
+                   if want else f"drives the reaction of row {key[-1]!r} no one way"))
     return out
 
 

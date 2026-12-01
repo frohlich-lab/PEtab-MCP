@@ -1247,23 +1247,23 @@
   "verdict": "refused"
  },
  "sweep_55max/case24/p21turn3": {
-  "kind": "build",
+  "kind": "unseen",
   "verdict": "refused"
  },
  "sweep_55max/case25/p21turn4": {
-  "kind": "build",
+  "kind": "unseen",
   "verdict": "refused"
  },
  "sweep_55max/case26/p21turn5": {
-  "kind": "build",
+  "kind": "unseen",
   "verdict": "refused"
  },
  "sweep_55max/case27/homeo1b": {
-  "kind": "build",
+  "kind": "unseen",
   "verdict": "refused"
  },
  "sweep_55max/case28/p21turn6": {
-  "kind": "build",
+  "kind": "unseen",
   "verdict": "refused"
  },
  "sweep_55max/case29/gexpr": {
@@ -1377,15 +1377,15 @@
   "verdict": "refused"
  },
  "sweep_55max/case7/homeo1": {
-  "kind": "build",
+  "kind": "unseen",
   "verdict": "refused"
  },
  "sweep_55max/case8/homeo2q": {
-  "kind": "build",
+  "kind": "unseen",
   "verdict": "refused"
  },
  "sweep_55max/case9/protturn": {
-  "kind": "build",
+  "kind": "unseen",
   "verdict": "refused"
  },
  "sweep_55max/multi0/h4_ac_coop_5": {
