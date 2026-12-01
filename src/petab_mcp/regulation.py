@@ -264,7 +264,18 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
         at = [k for k, c in enumerate(vector) if c]
         if len(at) == 1 and not any(within.row(at[0])):
             fixed[amounts[intermediates[at[0]]]] = total / vector[at[0]]
-    absent = set(regulator_amounts.values())
+    regulated = {
+        stated: tuple(
+            regulator_amounts[i]
+            for i in sorted({i for o in observables for i in lumped(o.species)} - own)
+        )
+        for stated, observables in read.items()
+    }
+    for s, found in binding.items():
+        regulated[s] = tuple(dict.fromkeys(
+            regulated.get(s, ()) + tuple(regulator_amounts[i] for i in sorted(found))
+        ))
+    absent = [set(found) for found in regulated.values()]  # each regulator, every form of it
     if any(_meets(rx, rate.xreplace(fixed), {amounts[i]: i for i in intermediates
                                               if amounts[i] not in fixed})
            for rx, rate in zip(reactions, rates)):
@@ -319,17 +330,6 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
     stated = stated | (lumped(_containing(model, _reactants(stmt))) & set(net) - made_lump)
     made_now = sorted(made_lump & moving) or [i for i in sorted(products) if i in moving]
     removed = sorted(removed_lump & moving)
-    regulated = {
-        stated: tuple(
-            regulator_amounts[i]
-            for i in sorted({i for o in observables for i in lumped(o.species)} - own)
-        )
-        for stated, observables in read.items()
-    }
-    for s, found in binding.items():
-        regulated[s] = tuple(dict.fromkeys(
-            regulated.get(s, ()) + tuple(regulator_amounts[i] for i in sorted(found))
-        ))
     for s, agent in steps.items():  # every form of its molecule, as it is conserved
         pattern = pysb.ComplexPattern(agent_pattern(
             model, Agent(agent.name, mutations=agent.mutations)), None)
@@ -633,7 +633,7 @@ def _peeled(reactions, rates, intermediates, amounts, conserved, totals, solved:
 
 def _solved(equations, unknown, names: dict, absent: set) -> list | None:
     """The one solution of ``equations``, linear in ``unknown``, each cancelled; ``None`` where
-    there is none or many, or many with any one of ``absent`` at 0, each of ``names`` (a step's
+    there is none or many, or many with any one of ``absent`` at 0 (a regulator's forms), each of ``names`` (a step's
     coefficient) read so: a step only a regulator drives stops, an enzyme it activates for good
     keeps whatever form it starts in, and J is the seed's. Fraction-free
     (:meth:`DomainMatrix.solve_den`): a fraction field's Gauss-Jordan (:func:`sympy.linsolve`)
@@ -645,7 +645,7 @@ def _solved(equations, unknown, names: dict, absent: set) -> list | None:
 
     a, b = sympy.linear_eq_to_matrix(equations, unknown)
     for gone in absent:
-        stopped = {c: 0 for c, e in names.items() if _vanishes(e.xreplace({gone: 0}))}
+        stopped = {c: 0 for c, e in names.items() if _vanishes(e.xreplace(dict.fromkeys(gone, 0)))}
         if stopped and DomainMatrix.from_Matrix(a.xreplace(stopped)).rank() < len(unknown):
             return None
     m = DomainMatrix.from_Matrix(a.row_join(b))
@@ -1172,7 +1172,7 @@ def _direct(model, emission, stmts: dict, molecules: dict, steps: dict, prefix: 
     total effect on the chain is shown nil (E3 or a drug on it, after a step nothing undoes,
     which fixes the chain's flux). And whether every row's net rate was read."""
     from .constraints import _subject
-    from .mechanisms import _chain_links, _mentions
+    from .mechanisms import _chain_links, _drives, _mentions
 
     over = tuple(stmts[p] for p in emission.joint)
     sign = _chain_links(over)[2]
@@ -1191,7 +1191,7 @@ def _direct(model, emission, stmts: dict, molecules: dict, steps: dict, prefix: 
         if row in emission.folded or not way:
             continue
         own = [rule for rule in emission.rules if row in runs[rule] or not runs[rule] and any(
-            _mentions(model, model.rules[rule], _n(a.name)) for a in rows[row].real_agent_list())]
+            _drives(model, model.rules[rule], a) for a in rows[row].real_agent_list())]
         mine = [s for s in steps if s.split("_")[1] == str(k)]  # another step's, only where read
         try:
             out.append((net_rate(model, own, rows[row], molecules, present=mine), way, row))

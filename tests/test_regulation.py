@@ -2530,6 +2530,13 @@ def _joint(rows, scheme, parameters) -> tuple:
                     "sub_1(mod_1='off') >> sub_1(mod_1='on') @ kq\nenz_1() + sub_1(mod_1='on') >> "
                     "enz_1() + sub_1(mod_1='off') @ kp", "ks", "kd", "kq", "kp")], MechanismError,
      r"no rule making row 'c''s claim \(b_c_r2\) takes `FOS`"),
+    # round twenty-one: a step feeding a folded row's object carries no subject of it: L read
+    # nowhere.
+    ([(("m: K phosphorylates E at S1", "x: L activates E{pS1}", "p: E{activity:on} phosphorylates "
+        "S at S1"), "joint")], [_joint_scheme(
+        "Phosphorylation", _STEP_BACK_0 + "E(S1='p') + sub_2(mod_2='off') >> E(S1='p') + sub_2("
+        "mod_2='on') @ kc\nsub_2(mod_2='on') >> sub_2(mod_2='off') @ ke", "ka", "kd", "kc", "ke")],
+     MechanismError, r"the scheme reads L nowhere"),
     # round twenty: a folded MEK read only on RSK's way back is no trace of RAF's step.
     ([(("r1: RAF phosphorylates MEK at S218", "r2: MEK{pS218} phosphorylates ERK at T185",
         "r3: ERK phosphorylates RSK at S380"), "joint")], [_joint_scheme(
@@ -3036,12 +3043,13 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
                 "Phosphorylation", f"{_STEP_0}\nsub_0(mod_0='on') >> sub_0(mod_0='off') @ kd\nenz_2() + "
                 "sub_2(mod_2='off') >> enz_2() + sub_2(mod_2='on') @ kc/(1+amount(subj_1))",
                 "ka", "kd", "kc"), {}, {}, {"M": -1, "K": None}),
-            # A phosphatase putting back the last row's change acts beside it: nothing undone.
+            # A phosphatase putting back the last row's change acts beside it: nothing undone, and
+            # it is signed the other way (round twenty-one), on its own row's net rate.
             ([(("x: D inhibits RAF", "y: PP2A dephosphorylates MEK at S218",
                 "p: RAF phosphorylates MEK at S218"), "joint")], _joint_scheme(
                 "Phosphorylation", "enz_1() + sub_1(mod_1='on') >> enz_1() + sub_1(mod_1='off') @ "
                 "kp\nenz_2() + sub_2(mod_2='off') >> enz_2() + sub_2(mod_2='on') @ kc/(1+amount(subj_0))",
-                "kp", "kc"), {"inhibited_by": ["D"]}, {}, {}),
+                "kp", "kc"), {"inhibited_by": ["D"]}, {}, {"PP2A": 1}),
         ]],
     # round fifteen
     *[(rows, [definition], {"implied": implied, "derived": derived, "ways": ways})
@@ -3211,6 +3219,47 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
         "enz_1() + sub_1(mod_1='on') | enz_1() + sub_1(mod_1='off') @ kbw, ka\nenz_2() + sub_2("
         "mod_2='off') >> enz_2() + sub_2(mod_2='on') @ kc\nsub_2(mod_2='on') >> sub_2(mod_2='off')"
         " @ ke", "kp", "ka", "kbw", "kc", "ke")], {"ways": {"PP2A": -1, "RAF": 1}}),
+    # round twenty-one: a phosphatase undoing a removal chain's step acts beside it, signed the
+    # other way, the substrate written at the site or plain; on the rate path, an input.
+    *[(rows, [definition], {"ways": ways}) for rows, definition, ways in [
+        ([(("k: K phosphorylates S at S1", "p: P dephosphorylates S at S1", "d: S{pS1} is degraded"),
+           "joint")], _joint_scheme(
+            "DecreaseAmount", "enz_0() + sub_0(mod_0='off') >> enz_0() + sub_0(mod_0='on') @ kk\n"
+            "enz_1() + sub_1(mod_1='on') >> enz_1() + sub_1(mod_1='off') @ kp\nobj_2() >> None @ kd"
+            "\nNone >> sub_0() @ ks", "kk", "kp", "kd", "ks"), {"K": 1, "P": -1}),
+        ([(("k: K phosphorylates S at S1", "p: P dephosphorylates S at S1",
+            "u: U ubiquitinates S{pS1} at K48", "d: S{ubK48} is degraded"), "joint")], _joint_scheme(
+            "DecreaseAmount", "enz_0() + sub_0(mod_0='off') >> enz_0() + sub_0(mod_0='on') @ kk\n"
+            "enz_1() + sub_1(mod_1='on') >> enz_1() + sub_1(mod_1='off') @ kp\nenz_2() + sub_2(mod_2="
+            "'off') >> enz_2() + sub_2(mod_2='on') @ ku\nobj_3() >> None @ kd\nNone >> sub_0() @ ks",
+            "kk", "kp", "ku", "kd", "ks"), {"K": 1, "P": -1, "U": 1})]],
+    ([(("k: K phosphorylates S at S1", "p: P dephosphorylates S at S1", "d: S{pS1} is degraded"),
+       "fold")], [_rate_of("DecreaseAmount", "k/(1+enz_1)", "k")],
+     {"implied": {"activated_by": ["K"], "inhibited_by": ["P"]}}),
+    # round twenty-one: two folded rows after a step: MEK drives through ERK's folded row on.
+    ([(("r1: RAF phosphorylates MEK at S218", "r2: MEK{pS218} phosphorylates ERK at T185",
+        "r3: ERK{pT185} phosphorylates RSK at S380", "r4: RSK{pS380} phosphorylates S at S1"),
+       "joint")], [_joint_scheme(
+        "Phosphorylation", _STEP_BACK_0 + "sub_3(mod_3='off') >> sub_3(mod_3='on') @ kc*amount("
+        "MEK(S218='p'))\nsub_3(mod_3='on') >> sub_3(mod_3='off') @ ke", "ka", "kd", "kc", "ke")],
+     {"ways": {"RAF": 1}}),
+    # round twenty-one: a control step before a step giving its object back feeds it only in a
+    # state it turns: X activating TF before K phosphorylates it, as after.
+    ([(("x: X activates TF", "k: K phosphorylates TF at S1",
+        "a: TF{pS1} moves from cytoplasm to nucleus"), "joint")], [_joint_scheme(
+        "Translocation", "subj_0() + obj_0(activity='inactive') >> subj_0() + obj_0(activity="
+        "'active') @ kx\nobj_0(activity='active') >> obj_0(activity='inactive') @ kxd\nenz_1() + "
+        "sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on') @ kk\nsub_1(mod_1='on') >> sub_1(mod_1="
+        "'off') @ kkd\nagent_2(S1='p', activity='active', loc='cytoplasm') >> agent_2(S1='p', "
+        "activity='active', loc='nucleus') @ km\nagent_2(loc='nucleus') >> agent_2(loc='cytoplasm') "
+        "@ kb", "kx", "kxd", "kk", "kkd", "km", "kb")], {"ways": {"K": 1, "X": 1}}),
+    # round twenty-one: another form of a step's subject is another input (K inactive).
+    ([(("a: K{kinase:on} phosphorylates D at S1", "m: D{pS1} activates E",
+        "x: K{kinase:off} inhibits E", "p: E phosphorylates S at S1"), "joint"),
+      ("l: L activates K as kinase", "indra_default")], [_joint_scheme(
+        "Phosphorylation", _STEP_BACK_0 + "enz_3() + sub_3(mod_3='off') >> enz_3() + sub_3(mod_3="
+        "'on') @ kc*amount(subj_1)/(1+amount(subj_2))\nsub_3(mod_3='on') >> sub_3(mod_3='off') @ "
+        "ke", "ka", "kd", "kc", "ke")], {"implied": {"inhibited_by": ["K"]}}),
     # round twenty: a step feeding no later row makes no input the chain's own: D stays signed.
     ([(("y: D inhibits E", "a: K phosphorylates D at S1", "p: E phosphorylates S at S1"),
        "joint")], [_joint_scheme(
