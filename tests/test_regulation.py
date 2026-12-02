@@ -2536,6 +2536,27 @@ def _joint(rows, scheme, parameters) -> tuple:
                     "sub_1(mod_1='off') >> sub_1(mod_1='on') @ kq\nenz_1() + sub_1(mod_1='on') >> "
                     "enz_1() + sub_1(mod_1='off') @ kp", "ks", "kd", "kq", "kp")], MechanismError,
      r"no rule making row 'c''s claim \(b_c_r2\) takes `FOS`"),
+    # round twenty-three: a folded tier's input read only past the row it drives (RAF on RSK, ERK
+    # phosphorylated constitutively) bypasses that row.
+    ([(("a: RAF phosphorylates MEK at S218", "b: MEK{pS218} phosphorylates ERK at T185",
+        "c: ERK{pT185} phosphorylates RSK at S380"), "joint")], [_joint_scheme(
+        "Phosphorylation", "sub_1(mod_1='off') >> sub_1(mod_1='on') @ kb\nsub_1(mod_1='on') >> sub_1("
+        "mod_1='off') @ kd\nenz_2() + sub_2(mod_2='off') >> enz_2() + sub_2(mod_2='on') @ kc*amount("
+        "enz_0)\nsub_2(mod_2='on') >> sub_2(mod_2='off') @ ke", "kb", "kd", "kc", "ke")],
+     MechanismError, r"the scheme reads RAF nowhere"),
+    # round twenty-three: the complex a binding makes, fed back to its own formation.
+    ([(("x: E{!S} inhibits E", "b: E binds S"), "fold")],
+     [_rate_of("Complex", "kf*(1+subj_0)", "kf", based_on="assembly")], MechanismError,
+     r"E\{!S\}, which row 'b' makes, drives its reaction"),
+    # round twenty-three: a folded row on a step's catalyst another folded row turns is still the
+    # step's catalyst: refused, not dropped.
+    ([(("h: L activates K", "a: K phosphorylates D at S1", "m: D{pS1} activates E",
+        "j: K inhibits E", "p: E phosphorylates S at S1"), "joint")], [_joint_scheme(
+        "Phosphorylation", "enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on') @ ka*amount("
+        "subj_0)\nsub_1(mod_1='on') >> sub_1(mod_1='off') @ kd\nenz_4() + sub_4(mod_4='off') >> "
+        "enz_4() + sub_4(mod_4='on') @ kc*amount(subj_2)*amount(subj_3)\nsub_4(mod_4='on') >> sub_4("
+        "mod_4='off') @ ke", "ka", "kd", "kc", "ke")], MechanismError,
+     r"its subject K is the catalyst of a step the scheme writes"),
     # round twenty-two: a row driving a phosphatase that undoes the last row is reached through
     # it: OKA read raising the phosphatase it inhibits is refused.
     ([_OKA_PP2A], [_joint_scheme(
@@ -3274,6 +3295,28 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
         "'off') @ kkd\nagent_2(S1='p', activity='active', loc='cytoplasm') >> agent_2(S1='p', "
         "activity='active', loc='nucleus') @ km\nagent_2(loc='nucleus') >> agent_2(loc='cytoplasm') "
         "@ kb", "kx", "kxd", "kk", "kkd", "km", "kb")], {"ways": {"K": 1, "X": 1}}),
+    # round twenty-three: a folded row on what an autophosphorylation makes is carried by it.
+    ([(("a: K autophosphorylates at S5", "x: K{pS5} activates E", "p: E phosphorylates S at S1"),
+       "joint")], [_joint_scheme(
+        "Phosphorylation", "enz_0(S5='u') >> enz_0(S5='p') @ ka\nenz_0(S5='p') >> enz_0(S5='u') @ kd"
+        "\nenz_2() + sub_2(mod_2='off') >> enz_2() + sub_2(mod_2='on') @ kc*amount(subj_1)\nsub_2("
+        "mod_2='on') >> sub_2(mod_2='off') @ ke", "ka", "kd", "kc", "ke")], {"ways": {"K": 1}}),
+    # round twenty-three: a folded phosphatase is a way back on the scheme path too: DUSP6 read
+    # on MEK's step; PP2A read on RAF's, beside RAF's catalyst-making step.
+    ([(("d: DUSP6 dephosphorylates ERK at T185", "m: MEK phosphorylates ERK at T185"), "joint")],
+     [_joint_scheme("Phosphorylation", "enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on')"
+                    " @ kc/(1+amount(enz_0)/K)", "kc", "K")], {"implied": {"inhibited_by": ["DUSP6"]}}),
+    ([(("r1: RAF phosphorylates MEK at S218", "pp: PP2A dephosphorylates MEK at S218",
+        "r2: MEK{pS218} phosphorylates ERK at T185"), "joint")], [_joint_scheme(
+        "Phosphorylation", "enz_0() + sub_0(mod_0='off') >> enz_0() + sub_0(mod_0='on') @ ka/(1+"
+        "amount(enz_1)/K)\nsub_0(mod_0='on') >> sub_0(mod_0='off') @ kb\nenz_2() + sub_2(mod_2="
+        "'off') >> enz_2() + sub_2(mod_2='on') @ kc", "ka", "K", "kb", "kc")],
+     {"implied": {"inhibited_by": ["PP2A"]}, "ways": {"RAF": 1}}),
+    # round twenty-three: a folded phosphatase drives by the rules of the row it undoes too.
+    ([(("k: K phosphorylates P at S1", "p: P{pS1} dephosphorylates S at S2",
+        "e: E phosphorylates S at S2"), "joint")], [_joint_scheme(
+        "Phosphorylation", _STEP_BACK_0 + "enz_2() + sub_2(mod_2='off') >> enz_2() + sub_2(mod_2="
+        "'on') @ ke/(1+amount(enz_1)/K)", "ka", "kd", "ke", "K")], {"ways": {"K": -1}}),
     # round twenty-two: a phosphatase joined before the step it undoes acts beside it (Wnt).
     ([(("pp: PP2A dephosphorylates CTNNB1 at S33", "g: GSK3B phosphorylates CTNNB1 at S33",
         "u: BTRC ubiquitinates CTNNB1{pS33} at K19", "d: CTNNB1{ubK19} is degraded"), "joint")],

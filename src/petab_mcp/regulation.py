@@ -593,15 +593,15 @@ def _peeled(reactions, rates, intermediates, amounts, conserved, totals, solved:
     solved where every reaction changing it is linear in it and reads no block still unsolved
     (RAF's product MEK{pS218}, which ERK's step only catalyses), its steady state put into the
     rates of the blocks after it, block by block, as each step's coefficient is solved for."""
+    from sympy.utilities.iterables import connected_components
+
     x = {i: amounts[i] for i in intermediates}
     left = [i for i in intermediates if x[i] not in solved]
-    block = {i: frozenset({i}) for i in left}
-    for rx in reactions:
-        changed = [i for i in left if rx["products"].count(i) != rx["reactants"].count(i)]
-        merged = frozenset().union(*(block[i] for i in changed))
-        for i in merged:
-            block[i] = merged
-    solved, blocks, grew = dict(solved), set(block.values()), True
+    changed = [[i for i in left if rx["products"].count(i) != rx["reactants"].count(i)]
+               for rx in reactions]
+    blocks = set(map(frozenset, connected_components((left, [
+        pair for forms in changed for pair in zip(forms, forms[1:])]))))
+    solved, grew = dict(solved), True
     while grew:
         grew = False
         for forms in [b for b in blocks if x[next(iter(b))] not in solved]:

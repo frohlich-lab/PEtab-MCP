@@ -1419,8 +1419,9 @@ def _chain_links(over: tuple[Statement, ...]) -> tuple[dict, set[int], Callable]
         return way in (1, -1) if isinstance(over[i], _CONTROL) or isinstance(
             over[k], _CONTROL) else way != 0
 
-    def up(i: int, k: int) -> bool:
-        return _way(over[i], taken_and_made(over[k])[0]) == 1
+    def up(i: int, k: int) -> bool:  # feeds row ``k`` what it takes, or its catalyst, as made
+        return _way(over[i], taken_and_made(over[k])[0]) == 1 or "catalyst" in links[(i, k)] and (
+            _way(over[i], [_subject(over[k])]) == 1)
 
     # A row putting back what a step feeding on makes acts beside it, the other way (a phosphatase
     # beside its kinase): it feeds nothing of its own.
@@ -1446,16 +1447,18 @@ def _chain_links(over: tuple[Statement, ...]) -> tuple[dict, set[int], Callable]
             how.discard("takes")
         if j != end:
             how.discard("input")  # of the last row's reaction alone: two controls side by side
-    # Reached through its links, a row undoing a reached one included (OKA on the phosphatase).
-    reached, undoing, grew = {end}, dict(beside), True
-    while grew:
-        grew = {i for i in range(end) if i not in reached | set(undoing)
-                and any(links.get((i, j)) for j in reached | set(undoing))}
-        reached |= grew
-        more = {i: m for i in range(end) if i not in reached | set(undoing)
-                for m in sorted(reached) if _undoes(over[i], over[m])}
-        undoing |= more
-        grew = grew or more
+    # Reached through its links; else undoing a reached row, and what drives it (OKA on the
+    # phosphatase). A row with a link of its own is reached by it, however deep.
+    reached, undoing = {end}, dict(beside)
+    while True:
+        seen = reached | set(undoing)
+        if grew := {i for i in range(end) if i not in seen and any(links.get((i, j)) for j in seen)}:
+            reached |= grew
+        elif more := {i: m for i in range(end) if i not in seen
+                      for m in sorted(reached) if _undoes(over[i], over[m])}:
+            undoing |= more
+        else:
+            break
     reached |= set(undoing)
     return links, reached, _signs(over, links, reached, undoing)
 
@@ -1942,13 +1945,16 @@ def _refuse_fed_back(key: str, feeding, takes, makes, own: Agent | None) -> None
     so no rate shows the sign the chain gives it. By form: ``S{pS1}`` is ``S``'s product."""
     from .notation import agent_text
 
-    def alike(a: Agent, b: Agent) -> bool:
-        x, y = _facets(a), _facets(b)
-        return a.name == b.name and all(x[k] == y[k] for k in x.keys() & y.keys())
+    def bonds(a: Agent) -> set[str]:
+        return {b.agent.name for b in a.bound_conditions if b.is_bound}
 
-    if made := sorted({_agent_said(a, agent_text) for a in feeding
-                       if any(alike(a, m) for m, e in makes if e > 0)
-                       and not any(alike(a, t) for t in takes)
+    def product(a: Agent) -> bool:  # made, written in a state the reaction changes or a bond it makes
+        return any(m.name == a.name and _compatible(m, a, set()) and (
+            not (before := [t for t in takes if t.name == m.name]) or any(
+                _changed(t, m) & _facets(a).keys() or (bonds(m) - bonds(t)) & bonds(a)
+                for t in before)) for m, e in makes if e > 0)
+
+    if made := sorted({_agent_said(a, agent_text) for a in feeding if product(a)
                        and not (own is not None and _form(own) == _form(a))}):
         raise MechanismError(
             f"binding {key!r}: {', '.join(made)}, which row {key.split(JOIN)[-1]!r} makes, drives "
@@ -2401,11 +2407,10 @@ def _fold_schemes(
             rule.rate_forward, rule.rate_reverse = rule.rate_reverse, rule.rate_forward
 
         def making_any(rule: pysb.Rule) -> bool:
-            """Whether ``rule`` makes a row's claim with its subject; the last row's, without
-            where its subject is in no rule (folded away)."""
-            c = _subject(over[-1])
-            return any(rule in claims(stmt) for stmt in over) or rule in claims(
-                over[-1], False) and not any(_drives(model, r, c) for r in rules if c is not None)
+            """Whether ``rule`` makes a row's claim with its subject, or without where its subject
+            is in no rule (folded away)."""
+            return any(rule in claims(stmt, any(_drives(model, r, _subject(stmt)) for r in rules))
+                       for stmt in over)
 
         for rule in [r for r in rules if r.is_reversible and not making_any(r)]:
             turn(rule)
@@ -2465,7 +2470,8 @@ def _fold_schemes(
             """The rules row ``k``'s claim drives by: a folded row's, those making the claims of the
             rows it drives."""
             return making(k) if k not in folded else [
-                r for m in range(k + 1, end + 1) if links[(k, m)] for r in driving(m)]
+                r for m in range(k + 1, end + 1) if links[(k, m)] for r in driving(m)] + [
+                r for m in range(end + 1) if m != k and _undoes(over[k], over[m]) for r in making(m)]
 
         for j, stmt in enumerate(over[:-1]):
             if j not in folded:
@@ -2552,7 +2558,8 @@ def _fold_schemes(
         taking = {(_subject(over[end]) or Agent("")).name} | taken_last
         ours = [x for k in range(end) if k not in folded and (x := _subject(over[k])) is not None]
         _refuse_fed_back(JOIN.join(key), [x for j in folded for x in (
-            [_subject(over[j])] if isinstance(over[j], _CONTROL)
+            [_subject(over[j])] if isinstance(over[j], _CONTROL) or any(
+                _undoes(over[j], o) for o in over if o is not over[j])  # a way back aside
             else [_subject(over[j]), *taken_and_made(over[j])[0]]) if x is not None],
             taken_and_made(over[-1])[0], last_made, _subject(over[-1]))
         taking |= {a.name for a, _ in last_made}
@@ -2569,21 +2576,37 @@ def _fold_schemes(
 
         def carries(j: int) -> bool:
             c = _subject(over[j])
-            if stepped(c):
-                return False  # a written step's own catalyst, read as such
             if any("catalyst" in links[(m, j)] and _link_way(over, m, j, "catalyst") in (1, -1)
                    for m in range(j) if m not in folded):
                 return True  # its subject a written step makes, some rule reads (_refuse_step)
+            if stepped(c):
+                return False  # a written step's own catalyst, read as such
+            def read(x: Agent) -> list[str]:  # in the rules of the rows it drives (any, driving none)
+                return [n for n in reads(x) if n in scope(j)]
+
             if c is not None and c.name in taken_last:  # its read moves a rate, or it is bound
-                return bool(names := reads(c)) and any(
+                return bool(names := read(c)) and any(
                     _direction(*_as_one(_inlined(rule.rate_forward), names)) != 0 for rule in last
                 ) or holds(c, j)
             if c is not None:
-                return bool(reads(c)) or holds(c, j)
-            return any(reads(x) or holds(x, j) for x in _converts_on(over[j], over))
+                return bool(read(c)) or holds(c, j)
+            return any(read(x) or holds(x, j) for x in _converts_on(over[j], over))
+
+        def scope(j: int) -> set[str]:
+            """The amounts the rules of the rows ``j`` drives read: a written row's own, the last
+            row's every rule but the steps', a folded row's onward; any where it drives none."""
+            on = [m for m in range(j + 1, end + 1) if links[(j, m)]]
+            if not on:
+                return set(model.observables.keys())
+            steps_ = {r.name for k in range(end) if k not in folded for r in own[k]}
+            return set().union(*(
+                scope(m) if m in folded else {o.name for r in (
+                    [r for r in rules if r.name not in steps_] if m == end else making(m))
+                    for o in _observables(r.rate_forward) | _observables(r.rate_reverse)}
+                for m in on))
 
         traced = _traced(over, links, {j for j in folded if carries(j)},
-                         set(range(end)) - set(folded), taken_last)
+                         set(range(end)) - set(folded), taken_last | names)
         if untraced := [j for j in folded if j not in traced]:
             j = untraced[0]
             c = _subject(over[j])
@@ -2649,7 +2672,8 @@ def _fold_schemes(
         # What a folded row makes for a later row is formed nowhere (not what a row undoing another
         # puts back, which links to none).
         made_by = [(j, after) for j in folded if not isinstance(over[j], _CONTROL)
-                   and any(links[(j, m)] for m in range(j + 1, end + 1))
+                   and any(links[(j, m)] and _link_way(over, j, m, "takes" if "takes" in links[
+                       (j, m)] else "catalyst") == 1 for m in range(j + 1, end + 1))
                    for after, effect in taken_and_made(over[j])[1] if effect > 0]
         forms = [{"agent": after.to_json(),
                   "any": not any(x.name == after.name for x in taken_and_made(over[j])[0])}
