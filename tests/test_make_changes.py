@@ -2221,6 +2221,66 @@ def test_rebind_changes_a_rows_binding_and_leaves_its_statement(tmp_path):
     assert record["bindings"]["back"] == {"policy": "mass_action", "parameters": {"k": "conv_k"}}
 
 
+#: One reversible step making both `conv`'s claim (A to B) and `back`'s (B to A).
+_REVERSIBLE = {"statement_type": "PopulationTransition+PopulationTransition", "policy": "rev",
+               "scheme": "source_0() | target_0() @ kf, kr", "parameters": ["kf", "kr"]}
+
+
+def test_a_joint_binding_builds_one_mechanism_over_its_rows(tmp_path):
+    """`conv+back` binds both rows to one scheme: its constants named after the binding, its key
+    the record's and `get_model`'s, each row still its own claim. A `rebind`, a `replace_row` with
+    a binding or a `remove_row` taking one row out leaves the other unbound, refused; rebinding
+    both splits them, and `rebind` joins them back with a row `add_row` brings in unbound."""
+    mcp = _statements_server(tmp_path)
+
+    def make(**args):
+        return _call(mcp, "make_changes", {"justification": "x", **args})
+
+    out = make(statements=[_CONV, _BACK], bindings={"conv+back": "rev kr=k_back"},
+               mechanisms=[_REVERSIBLE])
+    assert out["applied"] is True, out.get("error")
+    record = _stored_rows(tmp_path, 0)
+    assert record["bindings"] == {"conv+back": {"policy": "rev", "parameters": {"kr": "k_back"}}}
+    assert [r["emission"]["joint"] for r in record["rows"]] == [["conv", "back"]] * 2
+    assert set(record["rows"][1]["emission"]["parameters"]) == {"conv_back_kf", "k_back"}
+    assert "binding conv+back: rev kr=k_back" in _text(mcp, "get_model", {"format": "statements"})
+
+    for edit in ({"op": "rebind", "prefix": "conv", "binding": "mass_action"},
+                 {"op": "replace_row", "row": "conv: A becomes B", "binding": "mass_action"},
+                 {"op": "remove_row", "prefix": "conv"}):
+        out = make(statement_edits=[edit])
+        assert out["error_cause"] == "unbound_row", out
+        assert ("it takes row `back`'s joint binding `conv+back` apart, which leaves `back` "
+                "unbound") in out["error"]
+    out = make(statement_edits=[{"op": "rebind", "prefix": "conv", "binding": "mass_action"},
+                                {"op": "rebind", "prefix": "back", "binding": "mass_action"}])
+    assert out["applied"] is True, out.get("error")
+    assert _stored_rows(tmp_path, 1)["bindings"] == {p: {"policy": "mass_action"} for p in _MASS_ACTION}
+
+    out = make(statement_edits=[{"op": "remove_row", "prefix": "back"},
+                                {"op": "add_row", "row": "back2: B becomes A"},
+                                {"op": "rebind", "prefix": "conv+back2", "binding": "rev"}])
+    assert out["applied"] is True, out.get("error")
+    assert _stored_rows(tmp_path, 2)["bindings"] == {"conv+back2": {"policy": "rev"}}
+
+
+def test_a_joint_binding_names_distinct_rows_each_bound_once(tmp_path):
+    """A row bound alone and joined, a key joining a row twice, and a key naming no row are each
+    refused by name."""
+    mcp = _statements_server(tmp_path)
+
+    def make(bindings):
+        return _call(mcp, "make_changes", {"justification": "x", "statements": [_CONV, _BACK],
+                                           "bindings": bindings, "mechanisms": [_REVERSIBLE]})
+
+    out = make({"conv": "mass_action", "conv+back": "rev"})
+    assert "row `conv` is bound by ['conv', 'conv+back']" in out["error"]
+    out = make({"conv+conv": "rev", "back": "mass_action"})
+    assert "`bindings` 'conv+conv' joins no two distinct rows" in out["error"]
+    out = make({"conv+gone": "rev", "back": "mass_action"})
+    assert out["error_cause"] == "unbound_binding" and "['conv+gone'] name no row" in out["error"]
+
+
 def test_replace_row_rewrites_the_statement_in_place_keeping_its_binding(tmp_path):
     """The claim changes and the maths stays, unless the edit gives a binding too."""
     mcp = _built(tmp_path, [_CONV, _BACK], {"conv": "mass_action", "back": "mass_action k=conv_k"})
@@ -2656,120 +2716,126 @@ def test_a_binding_may_scale_the_parameter_it_replaces(tmp_path):
     assert {"conv_k", "slow"} <= rows
 
 
-def test_a_claim_its_scheme_reverses_is_recorded_and_reported(tmp_path):
-    """A scheme whose rate rises with what its statement says inhibits it is recorded as an
-    activator, not refused, and the result says so and asks the agent to reconsider."""
+def test_a_scheme_that_reverses_its_chain_is_refused(tmp_path):
+    """A scheme whose rate rose with what its statement said inhibits it was recorded as an
+    activator. The sign is the folded row's statement's, which the rate law keeps: on a joint
+    scheme as on a joint rate, a rate moving against it is refused."""
     out = _call(
         _statements_server(tmp_path),
         "make_changes",
         {
             "justification": "C slows A becoming B",
-            "statements": ["conv: A becomes B, inhibited by C"],
-            "bindings": {"conv": "inhibited"},
-            "mechanisms": [{"statement_type": "PopulationTransition", "policy": "inhibited",
-                            "scheme": "source() >> target() @ k*amount(inhibited_by)",
+            "statements": ["x: C inhibits A", "conv: A becomes B"],
+            "bindings": {"x+conv": "inhibited"},
+            "mechanisms": [{"statement_type": "Inhibition+PopulationTransition",
+                            "policy": "inhibited",
+                            "scheme": "source() >> target() @ k*amount(subj_0)",
                             "parameters": ["k"]}],
         },
     )
-    assert out["applied"] is True, out.get("error")
-    assert any(
-        "`conv`: you stated `inhibited by C`, but its rate never falls as C rises, so it "
-        "reads as `activated by C`. Check that each mechanism does what you meant; if not, "
-        "rewrite its rate." in m["message"]
-        for m in out["messages"]
-    )
+    assert out["applied"] is False and out["error_cause"] == "malformed_mechanism"
+    assert ("row 'conv': folding `x` into its rate implies `inhibited by C`, but its rate never "
+            "falls as C rises") in out["error"]
 
 
-def test_a_regulator_enters_through_the_statement(tmp_path):
+def test_a_regulator_enters_through_a_row_of_its_own(tmp_path):
     """PEtab-MCP#122: `A becomes B` bound `inhibited inh:=C` read C in its rate while its statement,
-    and its English, named only A and B. The statement now states C, and the rate reads it."""
-    inhibited = {
-        "statement_type": "PopulationTransition",
-        "policy": "inhibited",
-        "based_on": "mass_action",
-        "rate": "k*Ki/(Ki + inhibited_by)",
-        "parameters": ["k", "Ki"],
-    }
+    and its English, named only A and B. What C does is a row of its own, joined to the row it
+    slows, and the rate reads it by its role."""
 
-    def change(row, binding, name):
+    def change(name, rows, bindings, *mechanisms):
         (tmp_path / name).mkdir()
         mcp = _statements_server(tmp_path / name)
         out = _call(
             mcp,
             "make_changes",
-            {"justification": "C slows A becoming B", "statements": [row],
-             "bindings": {"conv": binding}, "mechanisms": [inhibited]},
+            {"justification": "C slows A becoming B", "statements": rows, "bindings": bindings,
+             "mechanisms": list(mechanisms)},
         )
         return mcp, out
 
-    _, unstated = change("conv: A becomes B", "inhibited", "unstated")
-    assert unstated["applied"] is False
-    assert "reads ['inhibited_by'], which its statement does not state" in unstated["error"]
-    _, modifier = change("conv: A becomes B", "inhibited inh:=C", "modifier")
-    assert "`inh:=` names no regulator" in modifier["error"]
-    mcp, stated = change("conv: A becomes B, inhibited by C", "inhibited", "stated")
-    assert stated["applied"] is True, stated.get("error")
-    rows = _call(mcp, "get_model", {"format": "statements"})["result"]
-    assert "conv: A becomes B, inhibited by C\nbinding conv: inhibited" in rows
+    _, unnamed = change("unnamed", ["conv: A becomes B"], {"conv": "inhibited"}, {
+        "statement_type": "PopulationTransition", "policy": "inhibited",
+        "scheme": "source() >> target() @ k*Ki/(Ki + amount(C()))", "parameters": ["k", "Ki"]})
+    assert unnamed["applied"] is False
+    assert "mechanism 'inhibited' reads C, which its statement does not name" in unnamed["error"]
+    _, modifier = change("modifier", ["conv: A becomes B"], {"conv": "mass_action inh:=C"})
+    assert "`inh:=` binds nothing" in modifier["error"]
+    mcp, joined = change("joined", ["x: C inhibits A", "conv: A becomes B"],
+                         {"x+conv": "inhibited"}, {
+        "statement_type": "Inhibition+PopulationTransition", "policy": "inhibited",
+        "based_on": "mass_action", "rate": "k*Ki/(Ki + subj)", "parameters": ["k", "Ki"]})
+    assert joined["applied"] is True, joined.get("error")
+    rows = _text(mcp, "get_model", {"format": "statements"})
+    assert "x: C inhibits A\nconv: A becomes B\nbinding x+conv: inhibited; inhibited by C" in rows
 
 
-def test_a_modulator_takes_the_direction_its_rate_proves(tmp_path):
-    """`modulated_by` dodged the direction check, so a statement could say less than its maths.
-    It is accepted, and the direction its rate proves is kept beside what it states: in the
-    version's record and in `get_model`, which reads back as the statement it was."""
+#: C phosphorylating E at one site and dephosphorylating it at another, E then phosphorylating
+#: A: folded into one rate (`r1+r2+r3`), the chain implies `modulated by C`, an input only its
+#: rate signs. `_ALSO_MODULATED` is a second such chain, through F.
+_MODULATED = ["r1: C phosphorylates E at S1", "r2: C dephosphorylates E at S2",
+              "r3: E phosphorylates A at S3"]
+_ALSO_MODULATED = ["s1: C phosphorylates F at S1", "s2: C dephosphorylates F at S2",
+                   "s3: F phosphorylates B at S3"]
+
+
+def _modulated(rate, *parameters):
+    """The joint mechanism `fold` of a `_MODULATED` chain, its rate ``rate`` (C is `enz_0`)."""
+    return {"statement_type": "Phosphorylation+Dephosphorylation+Phosphorylation",
+            "policy": "fold", "rate": rate, "parameters": list(parameters)}
+
+
+def _emission(tmp_path, version):
+    """Row `r3`'s emission in version ``version``'s statements record."""
+    (row,) = [r for r in json.loads(
+        (tmp_path / "prov" / "versions" / f"v{version}" / "statements.json").read_text()
+    )["rows"] if r["prefix"] == "r3"]
+    return row["emission"]
+
+
+def test_an_unsigned_input_takes_the_direction_its_rate_proves(tmp_path):
+    """`modulated_by` dodged the direction check, so a claim could say less than its maths. A
+    chain implying it is accepted, and the direction its rate proves is kept beside what it
+    implies: in the version's record and on its binding in `get_model`, whose rows read back as
+    written."""
     mcp = _statements_server(tmp_path)
-    out = _call(
-        mcp,
-        "make_changes",
-        {"justification": "C changes A becoming B", "statements": [
-            "conv: A becomes B, modulated by C"], "bindings": {"conv": "slowed"},
-         "mechanisms": [{"statement_type": "PopulationTransition", "policy": "slowed",
-                         "based_on": "mass_action", "rate": "k*Ki/(Ki + modulated_by)",
-                         "parameters": ["k", "Ki"]}]},
-    )
+    out = _call(mcp, "make_changes", {"justification": "C changes what E does",
+                                      "statements": _MODULATED, "bindings": {"r1+r2+r3": "fold"},
+                                      "mechanisms": [_modulated("k/(1 + enz_0/K)", "k", "K")]})
     assert out["applied"] is True, out.get("error")
-    rows = _call(mcp, "get_model", {"format": "statements"})["result"]
-    assert "conv: A becomes B, modulated by C (inhibits, from its rate)\nbinding conv: slowed" in rows
-    (row,) = json.loads(
-        (tmp_path / "prov" / "versions" / "v0" / "statements.json").read_text()
-    )["rows"]
-    assert row["statement"]["modulated_by"] == [{"name": "C"}]
-    assert row["emission"]["derived"] == {"modulated_by_0": "inhibited_by"}
+    rows = _text(mcp, "get_model", {"format": "statements"})
+    assert ("\n".join(_MODULATED)
+            + "\nbinding r1+r2+r3: fold; modulated by C (inhibited, from its rate)") in rows
+    emission = _emission(tmp_path, 0)
+    assert [a["name"] for a in emission["implied"]["modulated_by"]] == ["C"]
+    assert emission["derived"] == {"modulated_by_0": "inhibited_by"}
 
 
-def test_the_result_names_the_rows_whose_rate_signs_a_modulator(tmp_path):
+def test_the_result_names_the_rows_whose_rate_signs_an_input(tmp_path):
     """The agent sees each change where it sees what the edit did: one warning per edit, naming
-    every row whose rate records a regulator otherwise than stated, and asking it to reconsider."""
+    every row whose rate records an input otherwise than its chain implies, and asking it to
+    reconsider."""
     out = _call(
         _statements_server(tmp_path),
         "make_changes",
-        {"justification": "C slows both ways", "statements": [
-            "conv: A becomes B, modulated by C",
-            "back: B becomes A, modulated by C"], "bindings": {"conv": "slowed", "back": "slowed"},
-         "mechanisms": [{"statement_type": "PopulationTransition", "policy": "slowed",
-                         "based_on": "mass_action", "rate": "k*Ki/(Ki + modulated_by)",
-                         "parameters": ["k", "Ki"]}]},
+        {"justification": "C changes what E and F do",
+         "statements": [*_MODULATED, *_ALSO_MODULATED],
+         "bindings": {"r1+r2+r3": "fold", "s1+s2+s3": "fold"},
+         "mechanisms": [_modulated("k/(1 + enz_0/K)", "k", "K")]},
     )
     assert out["applied"] is True, out.get("error")
-    signed = [m["message"] for m in out["messages"] if "from its rate" in m["message"]]
+    signed = [m["message"] for m in out["messages"] if "into its rate implies" in m["message"]]
     assert len(signed) == 1, signed
     assert signed[0].startswith(
-        "`conv, back`: you stated `modulated by C`, and its rate never rises as C rises, so "
-        "it reads as `inhibited by C`. Check that each mechanism does what you meant; if not, "
-        "rewrite its rate."
+        "`r3`: folding `r1`, `r2` into its rate implies `modulated by C`, and its rate never rises "
+        "as C rises, so it reads as `inhibited by C`; `s3`: folding `s1`, `s2` into its rate "
+        "implies `modulated by C`, and its rate never rises as C rises, so it reads as `inhibited "
+        "by C`. Check that each mechanism does what you meant; if not, rewrite its rate."
     )
 
 
 #: Never negative whatever `a` (a rate law that can go negative claims no direction).
-_LIN = {"statement_type": "PopulationTransition", "policy": "lin", "based_on": "mass_action",
-        "rate": "k*exp(a*activated_by)", "parameters": ["k", "a"]}
-
-
-def _recorded(tmp_path, version):
-    (row,) = [r for r in json.loads(
-        (tmp_path / "prov" / "versions" / f"v{version}" / "statements.json").read_text()
-    )["rows"] if r["prefix"] == "conv"]
-    return row["emission"]["derived"]
+_LIN = _modulated("k*exp(a*enz_0)", "k", "a")
 
 
 def test_a_bound_edit_signs_a_rows_regulators_again(tmp_path):
@@ -2777,17 +2843,16 @@ def test_a_bound_edit_signs_a_rows_regulators_again(tmp_path):
     stood after an edit let `a` go negative. Each version's kinds are its own bounds' (here
     `k*exp(a*C)`)."""
     mcp = _statements_server(tmp_path)
-    out = _call(mcp, "make_changes", {"justification": "C speeds it",
-                                      "statements": ["conv: A becomes B, activated by C"],
-                                      "bindings": {"conv": "lin"},
-                                      "mechanisms": [_LIN]})
+    out = _call(mcp, "make_changes", {"justification": "C speeds it", "statements": _MODULATED,
+                                      "bindings": {"r1+r2+r3": "fold"}, "mechanisms": [_LIN]})
     assert out["applied"] is True, out.get("error")
-    assert _recorded(tmp_path, 0) == {}
+    assert _emission(tmp_path, 0)["derived"] == {"modulated_by_0": "activated_by"}
     out = _call(mcp, "make_changes", {"justification": "C slows it after all", "parameters": [
-        {"parameter_id": "conv_a", "lower_bound": -1.0, "upper_bound": -0.01, "scale": "lin"}]})
+        {"parameter_id": "r1_r2_r3_a", "lower_bound": -1.0, "upper_bound": -0.01, "scale": "lin"}]})
     assert out["applied"] is True, out.get("error")
-    assert _recorded(tmp_path, 1) == {"activated_by_0": "inhibited_by"}
-    said = "`conv`: you stated `activated by C`, but its rate never rises as C rises"
+    assert _emission(tmp_path, 1)["derived"] == {"modulated_by_0": "inhibited_by"}
+    said = ("`r3`: folding `r1`, `r2` into its rate implies `modulated by C`, and its rate never "
+            "rises as C rises")
     assert any(m["message"].startswith(said) for m in out["messages"])
     # In the edit's own event too, where the audit trail reads it.
     events = [json.loads(line) for line in (tmp_path / "prov" / "provenance.jsonl").read_text().splitlines()]
@@ -2798,75 +2863,47 @@ def test_a_bound_edit_signs_a_rows_regulators_again(tmp_path):
 def test_an_edit_reports_only_the_rows_it_touches(tmp_path):
     """review of #128, t1: under `statement_edits` every row whose rate records a kind was
     reported again, by its index in the new set, at each edit."""
-    slowed = {"statement_type": "PopulationTransition", "policy": "slowed",
-              "based_on": "mass_action", "rate": "k*Ki/(Ki + modulated_by)",
-              "parameters": ["k", "Ki"]}
     mcp = _statements_server(tmp_path)
-    out = _call(mcp, "make_changes", {"justification": "x", "mechanisms": [slowed], "statements": [
-        "aa: A becomes B", "conv: A becomes B, modulated by C"],
-        "bindings": {"aa": "mass_action", "conv": "slowed"}})
+    out = _call(mcp, "make_changes", {
+        "justification": "x", "mechanisms": [_modulated("k/(1 + enz_0/K)", "k", "K")],
+        "statements": ["aa: A becomes B", *_MODULATED],
+        "bindings": {"aa": "mass_action", "r1+r2+r3": "fold"}})
     assert out["applied"] is True, out.get("error")
 
     def said(out):
-        return [m["message"] for m in out["messages"] if "from its rate" in m["message"]]
+        return [m["message"] for m in out["messages"] if "into its rate implies" in m["message"]]
 
-    assert said(out)[0].startswith("`conv`: you stated `modulated by C`")
+    assert said(out)[0].startswith("`r3`: folding `r1`, `r2` into its rate implies")
     out = _call(mcp, "make_changes", {"justification": "y", "statement_edits": [
         {"op": "add_row", "row": "back: B becomes A", "binding": "mass_action"}]})
     assert out["applied"] is True, out.get("error")
     assert said(out) == []
     out = confirmed(lambda: _call(mcp, "make_changes", {"justification": "z", "statement_edits": [
         {"op": "remove_row", "prefix": "aa"},
-        {"op": "add_row", "row": "back2: B becomes A, modulated by C", "binding": "slowed"}]}))
+        *({"op": "add_row", "row": row} for row in _ALSO_MODULATED),
+        {"op": "rebind", "prefix": "s1+s2+s3", "binding": "fold"}]}))
     assert out["applied"] is True, out.get("error")
     (message,) = said(out)
-    assert message.startswith("`back2`: you stated `modulated by C`")
-
-
-def test_a_json_row_shows_what_its_rate_records_and_reads_back(tmp_path):
-    """review of #128, t4: a row the notation cannot write (evidence beyond one source) was shown
-    as JSON without the kinds its rate records."""
-    mcp = _statements_server(tmp_path)
-    row = {"statement": {"type": "PopulationTransition", "source": {"name": "A"},
-                         "target": {"name": "B"}, "modulated_by": [{"name": "C"}],
-                         "evidence": [{"source_api": "lit", "pmid": "12345", "text": "C slows it"}]},
-           "prefix": "conv"}
-    slowed = {"statement_type": "PopulationTransition", "policy": "slowed",
-              "based_on": "mass_action", "rate": "k*Ki/(Ki + modulated_by)",
-              "parameters": ["k", "Ki"]}
-    out = _call(mcp, "make_changes", {"justification": "x", "statements": [row],
-                                      "bindings": {"conv": "slowed"}, "mechanisms": [slowed]})
-    assert out["applied"] is True, out.get("error")
-    model = _call(mcp, "get_model", {"format": "statements"})["result"]
-    assert "binding conv: slowed" in model.split("\n")
-    shown = [line for line in _call(mcp, "get_model", {"format": "statements"})["result"].split("\n")
-             if line.startswith("{")]
-    (line,) = shown
-    assert json.loads(line)["derived"] == {"modulated_by_0": "inhibited_by"}
-    out = _call(mcp, "make_changes", {"justification": "again", "statements": [json.loads(line)],
-                                      "bindings": {"conv": "slowed"}})
-    assert out["applied"] is True, out.get("error")
+    assert message.startswith("`s3`: folding `s1`, `s2` into its rate implies")
 
 
 @pytest.mark.parametrize(
     "rows, bindings, match",
     [
-        # review of #128, a_crossbind: a binding read another row's rate, and with it a regulator
-        # this row does not state.
-        (["inh: A becomes B, inhibited by C", "act: B becomes A, activated by D"],
-         {"inh": "inh k=act_rate", "act": "act"},
+        # review of #128, a_crossbind: a binding read another row's rate, and with it that row's
+        # inputs, unnamed in this one.
+        (["inh: A becomes B", "act: B becomes A"], {"inh": "rated k=act_rate", "act": "rated"},
          r"binds 'inh_k' over 'act_rate', an expression the model builds"),
         # t10: a binding naming a regulator minted a parameter of that name.
         (["r1: A becomes B"], {"r1": "mass_action k=k0*inhibited_by"},
-         r"binds 'r1_k' over 'inhibited_by', a regulator's name"),
+         r"binds 'r1_k' over 'inhibited_by', the name a chain's net rate reads an implied "
+         r"regulator by"),
     ],
 )
 def test_a_binding_reads_parameters_only(tmp_path, rows, bindings, match):
     mechanisms = [
-        {"statement_type": "PopulationTransition", "policy": "inh", "based_on": "mass_action",
-         "rate": "k*Ki/(Ki + inhibited_by)", "parameters": ["k", "Ki"]},
-        {"statement_type": "PopulationTransition", "policy": "act", "based_on": "mass_action",
-         "rate": "k*activated_by", "parameters": ["k"]},
+        {"statement_type": "PopulationTransition", "policy": "rated", "based_on": "mass_action",
+         "rate": "k*source", "parameters": ["k"]},
     ]
     out = _call(_statements_server(tmp_path), "make_changes",
                 {"justification": "x", "statements": rows, "bindings": bindings,
@@ -3367,3 +3404,63 @@ def test_the_ops_that_tie_two_minted_initial_values_commit(tmp_path):
     hinted = {frozenset(h["parameters"]) for h in first.get("merge_hints") or []}
     warned = [m for m in res["messages"] if m["message"].startswith(UNHINTED_TIE)]
     assert bool(warned) == (frozenset({"C_init", "D_init"}) not in hinted), warned
+
+
+def test_a_chain_reports_what_its_rate_implies_when_a_folded_row_changes(tmp_path):
+    """C phosphorylating E at one site and dephosphorylating it at another drives `E
+    phosphorylates A` both ways, "modulated by C", a reactant of its folded rate read as
+    activated; rewriting the folded rows alone, the last row as it was, reports the new input."""
+    mcp = _statements_server(tmp_path)
+    out = _call(mcp, "make_changes", {
+        "justification": "x",
+        "statements": ["r1: C phosphorylates E at S1", "r2: C dephosphorylates E at S2",
+                       "r3: E phosphorylates A at S3"],
+        "bindings": {"r1+r2+r3": "fold"},
+        "mechanisms": [{"statement_type": "Phosphorylation+Dephosphorylation+Phosphorylation",
+                        "policy": "fold", "rate": "k", "parameters": ["k"]}],
+    })
+    assert out["applied"] is True, out.get("error")
+    said = " ".join(m["message"] for m in out["messages"])
+    assert ("`r3`: folding `r1`, `r2` into its rate implies `modulated by C`, and its rate never "
+            "falls as C rises, so it reads as `activated by C`") in said
+    out = _call(mcp, "make_changes", {
+        "justification": "x",
+        "statement_edits": [{"op": "replace_row", "row": "r1: D phosphorylates E at S1"},
+                            {"op": "replace_row", "row": "r2: D dephosphorylates E at S2"}],
+    })
+    assert out["applied"] is True, out.get("error")
+    said = " ".join(m["message"] for m in out["messages"])
+    assert "implies `modulated by D`, and its rate never falls as D rises" in said
+
+
+def test_a_chain_folded_into_a_rate_keeps_its_signs(tmp_path):
+    """`S inhibits E` folded into `A -> B by E`: a rate falling with S is the chain's "inhibited
+    by S", marked on the binding; one rising with it reverses the chain, refused."""
+    mcp = _statements_server(tmp_path)
+
+    def make(rate, *parameters, binding="fold"):
+        return _call(mcp, "make_changes", {
+            "justification": "x",
+            "statements": ["r1: S inhibits E", "r2: A -> B by E"],
+            "bindings": {"r1+r2": binding},
+            "mechanisms": [{"statement_type": "Inhibition+Conversion", "policy": "fold",
+                            "rate": rate, "parameters": list(parameters)}],
+        })
+
+    # Read rising with S, or left a reactant, which mass action multiplies in; bound to a shared
+    # constant or not.
+    for rate, binding in (("k*subj_0", "fold"), ("k", "fold k=k_on")):
+        out = make(rate, "k", binding=binding)
+        assert out["applied"] is False and out["error_cause"] == "malformed_mechanism"
+        assert ("row 'r2': folding `r1` into its rate implies `inhibited by S`, but its rate "
+                "never falls as S rises") in out["error"]
+    out = make("k/(1 + subj_0/K)", "k", "K")
+    assert out["applied"] is True, out.get("error")
+    assert "Row `r2` names no state of E" not in " ".join(m["message"] for m in out["messages"])
+    assert ("binding r1+r2: fold; inhibited by S"
+            in _text(mcp, "get_model", {"format": "statements"}))
+    assert "Inhibition+Conversion: fold(K, k) (written this run)" in _text(mcp, "list_mechanisms", {})
+    assert _text(mcp, "list_mechanisms", {"statement_types": ["Inhibition+Conversion"]}) == (
+        "Inhibition+Conversion | fold (written this run) | parameters: K, k\n"
+        "  rate k/(1 + subj_0/K)"
+    )

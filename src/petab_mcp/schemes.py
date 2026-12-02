@@ -12,19 +12,14 @@ type::
   ``members_0``, or by its own name when the statement gives it one agent), each the agent the
   row writes there, in the states it writes; or, by its name, another agent the statement names:
   a partner a role is written bound or not bound to (``C`` of ``enz{~C}``), in the states written
-  there; or, by its kind, a regulator the statement states (``inhibited_by``, by position where
-  it states several, ``inhibited_by_1``), in the states the statement writes on it and with only
-  binding sites of the scheme's: ``enz(inhibited_by=None) + inhibited_by(enz=None) |
-  enz(inhibited_by=1) % inhibited_by(enz=1)`` binds a drug the enzyme cannot act while bound to.
-  A regulator binds on sites named after each other, so the complex is the one the partner
-  notation writes (``MEK{!Drug}``: MEK's site named after Drug, Drug's after MEK), which other
-  rows read and bind. No other molecule: a mechanism reads only its statement's agents
-  (:func:`statements.named_agents`) and the regulators it states, and a row naming another is
-  refused (:func:`mechanisms.refuse_unnamed`).
+  there. No other molecule: a mechanism reads only its statements' agents
+  (:func:`statements.named_agents`), and a row naming another is refused
+  (:func:`mechanisms.refuse_unnamed`); what else drives a reaction is a row of its own, joined to
+  it (a JOINT scheme, below).
 - A site is ``mod``, the statement's own modification (``'off'``, ``'on'``); ``act``, the role's
   activity (``'inactive'``, ``'active'``): the statement's ``obj_activity`` on its object, the
   activity the modification implies on an enzyme (``kinase`` for a phosphorylation); a role's
-  name or a regulator's, the binding site for that partner; or any other name, taken as written.
+  name, the binding site for that partner; or any other name, taken as written.
   Written with a state, a site is one its molecule has, in a state it takes (``mod`` and ``act``
   always are), or one the scheme adds with every state it takes, the one it starts in first,
   under a name that is no slip of one the molecule has. A molecule without the site ``act``
@@ -36,14 +31,22 @@ type::
 - ``@`` gives the rate: one for ``>>``, two for ``|``. A rate is an expression over the
   definition's ``parameters`` (each minted per row as ``<prefix>_<name>`` and shared or fixed
   like any, ``kf=k_on`` in the row's binding), ``amount(<pattern>)`` (the amount of what the pattern of
-  those molecules matches), ``amount(inhibited_by)`` (a regulator the statement states, as it
-  states it, by position where it states several, ``amount(inhibited_by_1)``), ``time`` and
-  exp/log/sqrt; mass action multiplies it by every reactant's amount, as PySB does. A regulator,
-  read in a rate or bound as a molecule, is checked against the claim on the row's net rate
-  (:mod:`regulation`), which holds one the rules bind at its free amount, the enzyme's forms bound
-  to it among the intermediates. A name a rate does not declare is refused: a parameter the
+  those molecules matches), ``time`` and exp/log/sqrt; mass action multiplies it by every
+  reactant's amount, as PySB does. A name a rate does not declare is refused: a parameter the
   problem ships or a condition input enters through a row's binding, as for a written ``rate``.
   ``delete_molecules`` after the rates removes only the molecules that vanish, not their complex.
+- A JOINT scheme (``statement_type`` ``Phosphorylation+Phosphorylation``) is built once over the
+  statements of the rows one binding joins (``bindings={"r1+r2": ...}``), so one encounter can
+  make two claims (a processive double phosphorylation), or a causal chain's steps fold into one
+  rule. A role the statements fill with one agent is read bare (``enz``), any by its statement's
+  position (``sub_1``), a list role's agent by its own position, then its statement's
+  (``obj_from_0_1``), and each statement's own modification by its position (``mod_0``,
+  ``mod_1``); a bare role they fill differently is refused. It reads only what the joined
+  statements name. A row whose claim its rules make is a step; one they make none of is folded,
+  as a joint rate folds it (:func:`mechanisms._fold_schemes`): its subject an input of the row
+  joined last, read as an amount (``amount(subj_0)``) or bound as a molecule
+  (``enz_1(subj_0=1) % subj_0(enz_1=1)``, a drug its enzyme cannot act while bound to), signed on
+  that row's net rate (:mod:`regulation`), which holds one the rules bind at its free amount.
 
 :func:`describe` writes any library entry this way, from a statement of placeholder agents named
 by role, and :func:`rate_parameters` reads the parameters it names; :func:`compile_scheme` turns a
@@ -64,6 +67,8 @@ from indra.assemblers.pysb.sites import get_binding_site_name, get_mod_site_name
 from indra.statements import (
     Agent,
     BoundCondition,
+    Gap,
+    Gef,
     Modification,
     RegulateActivity,
     Statement,
@@ -73,11 +78,9 @@ from pysb import ANY, WILD
 from pysb.core import ReactionPattern, RuleExpression, time
 
 from .errors import MechanismError
-from .statements import REGULATOR_NAME, REGULATORS, by_name, named_agents, roles
+from .statements import JOIN, name_key, named_agents, roles
 
 MOD, ACT = "mod", "act"
-#: ``amount(inhibited_by)`` (or ``amount(inhibited_by())``) in a rate: a regulator, by its name.
-_REGULATOR_AMOUNT = re.compile(rf"amount\(\s*({REGULATOR_NAME.pattern})\s*(?:\(\s*\))?\s*\)")
 _OFF_ON = ("off", "on")
 _ACTIVITY = ("inactive", "active")
 _FUNCTIONS = {"exp": sympy.exp, "log": sympy.log, "sqrt": sympy.sqrt}
@@ -138,7 +141,6 @@ def _line(raw: str) -> Line:
         )
     lhs, rhs = _side(tree.left), _side(tree.right)
     _refuse_open_bonds(lhs), _refuse_open_bonds(rhs)
-    _refuse_regulator_sites(lhs), _refuse_regulator_sites(rhs)
     return Line(lhs, rhs, reversible, tuple(rate_list), delete)
 
 
@@ -221,39 +223,6 @@ def _refuse_open_bonds(side: tuple[tuple[Molecule, ...], ...]) -> None:
             )
 
 
-def _refuse_regulator_sites(side: tuple[tuple[Molecule, ...], ...]) -> None:
-    """Refuse a regulator's molecule (``inhibited_by``) written with a state, or bound on sites not
-    named after each other: a scheme binds a regulator as its statement states it, and the
-    complex it forms is the one the partner notation writes, which other rows read and bind."""
-    for complex_ in side:
-        ends: dict[int, list[tuple[str, str]]] = {}
-        for m in complex_:
-            for site, value in m.sites:
-                state = value[0] if isinstance(value, tuple) else value
-                if REGULATOR_NAME.fullmatch(m.name) and (isinstance(state, str) or site in (MOD, ACT)):
-                    kind = re.sub(r"_\d+$", "", m.name)
-                    raise MechanismError(
-                        f"`{m.name}({site}={state!r})` writes a state on a regulator: a scheme "
-                        f"binds a regulator as its statement states it, so its molecule "
-                        f"takes binding sites only (`{m.name}(enz=None)`), and a state it needs is "
-                        f"written on the statement's agent (`{REGULATORS[kind]} X{{pS10}}`)"
-                    )
-                if _bond(value) is not None:
-                    ends.setdefault(_bond(value), []).append((m.name, site))
-        for bond, pair in ends.items():
-            if len(pair) != 2 or not any(REGULATOR_NAME.fullmatch(name) for name, _ in pair):
-                continue
-            (a, at_a), (b, at_b) = pair
-            if (at_a, at_b) != (b, a):
-                raise MechanismError(
-                    f"bond {bond} joins `{a}({at_a}={bond})` and `{b}({at_b}={bond})`: a regulator "
-                    f"binds on sites named after each other, `{a}({b}={bond}) % {b}({a}={bond})`, "
-                    "so the complex is the one the notation writes `E{!X}`, which other rows read; "
-                    "name each site so wherever the scheme writes it"
-                )
-
-
-# ------------------------------------------------------------------------------- roles
 def role_agents(stmt: Statement) -> dict[str, Agent]:
     """Each role the statement fills, by name: a list role by position and, holding one agent,
     by its own name too."""
@@ -269,13 +238,78 @@ def role_agents(stmt: Statement) -> dict[str, Agent]:
     return agents
 
 
-def _by_name(stmt: Statement) -> dict[str, Agent]:
-    """Every agent the statement names (:func:`statements.named_agents`), by its molecule name; the
+def _by_name(*over: Statement) -> dict[str, Agent]:
+    """Every agent the statements name (:func:`statements.named_agents`), by its molecule name; the
     first where two share one."""
     agents: dict[str, Agent] = {}
-    for agent in named_agents(stmt):
+    for agent in (a for stmt in over for a in named_agents(stmt)):
         agents.setdefault(_n(agent.name), agent)
     return agents
+
+
+def _role_names(over: tuple[Statement, ...]) -> dict[str, list[Agent]]:
+    """Each name a scheme over ``over`` reads a role's agent by, to the agents it stands for: one
+    statement's roles (:func:`role_agents`); for the statements a joint binding joins, each role
+    by its statement's position (``sub_1``), bare for every statement filling it, and a list
+    role's agent by its own position, then its statement's (``obj_from_0_1``), so a position
+    alone (``obj_from_0``) is always its statement's."""
+    names: dict[str, list[Agent]] = {}
+    for i, stmt in enumerate(over):
+        for role, agent in role_agents(stmt).items():
+            if len(over) == 1 or role in stmt._agent_order:
+                names.setdefault(role, []).append(agent)
+            if len(over) > 1:
+                names.setdefault(f"{role}_{i}", []).append(agent)
+    return names
+
+
+def _agents(over: tuple[Statement, ...]) -> dict[str, Agent]:
+    """The role names (:func:`_role_names`) that stand for one agent, each to it: a bare role the
+    joined statements fill alike."""
+    return {
+        name: given[0] for name, given in _role_names(over).items()
+        if len({name_key(a) for a in given}) == 1
+    }
+
+
+def _which(over: tuple[Statement, ...], name: str) -> tuple[Statement, str]:
+    """The statement and role a molecule ``name`` reads: a joined statement's by its position
+    (``sub_1``), else the first statement's."""
+    if len(over) > 1 and (m := re.fullmatch(r"(\w+)_(\d+)", name)) and int(m[2]) < len(over):
+        return over[int(m[2])], m[1]
+    return over[0], name
+
+
+def _mod_of(over: tuple[Statement, ...], site: str) -> Statement | None:
+    """The statement whose own modification ``site`` names: ``mod`` one statement's, ``mod_1``
+    the joined statement at that position; ``None`` for any other site."""
+    if len(over) == 1:
+        return over[0] if site == MOD else None
+    if site == MOD:
+        raise MechanismError(
+            f"`{MOD}` in a scheme joining {len(over)} statements: name each statement's own "
+            f"modification by its position, {', '.join(f'`{MOD}_{i}`' for i in range(len(over)))}"
+        )
+    if not (m := re.fullmatch(rf"{MOD}_(\d+)", site)):
+        return None
+    if int(m[1]) >= len(over):
+        raise MechanismError(f"`{site}`: the binding joins {len(over)} statements")
+    return over[int(m[1])]
+
+
+def _activity(over: tuple[Statement, ...], role: str) -> str | None:
+    """The site ``act`` names on ``role`` (:func:`_activity_site`), one across the statements that
+    fill it."""
+    stmt, base = _which(over, role)
+    if len(over) == 1 or base != role:
+        return _activity_site(stmt, base)
+    found = {_activity_site(s, role) for s in over} - {None}
+    if len(found) > 1:
+        raise MechanismError(
+            f"`{ACT}` on {role} names {sorted(found)} in the joined statements: write {role} by "
+            f"its statement's position (`{role}_0`)"
+        )
+    return next(iter(found), None)
 
 
 #: How a row names a role its statement type may leave empty, said where a mechanism reads it.
@@ -285,6 +319,13 @@ ROLE_IN_ROW = {
     "enz": "`E phosphorylates B` names an enzyme `E` (every modification alike); `B is "
     "phosphorylated` names none",
 }
+
+
+def emitted_roles(stmt: Statement) -> dict[str, str]:
+    """Each role of ``stmt`` to its agent's name, a list role's joined by commas: what an
+    :class:`mechanisms.Emission` records."""
+    return {r: ",".join(a.name for a in v) if isinstance(v, list) else (v.name if v else "")
+            for r in roles(type(stmt).__name__) for v in [getattr(stmt, r, None)]}
 
 
 def empty_role(prefix: str, reads: str, stmt: Statement, role: str) -> str:
@@ -303,9 +344,9 @@ def empty_role(prefix: str, reads: str, stmt: Statement, role: str) -> str:
     )
 
 
-def _molecule_agent(stmt: Statement, name: str, agents: dict[str, Agent]) -> Agent:
-    """The agent a scheme's molecule ``name`` is: a role's, or another the statement names."""
-    agent = agents.get(name) or _by_name(stmt).get(name)
+def _molecule_agent(over: tuple[Statement, ...], name: str, agents: dict[str, Agent]) -> Agent:
+    """The agent a scheme's molecule ``name`` is: a role's, or another the statements name."""
+    agent = agents.get(name) or _by_name(*over).get(name)
     if agent is None:
         raise MechanismError(f"the statement gives no {name}")
     return agent
@@ -316,10 +357,13 @@ def _mod_states(stmt: Statement) -> tuple[str, str] | None:
 
 
 def _activity_site(stmt: Statement, role: str) -> str | None:
-    """The site ``act`` names on ``role``: the statement's object activity, an enzyme's implied
-    activity, or the activity a subject is written with (INDRA's default ``activity``)."""
+    """The site ``act`` names on ``role``: the statement's object activity (a GEF's or GAP's
+    ``gtpbound``), an enzyme's implied activity, or the activity a subject is written with
+    (INDRA's default ``activity``)."""
     if isinstance(stmt, RegulateActivity) and role == "obj":
         return stmt.obj_activity
+    if isinstance(stmt, (Gef, Gap)) and role == "ras":
+        return "gtpbound"
     if isinstance(stmt, Modification) and role == "enz":
         return mod_acttype_map.get(type(stmt), "activity")
     agent = role_agents(stmt).get(role) or _by_name(stmt).get(role)
@@ -328,13 +372,13 @@ def _activity_site(stmt: Statement, role: str) -> str | None:
     return None
 
 
-def _site_name(stmt: Statement, role: str, site: str, agents: dict[str, Agent]) -> str:
-    if site == MOD:
+def _site_name(over: tuple[Statement, ...], role: str, site: str, agents: dict[str, Agent]) -> str:
+    if (stmt := _mod_of(over, site)) is not None:
         if not isinstance(stmt, Modification):
-            raise MechanismError(f"`{MOD}` is a modification statement's own site")
+            raise MechanismError(f"`{site}` is a modification statement's own site")
         return get_mod_site_name(stmt._get_mod_condition())
     if site == ACT:
-        name = _activity_site(stmt, role)
+        name = _activity(over, role)
         if name is None:
             raise MechanismError(f"`{ACT}` names no activity on {role}")
         return name
@@ -343,13 +387,13 @@ def _site_name(stmt: Statement, role: str, site: str, agents: dict[str, Agent]) 
     return site
 
 
-def _site_value(stmt: Statement, site: str, value):
-    """``mod`` and ``act`` states as PySB writes them for this statement."""
+def _site_value(over: tuple[Statement, ...], site: str, value):
+    """``mod`` and ``act`` states as PySB writes them for these statements."""
     if isinstance(value, tuple):
-        return (_site_value(stmt, site, value[0]), value[1])
-    if site == MOD and isinstance(value, str):
+        return (_site_value(over, site, value[0]), value[1])
+    if (stmt := _mod_of(over, site)) is not None and isinstance(value, str):
         if value not in _OFF_ON:
-            raise MechanismError(f"`{MOD}` is 'off' or 'on', not {value!r}")
+            raise MechanismError(f"`{site}` is 'off' or 'on', not {value!r}")
         return _mod_states(stmt)[_OFF_ON.index(value)]
     if site == ACT and isinstance(value, str) and value not in _ACTIVITY:
         raise MechanismError(f"`{ACT}` is 'inactive' or 'active', not {value!r}")
@@ -365,8 +409,6 @@ class _Rate:
     #: amount(...) patterns written in the row notation (`A{pS10}`), each read in ``text`` as
     #: the name `__agent<k>`
     agents: tuple[str, ...] = ()
-    #: the regulators read as `amount(inhibited_by)`, by the name the rate reads each by
-    regulators: tuple[str, ...] = ()
 
 
 def _notation_amounts(text: str) -> tuple[str, tuple[str, ...]]:
@@ -407,7 +449,6 @@ def _rate(text: str) -> _Rate:
         ) from None
     names: list[str] = []
     amounts: list[str] = []
-    regulators: list[str] = []
 
     def visit(node) -> None:
         if isinstance(node, ast.Call):
@@ -415,16 +456,8 @@ def _rate(text: str) -> _Rate:
             if fn == "amount":
                 if len(node.args) != 1 or node.keywords:
                     raise MechanismError(f"rate {text!r}: amount() takes one pattern")
-                arg = node.args[0]
-                called = isinstance(arg, ast.Call) and not arg.args and not arg.keywords
-                read = getattr(arg.func if called else arg, "id", None)
-                bare = called or isinstance(arg, ast.Name)
-                if bare and read and REGULATOR_NAME.fullmatch(read):
-                    regulators.append(read)
-                    return
                 try:
                     _refuse_open_bonds((_complex(node.args[0]),))
-                    _refuse_regulator_sites((_complex(node.args[0]),))
                 except MechanismError as exc:
                     raise MechanismError(f"rate {text!r}: {exc}") from None
                 amounts.append(ast.unparse(node.args[0]))
@@ -451,19 +484,25 @@ def _rate(text: str) -> _Rate:
             raise MechanismError(f"rate {text!r}: {ast.unparse(node)!r} is not allowed")
 
     visit(tree)
-    return _Rate(tuple(sorted(set(names))), tuple(amounts), text, agents, tuple(regulators))
+    return _Rate(tuple(sorted(set(names))), tuple(amounts), text, agents)
 
 
 def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
     """A library entry from ``{statement_type, policy, scheme, parameters}``: the scheme's rules,
     built for each row from its own agents (see the module docstring). A rate naming anything but
     the declared ``parameters`` is refused as :func:`mechanisms.written` refuses one, with
-    ``problem_ids``."""
+    ``problem_ids``. A ``statement_type`` of several joined by :data:`statements.JOIN` is a joint
+    entry, built once over the statements of the rows one binding joins, in its order: a role they
+    fill alike is read bare, any by its statement's position (``sub_1``), and each statement's own
+    modification by its position (``mod_1``)."""
     from .mechanisms import refuse_rate_names, refuse_unread
 
     stmt_type, policy = definition["statement_type"], definition["policy"]
     lines = parse(definition["scheme"])
-    known_roles = roles(stmt_type)
+    types = stmt_type.split(JOIN)
+    known_roles = [r for t in types for r in roles(t)]
+    if len(types) > 1:
+        known_roles += [f"{r}_{i}" for i, t in enumerate(types) for r in roles(t)]
     rates = [[_rate(r) for r in line.rates] for line in lines]
     declared = list(definition.get("parameters") or [])
     for line, line_rates in zip(lines, rates):
@@ -476,36 +515,48 @@ def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
     patterns = [m for line in lines for side in (line.lhs, line.rhs) for c in side for m in c]
     patterns += [_molecule(n) for rs in rates for r in rs for a in r.amounts
                  for n in _complex_nodes(a)]
-    molecules = sorted({m.name for m in patterns if REGULATOR_NAME.fullmatch(m.name)})
-    read = {
-        s.name for rs in rates for r in rs for s in _sympy(r).free_symbols
-        if REGULATOR_NAME.fullmatch(s.name)
-    } | set(molecules)
 
-    def policy_fn(stmt: Statement, model: pysb.Model, prefix: str, regulators=None):
+    def policy_fn(stmt, model: pysb.Model, prefix: str):
         from .mechanisms import Emission, _add
 
-        agents = role_agents(stmt) | (regulators or {})
+        over = stmt if isinstance(stmt, tuple) else (stmt,)
+        mint = prefix.replace(JOIN, "_")
+        agents = _agents(over)
         params: dict[str, pysb.Parameter] = {}
         amounts: dict[str, str] = {}
         rules = []
         for i, (line, line_rates) in enumerate(zip(lines, rates)):
-            lhs = _pattern_side(stmt, model, line.lhs, agents, fresh=None)
+            lhs = _pattern_side(over, model, line.lhs, agents, fresh=None)
             carried = {}
             for cp in lhs:
                 for mp in cp.monomer_patterns:
                     carried[mp.monomer.name] = carried.get(mp.monomer.name, 0) + 1
-            rhs = _pattern_side(stmt, model, line.rhs, agents, fresh=carried)
+            rhs = _pattern_side(over, model, line.rhs, agents, fresh=carried)
+            # A `|` whose way back makes a molecule the left writes in part would make it in its
+            # default state, a step no row claims (A{pS10} back to unmodified A).
+            if line.reversible:
+                back: dict[str, int] = {}
+                for cp in rhs:
+                    for mp in cp.monomer_patterns:
+                        back[mp.monomer.name] = back.get(mp.monomer.name, 0) + 1
+                whole = _pattern_side(over, model, line.lhs, agents, fresh=back)
+                if part := sorted({str(w) for w, cp in zip(whole, lhs) if str(w) != str(cp)}):
+                    raise MechanismError(
+                        f"mechanism {policy!r}: line {i + 1}, a `|`, makes on its way back "
+                        f"{', '.join(part)} where its left writes less, so the way back would set "
+                        "sites other rows set, a step no row claims: write their states on the "
+                        "left, or write the line one way"
+                    )
             values = []
             for j, rate in enumerate(line_rates):
                 for name in rate.names:
                     if name not in params:
-                        params[name] = pysb.Parameter(f"{prefix}_{name}", 1.0, _export=False)
+                        params[name] = pysb.Parameter(f"{mint}_{name}", 1.0, _export=False)
                         _add(model, params[name])
-                values.append(_rate_value(stmt, model, rate, params, agents,
-                                          f"{prefix}_rate{i}_{j}", regulators or {}, amounts))
+                values.append(_rate_value(over, model, rate, params, agents,
+                                          f"{mint}_rate{i}_{j}", amounts))
             rule = pysb.Rule(
-                f"{prefix}_r{i}",
+                f"{mint}_r{i}",
                 RuleExpression(ReactionPattern(lhs), ReactionPattern(rhs), line.reversible),
                 *values,
                 delete_molecules=line.delete_molecules,
@@ -516,65 +567,72 @@ def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
         return Emission(
             (stmt_type, policy),
             prefix,
-            {r: ",".join(a.name for a in v) if isinstance(v, list) else (v.name if v else "")
-             for r in known_roles for v in [getattr(stmt, r, None)]},
+            emitted_roles(over[0]),
             rules=tuple(rules),
             parameters=tuple(p.name for p in params.values()),
-            regulator_molecules=tuple(molecules),
             amounts=amounts,
         )
 
-    def scheme_sites(
-        stmt: Statement, given: dict, prefix: str, regulators=None
-    ) -> list[tuple[Agent, str, list | None]]:
+    def scheme_sites(stmt, given: dict, prefix: str) -> list[tuple[Agent, str, list | None]]:
         """The sites the scheme's molecules need on each monomer, for the monomer pass. A state
         it writes is checked against ``given``, each monomer's sites and their states before any
         scheme adds its own (``{name: (sites, site_states)}``; see the module docstring). A
-        molecule row ``prefix``'s statement does not name is refused, before it has a monomer,
-        saying how a mechanism reads one of the ``regulators`` (kind to agents) the row states,
-        and so is a regulator's molecule it does not state."""
-        from .mechanisms import refuse_unnamed, refuse_unstated
+        molecule row ``prefix``'s statement does not name is refused, before it has a monomer, and
+        so is a bare role the statements a joint binding joins fill with different agents."""
+        from .mechanisms import refuse_unnamed
 
-        refuse_unstated(prefix, (stmt_type, policy), molecules, regulators or {})
-        agents = role_agents(stmt) | by_name(regulators or {})
-        named = _by_name(stmt)
+        over = stmt if isinstance(stmt, tuple) else (stmt,)
+        filled = _role_names(over)
+        agents = _agents(over)
+        named = _by_name(*over)
         need = []
         added: dict[tuple[str, str], list] = {}
         # A molecule a rate reads in the row notation brings the sites its pattern names.
         read = [_notation_agent(a) for rs in rates for r in rs for a in r.agents]
         for agent in read:
             if _n(agent.name) not in named:
-                refuse_unnamed(prefix, stmt, f"mechanism {policy!r}", agent, regulators)
+                refuse_unnamed(prefix, over, f"mechanism {policy!r}", agent)
         need += [(agent, None, None) for agent in read]
         for mol in patterns:
+            if mol.name in filled and mol.name not in agents:
+                raise MechanismError(
+                    f"mechanism {policy!r}: `{mol.name}` is "
+                    f"{' and '.join(sorted({a.name for a in filled[mol.name]}))} in the joined "
+                    "statements: write it by its statement's position, "
+                    + ", ".join(f"`{mol.name}_{i}`" for i, s in enumerate(over)
+                                if mol.name in role_agents(s))
+                )
             if mol.name not in agents and mol.name not in named and mol.name not in known_roles:
-                refuse_unnamed(prefix, stmt, f"mechanism {policy!r}", Agent(mol.name), regulators)
+                refuse_unnamed(prefix, over, f"mechanism {policy!r}", Agent(mol.name))
             if mol.name in known_roles and mol.name not in agents:
-                raise MechanismError(empty_role(prefix, f"mechanism {policy!r}", stmt, mol.name))
-            agent = _molecule_agent(stmt, mol.name, agents)
+                raise MechanismError(
+                    empty_role(prefix, f"mechanism {policy!r}", *_which(over, mol.name))
+                )
+            agent = _molecule_agent(over, mol.name, agents)
             sites, site_states = given.get(_n(agent.name), ((), {}))
             for site, value in mol.sites:
                 value = value[0] if isinstance(value, tuple) else value
                 written = f"mechanism {policy!r}: `{mol.name}({site}={value!r})`"
-                if site == MOD and not isinstance(stmt, Modification):
+                modified = _mod_of(over, site)
+                if modified is not None and not isinstance(modified, Modification):
                     own = _own_sites(mol.name, site, value, sites, site_states)
                     itself = f"the site itself, as {' or '.join(own)}, or " if own else ""
                     raise MechanismError(
-                        f"{written}: `{MOD}` is a modification statement's own site, and "
-                        f"{type(stmt).__name__} is none. Write {itself}the modification on the "
-                        f"row's agent, which every `{mol.name}` in the scheme carries; "
+                        f"{written}: `{site}` is a modification statement's own site, and "
+                        f"{type(modified).__name__} is none. Write {itself}the modification on "
+                        f"the row's agent, which every `{mol.name}` in the scheme carries; "
                         f"{_sites_text(agent.name, sites, site_states)}"
                     )
-                name = _site_name(stmt, mol.name, site, agents)
+                name = _site_name(over, mol.name, site, agents)
                 if isinstance(value, str):
-                    state = _site_value(stmt, site, value)
+                    state = _site_value(over, site, value)
                     if name in sites:
                         if state not in site_states.get(name, ()):
                             raise MechanismError(
                                 f"{written} names a state {agent.name}'s site {name!r} does not "
                                 f"take; {_sites_text(agent.name, sites, site_states)}"
                             )
-                    elif site in (MOD, ACT):
+                    elif modified is not None or site == ACT:
                         own = _own_sites(mol.name, site, value, sites, site_states)
                         raise MechanismError(
                             f"{written} is site {name!r}, which {agent.name} does not have; "
@@ -583,8 +641,8 @@ def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
                         )
                     elif state not in added.setdefault((agent.name, name), []):
                         added[(agent.name, name)].append(state)
-                if site == MOD:
-                    need.append((agent, name, list(_mod_states(stmt))))
+                if modified is not None:
+                    need.append((agent, name, list(_mod_states(modified))))
                 elif site == ACT:
                     need.append((agent, name, list(_ACTIVITY)))
                 elif isinstance(value, str):
@@ -613,8 +671,12 @@ def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
         return need
 
     policy_fn.indra_policy = "default"
-    policy_fn.regulators = frozenset(read)
     policy_fn.scheme_sites = scheme_sites
+    policy_fn.writes_activity = lambda over, name, activity: any(
+        site in (ACT, activity) and _n(agent.name) == _n(name)
+        for mol in patterns for site, _ in mol.sites
+        for agent in [_agents(over).get(mol.name) or _by_name(*over).get(mol.name)] if agent
+    )
     policy_fn.scheme = definition["scheme"]
     return policy_fn
 
@@ -676,27 +738,35 @@ def _complex_nodes(text: str):
     return out
 
 
-def _pattern_side(stmt, model, side, agents, fresh):
-    """One side's ComplexPatterns. ``fresh`` (right-hand side only) counts the molecules of each
-    monomer the left carries; one beyond them is new, and written in full
-    (:func:`mechanisms.default_state`)."""
+def _pattern_side(over, model, side, agents, fresh):
+    """One side's ComplexPatterns. ``fresh`` (a side the rule makes: the right, and the left of a
+    ``|``) counts the molecules of each monomer the other side carries; one beyond them is new,
+    and written in full (:func:`mechanisms.default_state`)."""
     from .mechanisms import _plain, default_state
 
     left = dict(fresh or {})
     out = []
     for complex_ in side:
         mps = []
-        for mol in complex_:
-            agent = _molecule_agent(stmt, mol.name, agents)
+        names = [_molecule_agent(over, mol.name, agents).name for mol in complex_]
+        for at, mol in enumerate(complex_):
+            agent = _molecule_agent(over, mol.name, agents)
             monomer = model.monomers[_n(agent.name)]
-            stated = _plain(get_site_pattern(agent), bound=False)
+            # Its bonds held as written (`ANY`), but to a partner in this complex, whose bond the
+            # scheme writes; a molecule made new is free of all but those it writes.
+            others = names[:at] + names[at + 1:]
+            stated = {site: value for site, value in _plain(get_site_pattern(agent)).items()
+                      if value is not ANY or not any(
+                          get_binding_site_name(bc.agent) == site and bc.agent.name in others
+                          for bc in agent.bound_conditions)}
             given = {
-                _site_name(stmt, mol.name, s, agents): _site_value(stmt, s, v) for s, v in mol.sites
+                _site_name(over, mol.name, s, agents): _site_value(over, s, v) for s, v in mol.sites
             }
             state = {**stated, **given}
             if fresh is not None:
                 left[monomer.name] = left.get(monomer.name, 0) - 1
                 if left[monomer.name] < 0:
+                    state = {k: v for k, v in state.items() if k in given or v is not ANY}
                     for site, value in default_state(monomer).items():
                         state.setdefault(site, value)
             unknown = sorted(set(state) - set(monomer.sites))
@@ -716,36 +786,17 @@ def _notation_agent(text: str) -> Agent:
         raise MechanismError(f"amount({text}): {exc}") from None
 
 
-def _sympy(rate: _Rate) -> sympy.Expr:
-    """``rate`` as one expression over its parameters, its regulators by name and every other
-    amount a name of its own: the names a rate reads."""
-    text = _REGULATOR_AMOUNT.sub(r"\1", rate.text)
-    for k, pattern in enumerate(rate.amounts):
-        text = text.replace(f"amount({pattern})", f"__amount{k}", 1)
-    names = set(re.findall(r"[A-Za-z_]\w*", text)) - set(_FUNCTIONS)
-    return sympy.sympify(
-        text.replace("^", "**"), locals={**{n: sympy.Symbol(n) for n in names}, **_FUNCTIONS}
-    )
-
-
-def _rate_value(stmt, model, rate: _Rate, params, agents, name, regulators, amounts):
-    """``rate`` as the value of a rule, ``name`` if an expression, each amount it reads besides
-    its regulators an observable, recorded in ``amounts`` (its name -> the amount as written)."""
+def _rate_value(over, model, rate: _Rate, params, agents, name, amounts):
+    """``rate`` as the value of a rule, ``name`` if an expression, each amount it reads an
+    observable, recorded in ``amounts`` (its name -> the amount as written)."""
     from indra.assemblers.pysb.assembler import get_monomer_pattern
 
     from .mechanisms import _add
 
-    if (not rate.amounts and not rate.agents and not rate.regulators
-            and re.fullmatch(r"[A-Za-z_]\w*", rate.text)):
+    if not rate.amounts and not rate.agents and re.fullmatch(r"[A-Za-z_]\w*", rate.text):
         return params[rate.text]
     observables = {}
-    text = _REGULATOR_AMOUNT.sub(r"\1", rate.text)
-    for regulator in sorted(set(rate.regulators)):
-        obs = pysb.Observable(
-            f"{name}_{regulator}", get_monomer_pattern(model, regulators[regulator]), _export=False
-        )
-        _add(model, obs)
-        observables[regulator] = obs
+    text = rate.text
     for k, written in enumerate(rate.agents):
         obs = pysb.Observable(
             f"{name}_agent{k}",
@@ -756,7 +807,7 @@ def _rate_value(stmt, model, rate: _Rate, params, agents, name, regulators, amou
         observables[f"__agent{k}"] = obs
         amounts[obs.name] = written
     for k, pattern in enumerate(rate.amounts):
-        (cp,) = _pattern_side(stmt, model, (tuple(_molecule(n) for n in _complex_nodes(pattern)),),
+        (cp,) = _pattern_side(over, model, (tuple(_molecule(n) for n in _complex_nodes(pattern)),),
                               agents, fresh=None)
         obs = pysb.Observable(f"{name}_amount{k}", cp, _export=False)
         _add(model, obs)
@@ -790,6 +841,8 @@ def placeholder(stmt_type: str, enzyme: bool = True) -> Statement:
     Without ``enzyme``, a modification names none."""
     if stmt_type in ABSTRACT:
         raise MechanismError(f"{stmt_type} is no statement a row can use")
+    if JOIN in stmt_type:
+        raise MechanismError(f"{stmt_type} is built over the rows one binding joins")
     cls = get_statement_by_name(stmt_type)
     args = dict(_EXTRA.get(stmt_type, {}))
     for role in cls._agent_order:
@@ -830,21 +883,12 @@ def describe(stmt_type: str, policy: str, library) -> str:
 
 def _on_placeholder(stmt_type: str, policy: str, library):
     """The entry ``(stmt_type, policy)`` of ``library`` built for :func:`placeholder`'s statement:
-    the statement, the model and the emission. An entry that reads regulators is given
-    placeholder ones, named as its rates read them."""
+    the statement, the model and the emission."""
     from .mechanisms import assemble
 
-    names = sorted(getattr(library.get((stmt_type, policy)), "regulators", ()))
-    stated: dict[str, list[Agent]] = {}
-    for name in names:
-        kind, _, position = name.rpartition("_") if name[-1].isdigit() else (name, "", "")
-        stated[kind] = [Agent(f"{kind}_{i}") for i in range(max(len(stated.get(kind, ())),
-                                                              int(position or 0) + 1))]
-    # One of a kind, read by its kind's own name, is named so.
-    stated = {k: [Agent(k)] if len(v) == 1 and k in names else v for k, v in stated.items()}
     stmt = placeholder(stmt_type)
     try:
-        model, (emission,) = assemble([(stmt, policy, "r", None, stated)], {}, library)
+        model, (emission,) = assemble([(stmt, policy, "r")], {}, library)
     except MechanismError as exc:
         if getattr(stmt, "enz", None) is None:
             raise
@@ -852,7 +896,7 @@ def _on_placeholder(stmt_type: str, policy: str, library):
         # Any other refusal is the one to report.
         stmt = placeholder(stmt_type, enzyme=False)
         try:
-            model, (emission,) = assemble([(stmt, policy, "r", None, stated)], {}, library)
+            model, (emission,) = assemble([(stmt, policy, "r")], {}, library)
         except MechanismError:
             raise exc from None
     return stmt, model, emission

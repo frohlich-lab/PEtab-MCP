@@ -1,62 +1,55 @@
 """Causal constraints: claims the model must make, given when the session starts (PEtab-MCP#134).
 
-A constraint is a ``statements`` row without a binding, ending with what it requires of the model:
+A constraint is a ``statements`` row without a binding:
 
-    c1: EPO phosphorylates EpoR_JAK2 at Y1007, directly          # [curated] Bachmann et al. 2011
-    c2: EpoR_JAK2{pY1007} phosphorylates STAT5 at Y694, inhibited by SOCS3, directly
-    c3: EPO increases SOCS3, indirectly
-    c4: not EPO phosphorylates STAT5, directly
-    c5: STAT5 does not affect EPO, indirectly
+    c1: EPO phosphorylates EpoR_JAK2 at Y1007          # [curated] Bachmann et al. 2011
+    c2: EPO increases SOCS3
+    c3: STAT5 does not affect EPO
     a1: STAT5{pY694} is active
+    c4: EPO activates STAT5
 
-Each is read, once, into what it asks: that its subject, raised, move each of some forms one way
-(:class:`Constraint`). ``, directly`` asks it of one row's reaction, the subject its catalyst, one
-of its regulators or a reactant, and every form the constraint's own reaction changes moving as it
-does (a phosphorylation makes the phosphorylated form and takes the unphosphorylated one).
-``, indirectly`` asks it of the network the rows expand to, for the form the constraint is about,
-traced from the subject (:mod:`tracing`). There is no default. ``not <statement>, directly``
-holds where no row entails the statement, and ``X does not affect Y`` where no row (``directly``)
-or no trace (``indirectly``) moves any form of Y from X, either way. ``<agent> is active``
-(``inactive``, ``as kinase``) declares the forms ``activates`` and ``inhibits`` are about:
-activity is what the user says, never inferred from the agent's rows, and an activity constraint
-on an undeclared agent is refused as the file loads. A regulator of a reaction a declared active
-form catalyses moves that activity, as ``as_indra`` projects it ("IBMX inhibits PDE").
+Each is read, once, into what it asks (:class:`Constraint`): that its subject, raised, move a form
+of an agent one way, traced from the subject through the network the rows expand to
+(:mod:`tracing`). The subject is the statement's catalyst, or the enzyme of a self-modification (a
+statement with neither, a binding, names no cause to trace); the form is what its reaction makes (a
+phosphorylation's phosphorylated substrate), or what a removal takes away. ``X does not affect Y``
+holds where the trace moves no form of Y from X. ``<agent> is active`` (``inactive``, ``as
+kinase``) declares the forms ``activates`` and ``inhibits`` are about: activity is what the user
+says, never inferred from the agent's rows, and an activity constraint on an undeclared agent is
+refused as the file loads. A regulator of a reaction a declared active form catalyses moves that
+activity ("IBMX inhibits PDE").
 
-Every claim is a row's own: its reaction (:data:`statements._REACTIONS`), its catalyst, and each
-regulator as the kind its rate records (:attr:`mechanisms.Emission.derived`, signed on the
-version's bounds by :func:`regulation.resign`), never the kind the statement states: a row stating
-SOCS3 ``activated by`` on a rate that falls with it satisfies "SOCS3 decreases STAT5{pY694}". A
-regulator its rate cannot sign (``modulated_by``) claims no direction, so it satisfies no signed
-constraint, but it is an effect, so it breaks ``does not affect``.
+A regulator hands a change on as the kind its rate records (:attr:`mechanisms.Emission.derived`,
+signed on the version's bounds by :func:`regulation.resign`). One its rate cannot sign
+(``modulated_by``) hands on no direction, so it carries no signed constraint, but it is an effect,
+so it breaks ``does not affect``.
 
 An amount is read as a readout reads it: the sum over the species holding an agent in the stated
-form, the total where none is stated, and only a net change counts (:func:`_moves`). A row that
-moves an agent between forms inside the set it names changes nothing (``EGF binds EGFR`` leaves
-total EGFR as it is).
+form, the total where none is stated, and only a net change counts. A row that moves an agent
+between forms inside the set it names changes nothing (``EGF binds EGFR`` leaves total EGFR as it
+is).
 
-Indirect constraints were first checked on chains of the rows' claims, read by hand from each
-statement (#134's prototype and #136's first version). Each special case it needed (a binding's
-complex coming apart, a link into a complex needing more of the complex itself, a step through the
-same row twice, sequestration at any step) was a hand-written reading of mechanics that BioNetGen's
-matching already decides, so tracing replaced it: on the formulations #134 measured it holds every
-true claim, the one the chains refused included (PRKACA raising cAMP), and one false claim fewer.
-The three false claims it holds each have a route of its sign beside the one that wins in
-simulation (bachmann's SHP1 and SOCS3 feedbacks, boehm's STAT5A coming back from the
-heterodimer). Whether a model moves its object one way or the other is not
-decidable from its structure once it has feedback (on those formulations a route of the opposite
-sign exists for most true indirect claims), so an indirect constraint holds wherever the trace
-moves it as claimed, whatever else the trace also finds; which way the fitted model moves it is the
-fit's to say. There is no signed indirect negative (``not X increases Y, indirectly``) for the same
-reason: feedback breaks it on true models, and the way out would be deleting true feedback.
+Constraints were first checked on chains of the rows' claims, read by hand from each statement
+(#134's prototype and #136's first version). Each special case it needed (a binding's complex
+coming apart, a link into a complex needing more of the complex itself, a step through the same row
+twice, sequestration at any step) was a hand-written reading of mechanics that BioNetGen's matching
+already decides, so tracing replaced it: on the formulations #134 measured it holds every true
+claim, the one the chains refused included (PRKACA raising cAMP), and one false claim fewer. The
+three false claims it holds each have a route of its sign beside the one that wins in simulation
+(bachmann's SHP1 and SOCS3 feedbacks, boehm's STAT5A coming back from the heterodimer). Whether a
+model moves its object one way or the other is not decidable from its structure once it has
+feedback (on those formulations a route of the opposite sign exists for most true claims), so a
+constraint holds wherever the trace moves it as claimed, whatever else the trace also finds; which
+way the fitted model moves it is the fit's to say. There is no signed negative (``not X increases
+Y``) for the same reason: feedback breaks it on true models, and the way out would be deleting true
+feedback.
 
 Agents are matched by NAME, the model's identity: two agents may share a grounding (bachmann's
 SOCS3 and SOCS3_oe, a gene's nRNA, mRNA and protein), so INDRA's comparisons run on copies keyed
-by name (:func:`statements.named`, PEtab-MCP#137). Direct constraints
-read the statements record alone and cost milliseconds; an indirect one runs BioNetGen on the
-model the rows build, once to expand it and once per subject it traces (seconds to a minute on the
-formulations measured). A
-constraint's statement is read by :func:`notation.statement`, the row reader's own; the
-qualifier, ``not``, ``does not affect`` and ``is active`` are this module's.
+by name (:func:`statements.named`, PEtab-MCP#137). A check runs BioNetGen on the model the rows
+build, once to expand it and once per subject it traces (seconds to a minute on the formulations
+measured). A constraint's statement is read by :func:`notation.statement`, the row reader's own;
+``does not affect`` and ``is active`` are this module's.
 """
 
 from __future__ import annotations
@@ -64,17 +57,13 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from .errors import ValidationError
 
-#: A recorded regulator kind's sign; ``modulated_by`` claims none.
-_SIGN = {"activated_by": 1, "inhibited_by": -1, "modulated_by": None}
-
 _LINE = re.compile(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*)", re.S)
-_QUALIFIED = re.compile(r"(.*?),\s*(directly|indirectly)\s*", re.S)
 _ACTIVE = re.compile(r"(.+?)\s+is\s+(active|inactive)(?:\s+as\s+([A-Za-z_]+))?")
 _UNAFFECTED = re.compile(r"(.+?)\s+does\s+not\s+affect\s+(.+)")
 
@@ -95,21 +84,14 @@ class _Form(NamedTuple):
 
 @dataclass
 class Constraint:
-    """A constraint as written (``text`` without its id, ``claim`` without its qualifier) and what
-    it asks: that ``subject`` (``None``: a row's reaction itself), raised, move ``forms``, every one
-    of them (``every``) or any, through one row (``direct``) with ``regulators`` (kind, agent)
-    recorded on it, or traced through the network (:mod:`tracing`); ``negated``, that no row
-    does."""
+    """A constraint as written (``text``, without its id) and what it asks: that ``subject``,
+    raised, move any of ``forms`` the way it says, traced through the network the rows expand to
+    (:mod:`tracing`)."""
 
     id: str
     text: str
-    claim: str
-    direct: bool
     subject: Any
     forms: list[_Form]
-    every: bool = False
-    regulators: list[tuple[str, Any]] = field(default_factory=list)
-    negated: bool = False
     source: str | None = None
 
 
@@ -206,35 +188,32 @@ def _active_form(cid, body, m, source, groundings) -> ActiveForm:
 
 
 def _constraint(cid, body, source, active_forms, groundings) -> Constraint:
-    from indra.statements import RegulateActivity, RemoveModification, SelfModification
+    from indra.statements import RegulateActivity, RemoveModification
 
     from . import notation
-    from .statements import problems, regulators
+    from .statements import problems
 
-    q = _QUALIFIED.fullmatch(body)
-    if not q:
+    if body.startswith("not "):
         raise ConstraintError(
-            f"says neither `, directly` nor `, indirectly`: write `{body}, directly` (a row states "
-            f"it) or `{body}, indirectly` (the network the rows expand to carries it)"
+            "there is no `not ...`. In a model with feedback the network usually moves it each "
+            "way, so it would refuse true models; write `X does not affect Y` (no traced change "
+            "either way)"
         )
-    claim, direct = q.group(1).strip(), q.group(2) == "directly"
-    negated = claim.startswith("not ")
-    said = claim[4:].strip() if negated else claim
-    if pair := _UNAFFECTED.fullmatch(said):
-        if negated:
-            raise ConstraintError(
-                "`not ... does not affect` is `... affects`; write the claim it makes"
-            )
+    if pair := _UNAFFECTED.fullmatch(body):
         subject, obj = (_agent(notation.parse_agent(a, groundings)) for a in pair.groups())
-        return Constraint(cid, body, claim, direct, subject, [_Form(obj, None)], source=source)
-    st = statement_json(said, groundings)
+        return Constraint(cid, body, subject, [_Form(obj, None)], source)
+    st = statement_json(body, groundings)
     if unread := problems(st):
         raise ConstraintError("; ".join(unread))
     stmt = _stmt(st)
     if stmt is None:
         raise ConstraintError("not a statement INDRA can read")
-    regs = [(kind, a) for kind, given in regulators(st).items() for a in given]
     subject = _subject(stmt)
+    if subject is None:
+        raise ConstraintError(
+            f"a {type(stmt).__name__} names no cause and effect to trace; write the cause and the "
+            "effect it is about (`X increases Y`)"
+        )
     if isinstance(stmt, RegulateActivity):
         way = 1 if stmt.is_activation else -1
         forms = [
@@ -250,49 +229,26 @@ def _constraint(cid, body, source, active_forms, groundings) -> Constraint:
                 f"is active: declare one (`a1: {stmt.obj.name}{{pS10}} is active`), or name the "
                 f"form the constraint is about (`... increases {stmt.obj.name}{{pS10}}`)"
             )
-        every = False
-    else:
-        reactants, products = _reaction(stmt)
-        forms = [_Form(p, way) for p, way in products]
-        if not isinstance(stmt, SelfModification):  # an enzyme modifying itself is its subject
-            forms += [_Form(r, -1) for r in reactants]
-        if isinstance(stmt, RemoveModification):  # about the modified form it takes away
-            forms.reverse()
-        every = True
-    if not direct:
-        if negated:
-            raise ConstraintError(
-                "there is no `not ..., indirectly`. In a model with feedback the network usually "
-                "moves it each way, so it would refuse true models; write `X does not affect Y, "
-                "indirectly` (no traced change either way), or `not ..., directly`"
-            )
-        if regs:
-            raise ConstraintError(
-                "a regulator is a claim about one row's reaction; state it in a `directly` constraint"
-            )
-        if subject is None:
-            raise ConstraintError(
-                f"a {type(stmt).__name__} names no cause and effect to trace; write it `, directly`"
-            )
-        forms, every = (forms[:1], False) if every else (forms, every)
-    return Constraint(cid, body, claim, direct, subject, forms, every, regs, negated, source)
+        return Constraint(cid, body, subject, forms, source)
+    reactants, products = _reaction(stmt)
+    forms = [*(_Form(p, way) for p, way in products), *(_Form(r, -1) for r in reactants)]
+    if isinstance(stmt, RemoveModification):  # about the modified form it takes away
+        forms.reverse()
+    return Constraint(cid, body, subject, forms[:1], source)
 
 
 def statement_json(text: str, groundings: dict[str, dict] | None = None) -> dict:
-    """A statement in the notation (:func:`notation.statement`, then the regulators it states) as
-    INDRA's JSON. Raises :class:`notation.NotationError`."""
+    """A statement in the notation (:func:`notation.statement`) as INDRA's JSON. Raises
+    :class:`notation.NotationError`."""
     from . import notation
-    from .statements import REGULATORS
 
     r = notation._Reader(text, groundings or {})
     st = notation.statement(r)
-    while r.take(","):
-        kind = next((k for k, words in REGULATORS.items() if r.take(words)), None)
-        if kind is None or kind in st:
-            r.fail(f"expected one of {', '.join(map(repr, REGULATORS.values()))}, each once")
-        st[kind] = [r.agent()]
-        while r.take("and"):
-            st[kind].append(r.agent())
+    rest = r.text[r.pos:]
+    if re.fullmatch(r"\s*,\s*(?:in)?directly\s*", rest):
+        r.fail("a constraint takes no `, directly` or `, indirectly`: every one is traced; drop it")
+    if re.match(r"\s*,\s*(?:activated|inhibited|modulated) by\b", rest):
+        r.fail("a constraint states no regulator: the network the rows expand to carries it")
     if not r.done():
         r.fail("unexpected text")
     return st
@@ -314,9 +270,9 @@ def _agent(data: dict):
 def _stmt(statement: dict):
     from indra.statements import stmts_from_json
 
-    from .statements import indra_part, with_defaults
+    from .statements import with_defaults
 
-    got = stmts_from_json([with_defaults(indra_part(statement))])
+    got = stmts_from_json([with_defaults(statement)])
     return got[0] if got else None
 
 
@@ -428,94 +384,56 @@ def _subject(stmt):
     return stmt.enz if isinstance(stmt, SelfModification) else _catalyst(stmt)[0]
 
 
-# -------------------------------------------------------------------------------------- claims
+# ------------------------------------------------------------------------------------- changes
 @dataclass
 class _Step:
-    """One reaction a row claims: what drives it, each ``(agent, sign, role)`` (sign ``None`` for a
-    regulator its rate does not sign), and what it changes, each ``(agent, change)``."""
+    """What one row's reaction changes, each ``(agent, change)``."""
 
     prefix: str
-    drivers: list[tuple[Any, int | None, str]]
     effects: list[tuple[Any, int]]
 
 
 def steps(record: dict | None) -> list[_Step]:
-    """The reactions ``record``'s rows (a statements record) claim, regulators as recorded."""
-    from indra.statements import SelfModification
+    """What the reaction of each of ``record``'s rows (a statements record) changes. A chain folded
+    into one rate (:attr:`mechanisms.Emission.folded`) changes its last row's reaction alone, the
+    one its conversions compose into (:attr:`mechanisms.Emission.reaction`): its other rows are
+    folded away."""
+    from .statements import Composed
 
-    from .statements import regulators
-
+    rows = (record or {}).get("rows", [])
+    folded = {p for row in rows for p in ((row.get("emission") or {}).get("folded") or ())}
     out = []
-    for row in (record or {}).get("rows", []):
+    for row in rows:
         stmt = _stmt(row["statement"])
-        if stmt is None:
+        if stmt is None or row["prefix"] in folded:
             continue
-        derived = (row.get("emission") or {}).get("derived") or {}
+        if composed := (row.get("emission") or {}).get("reaction"):
+            stmt = Composed.from_json(composed)
         reactants, products = _reaction(stmt)
-        # An enzyme modifying itself catalyses no other molecule: it drives its row as its
-        # reactant (read as a catalyst, a complex holding a modified one "made" more of the rest).
-        catalyst = None if isinstance(stmt, SelfModification) else _subject(stmt)
-        drivers = [(catalyst, 1, "catalyst")] if catalyst is not None else []
-        for kind, given in regulators(row["statement"]).items():
-            for i, agent in enumerate(given):
-                drivers.append((agent, _SIGN[derived.get(f"{kind}_{i}", kind)], "regulator"))
-        drivers += [(r, 1, "reactant") for r in reactants]
-        out.append(_Step(row["prefix"], drivers, [*products, *((r, -1) for r in reactants)]))
+        out.append(_Step(row["prefix"], [*products, *((r, -1) for r in reactants)]))
     return out
 
 
-def _moves(changes: list[tuple[Any, int]], target, strict: bool = False) -> set[int]:
-    """Which ways ``changes`` move ``target``'s amount: by their net over the forms within it, and,
-    unless ``strict``, by their net over the forms that may be partly within it (a product whose
-    location the row leaves to the model's default, read by a row that names one). Each part is
-    netted on its own: a binding that moves EGFR from free to bound leaves EGFR{pY1068} as it is."""
-    within = sum(c for e, c in changes if refines(e, target))
-    partly = (
-        0
-        if strict
-        else sum(c for e, c in changes if not refines(e, target) and compatible(e, target))
-    )
-    return {1 if n > 0 else -1 for n in (within, partly) if n}
-
-
-def _moved(step: _Step, d: int | None, form: _Form, strict: bool = False) -> set[int]:
-    """Which ways ``step``, driven by ``d``, moves ``form``, per unit of its flux. A form any change
-    of which counts (``does not affect``) moves with any change of the agent; a declared active
-    form's activity moves with its flux where ``d`` regulates a reaction the form catalyses."""
+def _moved(step: _Step, form: _Form) -> bool:
+    """Whether ``step`` changes ``form``: any form of its agent, for a form any change of which
+    counts (``does not affect``); else by the net over the forms within it, or over those that may
+    be partly within it (a product whose location the row leaves to the model's default, read by a
+    row that names one), each netted on its own: a binding that moves EGFR from free to bound
+    leaves EGFR{pY1068} as it is."""
     if form.way is None:
-        return {1 if c > 0 else -1 for e, c in step.effects if compatible(e, form.agent)}
-    out = _moves(step.effects, form.agent, strict)
-    if (
-        form.active
-        and d is not None
-        and step.drivers[d][2] == "regulator"
-        and any(role == "catalyst" and compatible(a, form.agent) for a, _, role in step.drivers)
-    ):
-        out.add(1)
-    return out
-
-
-def _holds(step: _Step, d: int | None, flux: int, c: Constraint, want: int | None, **kw) -> bool:
-    """Whether ``step``, driven by ``d`` at ``flux``, moves ``c``'s forms the way ``want``s: as
-    claimed (``1``) or any way (``None``); ``every`` form, or one."""
-
-    def one(form: _Form) -> bool:
-        ways = _moved(step, d, form, **kw)
-        return (
-            bool(ways)
-            if want is None or form.way is None
-            else (any(flux * g == want * form.way for g in ways))
-        )
-
-    return (all if c.every else any)(one(f) for f in c.forms)
+        return any(compatible(e, form.agent) for e, _ in step.effects)
+    within = sum(c for e, c in step.effects if refines(e, form.agent))
+    partly = sum(
+        c for e, c in step.effects if not refines(e, form.agent) and compatible(e, form.agent)
+    )
+    return bool(within or partly)
 
 
 # --------------------------------------------------------------------------------------- check
 @dataclass
 class Verdict:
-    """Whether a constraint holds, and on what: the rows that claim it (``directly``) or whose
-    reactions move its form, traced from its subject (``indirectly``); or why it does not; or,
-    held, why it could not be checked."""
+    """Whether a constraint holds, and on what: the rows whose reactions move its form, traced
+    from its subject; or why it does not; or, held, why it could not be checked."""
 
     ok: bool
     rows: tuple[str, ...] = ()
@@ -537,40 +455,19 @@ def check(
     constraints: Constraints, record: dict | None, model: Callable[[], tuple] | None = None
 ) -> dict[str, Verdict]:
     """Each constraint's :class:`Verdict` on the model ``record`` (a statements record, ``None``
-    for a model not built from statements, which claims nothing). ``model`` builds the PySB model
-    the record's rows build, seeded, and its emissions (:func:`operations.statements_model`): what
-    an indirect constraint is traced on, built only where there is one."""
-    claimed = steps(record)
-    indirect = [c for c in constraints.items if not c.direct]
-    traced = _traced(indirect, record, model) if indirect else {}
-    return {c.id: traced[c.id] if c.id in traced else _direct(c, claimed) for c in constraints.items}
-
-
-def _direct(c: Constraint, claimed: list[_Step]) -> Verdict:
-    rows = _claiming(c, claimed)
-    if c.negated or c.forms[0].way is None:
-        unaffected = c.forms[0].way is None
-        who = f"row{'s' if len(rows) > 1 else ''} `{'`, `'.join(rows)}`"
-        said = f"{who} claim{'' if len(rows) > 1 else 's'} " + (
-            f"{_text(c.subject)} changes {_text(c.forms[0].agent)}" if unaffected else "it"
-        )
-        return Verdict(not rows, tuple(rows), why=said if rows else None)
-    return Verdict(True, tuple(rows)) if rows else Verdict(False, why=_why_direct(c, claimed))
-
-
-def _traced(
-    items: list[Constraint], record: dict | None, model: Callable[[], tuple] | None
-) -> dict[str, Verdict]:
-    """The indirect constraints' verdicts, one trace per subject (:mod:`tracing`): a model whose
-    rows move none of a constraint's forms from its subject, or not as claimed, breaks it. One
-    whose network holds no species of a constraint's subject, or of any of its forms, is not
-    traced for it (:func:`_missing`). A trace that fails is no reason to refuse a model: it
-    holds, unchecked, and says why."""
+    for a model not built from statements, which claims nothing), one trace per subject
+    (:mod:`tracing`): a model whose rows move none of a constraint's forms from its subject, or
+    not as claimed, breaks it. ``model`` builds the PySB model the record's rows build, seeded,
+    and its emissions (:func:`operations.statements_model`), built only where there is a
+    constraint to trace. One whose network holds no species of a constraint's subject, or of any
+    of its forms, is not traced for it (:func:`_missing`). A trace that fails is no reason to
+    refuse a model: it holds, unchecked, and says why."""
     import logging
 
     from . import tracing
 
-    if not (record or {}).get("rows"):
+    items = constraints.items
+    if not items or not (record or {}).get("rows"):
         return {c.id: Verdict(c.forms[0].way is None, why=None if c.forms[0].way is None else
                               "no row claims anything") for c in items}
     try:
@@ -582,14 +479,14 @@ def _traced(
                 for c in items}
     derived = {row["prefix"]: (row.get("emission") or {}).get("derived") or {}
                for row in record["rows"]}
-    claimed = steps(record)
+    reactions = steps(record)
     groups: dict[tuple[str, bool], list[Constraint]] = {}
     for c in items:
         groups.setdefault((_text(c.subject), c.forms[0].way is None), []).append(c)
     out = {}
     for (subject_text, unsigned), cs in groups.items():
         subject = cs[0].subject
-        missing = {c.id: why for c in cs if (why := _missing(built, c, claimed))}
+        missing = {c.id: why for c in cs if (why := _missing(built, c, reactions))}
         # Nothing moves what no species holds: `does not affect` holds, a signed claim breaks.
         out |= {
             cid: Verdict(unsigned, why=None if unsigned else why) for cid, why in missing.items()
@@ -611,7 +508,7 @@ def _traced(
                     for c in cs}
             continue
         for c in cs:
-            out[c.id] = _read_trace(c, found.moved, found.reached, claimed)
+            out[c.id] = _read_trace(c, found.moved, found.reached, reactions)
     return out
 
 
@@ -629,7 +526,7 @@ def _held(model, agent) -> bool:
     return any(match_complex_pattern(pattern, sp) for sp in model.species)
 
 
-def _missing(model, c: Constraint, claimed: list[_Step]) -> str | None:
+def _missing(model, c: Constraint, reactions: list[_Step]) -> str | None:
     """What ``c`` needs that no species of ``model``'s expanded network holds, and what adds it:
     its subject, or every one of its forms; ``None`` where the network holds both."""
     if not _held(model, c.subject):
@@ -637,7 +534,7 @@ def _missing(model, c: Constraint, claimed: list[_Step]) -> str | None:
     if any(_held(model, f.agent) for f in c.forms):
         return None
     form = c.forms[0]
-    changers = sorted({s.prefix for s in claimed if _moved(s, None, form)})
+    changers = sorted({s.prefix for s in reactions if _moved(s, form)})
     return _absent(model, form.agent, "", changers)
 
 
@@ -670,7 +567,7 @@ def _absent(model, agent, role: str, changers: tuple[str, ...] | list[str] = ())
     )
 
 
-def _read_trace(c: Constraint, moved: dict, reached: list[str], claimed: list[_Step]) -> Verdict:
+def _read_trace(c: Constraint, moved: dict, reached: list[str], reactions: list[_Step]) -> Verdict:
     """``c``'s verdict on what tracing its subject moved: any of its forms the way it claims (any
     way, for ``does not affect``, which holds where none moves)."""
     from .tracing import Moved
@@ -690,7 +587,7 @@ def _read_trace(c: Constraint, moved: dict, reached: list[str], claimed: list[_S
     form = c.forms[0]
     what = _text(form.agent) if not form.active else f"the activity of {form.agent.name}"
     way = "raises" if form.way > 0 else "lowers"
-    changers = sorted({s.prefix for s in claimed if _moved(s, None, form)})
+    changers = sorted({s.prefix for s in reactions if _moved(s, form)})
     traced = [name for name in reached if name != _name(c.subject.name)]
     return Verdict(False, why=(
         f"tracing {subject} through the network its rows expand to never {way} {what}; "
@@ -698,98 +595,6 @@ def _read_trace(c: Constraint, moved: dict, reached: list[str], claimed: list[_S
            if traced else "it reaches no other agent")
         + (f"; the rows that change {what} are `{'`, `'.join(changers[:8])}`" if changers else "")
     ))
-
-
-def _claiming(c: Constraint, claimed: list[_Step]) -> list[str]:
-    """The rows whose one reaction claims what ``c`` asks: driven by its subject (as catalyst,
-    regulator or reactant, of the kind its rate records) with ``c``'s regulators recorded on it, its
-    own forms being ``c``'s (strict), not merely overlapping them."""
-    want = None if c.forms[0].way is None else 1
-    rows = []
-    for s in claimed:
-        if not all(
-            any(
-                role == "regulator" and k == _SIGN[kind] and compatible(a, agent)
-                for a, k, role in s.drivers
-            )
-            for kind, agent in c.regulators
-        ):
-            continue
-        ways = (
-            [(1, None)]
-            if c.subject is None
-            else [
-                (k, d)
-                for d, (a, k, _) in enumerate(s.drivers)
-                if (k is not None or want is None) and compatible(a, c.subject)
-            ]
-        )
-        if any(_holds(s, d, k or 1, c, want, strict=True) for k, d in ways):
-            rows.append(s.prefix)
-    return list(dict.fromkeys(rows))
-
-
-def _why_direct(c: Constraint, claimed: list[_Step]) -> str:
-    """Why no row claims ``c``: the rows that change what it is about, and what each lacks."""
-    from .statements import REGULATORS
-
-    form = c.forms[0]
-    what = _text(form.agent) if not form.active else f"the activity of {form.agent.name}"
-    changers = [s for s in claimed if _moved(s, None, form)]
-    if not changers:
-        return f"no row changes {what}"
-    said = []
-    for s in changers:
-        found = [
-            (d, k, role)
-            for d, (a, k, role) in enumerate(s.drivers)
-            if c.subject is not None and compatible(a, c.subject)
-        ]
-        missing = [
-            f"`{REGULATORS[kind]} {_text(a)}`"
-            for kind, a in c.regulators
-            if not any(
-                r == "regulator" and kk == _SIGN[kind] and compatible(x, a)
-                for x, kk, r in s.drivers
-            )
-        ]
-        if not found:
-            continue
-        if all(k is None for _, k, _ in found):
-            said.append(
-                f"`{s.prefix}` states {_text(c.subject)}, but its rate does not sign it "
-                "(recorded `modulated_by`)"
-            )
-        elif missing:
-            said.append(
-                f"`{s.prefix}` has {_text(c.subject)} but not {', '.join(missing)} as its "
-                "rate records them"
-            )
-        elif not any(  # which way it moves what the constraint is about
-            k is not None and k * g == form.way
-            for d, k, _ in found
-            for g in _moved(s, d, form)
-        ):
-            regulated = any(r == "regulator" for _, _, r in found)
-            said.append(
-                f"`{s.prefix}` has {_text(c.subject)} change {what} the other way"
-                + (" (as its rate records it)" if regulated else "")
-            )
-        else:
-            said.append(
-                f"`{s.prefix}` has {_text(c.subject)} make {what}, but not from what the "
-                "constraint's reaction takes"
-            )
-    if said:
-        return "; ".join(dict.fromkeys(said))
-    names = ", ".join(f"`{s.prefix}`" for s in changers[:6])
-    if c.subject is None:
-        return f"rows {names} change {what}, and none takes what it takes"
-    return (
-        f"rows {names} change {what}, and none has {_text(c.subject)} drive it: state it on "
-        f"the row it acts on, as its catalyst or a regulator (`..., inhibited by "
-        f"{_text(c.subject)}`, `activated by`)"
-    )
 
 
 # ------------------------------------------------------------------------------------ commit
@@ -833,27 +638,15 @@ def enforce(
 
 
 # -------------------------------------------------------------------------------------- update
-def _implies(a: Constraint, b: Constraint) -> bool:
-    """Whether ``a`` holding makes ``b`` hold: the same claim, or ``a`` the stronger form of it (a
-    row's claim is traced too; no traced change either way leaves no row's claim either)."""
-    if a.claim != b.claim:
-        return False
-    if a.direct == b.direct:
-        return True
-    if a.forms[0].way is None:
-        return not a.direct
-    return a.direct and not a.negated
-
-
 def change(old: Constraints | None, new: Constraints) -> str:
-    """How ``new`` differs from ``old``: ``same``, ``looser`` (each new constraint follows from an
-    old one), ``tighter`` (each old one from a new one) or ``both``. A change of the declared active
-    forms changes what every activity constraint means, so it is ``both``."""
+    """How ``new`` differs from ``old``: ``same``, ``looser`` (each new constraint is an old one),
+    ``tighter`` (each old one a new one) or ``both``. A change of the declared active forms changes
+    what every activity constraint means, so it is ``both``."""
     old = old or Constraints(())
     if [f.text for f in old.active_forms] != [f.text for f in new.active_forms]:
         return "both"
-    looser = all(any(_implies(a, b) for a in old.items) for b in new.items)
-    tighter = all(any(_implies(b, a) for b in new.items) for a in old.items)
+    was, now = {c.text for c in old.items}, {c.text for c in new.items}
+    looser, tighter = now <= was, was <= now
     return (
         "same" if looser and tighter else "looser" if looser else "tighter" if tighter else "both"
     )

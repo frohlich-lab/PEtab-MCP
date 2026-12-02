@@ -77,14 +77,12 @@ ROWS = [
          "activity_type": "gtpbound", "is_active": True}}, "obj": {"name": "RAF"},
                     "obj_activity": "kinase"}, "prefix": "act"},
      {"policy": "indra_default"}),
-    ({"statement": {"type": "IncreaseAmount", "subj": {"name": "Prey"},
-                    "obj": {"name": "Predator"},
-                    "inhibited_by": [{"name": "drug", "mutations": [
-                        {"position": "600", "residue_from": "V", "residue_to": "E"}]}],
-                    "modulated_by": [{"name": "season"}, {"name": "rain"}]}, "prefix": "birth"},
+    ({"statement": {"type": "IncreaseAmount", "subj": {"name": "Prey", "mutations": [
+                        {"position": "600", "residue_from": "V", "residue_to": "E"}]},
+                    "obj": {"name": "Predator"}}, "prefix": "birth"},
      {"policy": "self_renewal", "parameters": {"k": 1.0}}),
-    ({"statement": {"type": "Gef", "gef": {"name": "SOS1"}, "ras": {"name": "HRAS"},
-                    "activated_by": [{"name": "X"}]}, "prefix": "gef"},
+    ({"statement": {"type": "Gef", "gef": {"name": "SOS1"}, "ras": {"name": "HRAS"}},
+      "prefix": "gef"},
      {"policy": "indra_default"}),
     ({"statement": {"type": "Gap", "gap": {"name": "RASA1"}, "ras": {"name": "HRAS", "activity": {
          "activity_type": "gtpbound", "is_active": True}}}, "prefix": "gap"},
@@ -207,7 +205,7 @@ def test_a_row_with_its_binding_inline_is_refused_with_the_two_apart():
         ("", "names its policy"),
         ("r1: default kf=k", "its key in `bindings`"),
         ("default kf=k # [src] text", "carries no evidence"),
-        ("inhibited inh:=C", "names no regulator"),
+        ("inhibited inh:=C", "binds nothing"),
         ("default kf", "expected '='"),
     ],
 )
@@ -228,27 +226,7 @@ def test_a_statements_evidence_rides_as_a_comment():
     assert _canonical(back) == _canonical(row)
 
 
-def test_a_derived_kind_is_marked_and_reads_back_as_stated():
-    """get_model marks a modulated regulator with the direction its rate proves; the marked row,
-    sent back, states what it stated."""
-    row = N.parse("r: A becomes B, modulated by C and D")
-    text = N.render(row, {"modulated_by_1": "activated_by"})
-    assert text == "r: A becomes B, modulated by C and D (activates, from its rate)"
-    assert N.parse(text) == row
-
-
-def test_a_kind_stated_twice_is_refused_saying_several_are_one_clause():
-    """Agents read "each once" as one inhibitor per row and split a row into duplicates (5
-    problems, gemot round 3, #193)."""
-    with pytest.raises(N.NotationError, match=r"inhibited by C and D.*a list"):
-        N.parse("r: A becomes B, inhibited by C, inhibited by D")
-
-
-def test_a_reversed_or_downgraded_kind_is_marked_and_reads_back_as_stated():
-    row = N.parse("r: A becomes B, inhibited by C and D")
-    text = N.render(row, {"inhibited_by_0": "activated_by", "inhibited_by_1": "modulated_by"})
-    assert text == (
-        "r: A becomes B, inhibited by C (activates, from its rate) and D (modulates, from its "
-        "rate)"
-    )
-    assert N.parse(text) == row
+def test_a_row_stating_a_regulator_is_refused_saying_it_is_a_row_of_its_own():
+    with pytest.raises(N.NotationError, match=r"a row states no regulator: write it as a row of "
+                                              r"its own \(`x: C inhibits E`\) and join the two"):
+        N.parse("r: A becomes B, inhibited by C")

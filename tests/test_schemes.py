@@ -14,14 +14,17 @@ from __future__ import annotations
 
 import re
 
+import pysb
 import pytest
 from indra.statements import (
     Activation,
     ActivityCondition,
     Agent,
+    Autophosphorylation,
     BoundCondition,
     Complex,
     Conversion,
+    DecreaseAmount,
     Dephosphorylation,
     IncreaseAmount,
     Inhibition,
@@ -32,6 +35,7 @@ from indra.statements import (
 from petab_mcp import mechanisms as M
 from petab_mcp import schemes as S
 from petab_mcp.errors import MechanismError
+from petab_mcp.statements import PopulationTransition
 
 
 def _canon(model, emission):
@@ -202,32 +206,14 @@ def _inhibited(scheme: str, stmt):
 )
 def test_a_scheme_reads_no_agent_its_statement_does_not_name(scheme):
     """PEtab-MCP#122: `EGFR phosphorylates AKT1` read PTEN in its rate, so the statement said
-    nothing of what slowed it. Each form is refused naming PTEN and the statement that states it."""
+    nothing of what slowed it. Each form is refused naming PTEN and the row it would be."""
     with pytest.raises(MechanismError) as refused:
         _inhibited(scheme, _PHOSPHO())
     assert re.search(
-        r"row 'r1': mechanism 'inhibited' reads PTEN.*`EGFR phosphorylates AKT1 at S473, "
-        r"inhibited by PTEN(\{pS380\})?`.*read as `amount\(inhibited_by\)`",
+        r"row 'r1': mechanism 'inhibited' reads PTEN.*, which its statement does not name\. .*"
+        r"`x: PTEN(\{pS380\})? inhibits EGFR`.*`bindings=\{\"x\+r1\": \.\.\.\}`",
         str(refused.value),
     )
-
-
-def test_a_scheme_reads_a_regulator_its_statement_states():
-    """`amount(inhibited_by)` reads the agent the statement says slows the reaction, as it states
-    it."""
-    p_pten = Agent("PTEN", mods=[ModCondition("phosphorylation", "S", "380")])
-    library = dict(M.REGISTRY)
-    library[("Phosphorylation", "inhibited")] = M.written(
-        {"statement_type": "Phosphorylation", "policy": "inhibited", "parameters": ["kf", "Ki"],
-         "scheme": "enz() + sub(mod='off') >> enz() + sub(mod='on') @ "
-                   "kf/(1 + amount(inhibited_by)/Ki)"},
-        library,
-    )
-    model, _ = M.assemble(
-        [(_PHOSPHO(), "inhibited", "r1", None, {"inhibited_by": [p_pten]})], {}, library
-    )
-    (amount,) = (o for o in model.observables if o.name.endswith("inhibited_by"))
-    assert str(amount.reaction_pattern) == "PTEN(S380=('p', WILD))"
 
 
 def test_a_scheme_reads_a_partner_its_statement_names():
@@ -245,69 +231,6 @@ def test_a_scheme_reads_a_partner_its_statement_names():
 
 
 #: A drug that sequesters the enzyme, which acts only free of it.
-_SEQUESTERED = (
-    "enz(inhibited_by=None) + inhibited_by(enz=None) | enz(inhibited_by=1) % inhibited_by(enz=1) "
-    "@ kon, koff\n"
-    "enz(inhibited_by=None) + sub(mod='off') >> enz(inhibited_by=None) + sub(mod='on') @ kf"
-)
-
-
-def _bound(scheme: str, stated: dict):
-    library = dict(M.REGISTRY)
-    library[("Phosphorylation", "bound")] = M.written(
-        {"statement_type": "Phosphorylation", "policy": "bound", "scheme": scheme,
-         "parameters": S.rate_parameters(scheme)},
-        library,
-    )
-    return M.assemble([(_PHOSPHO(), "bound", "r1", None, stated)], {}, library), library
-
-
-def test_a_scheme_binds_a_regulator_its_statement_states():
-    """PEtab-MCP#140: `E + I <-> EI` was writable only with the drug a partner (`EGFR{~drug}`),
-    which dropped the claim that it inhibits. Bound as `inhibited_by`, it is the agent the
-    statement states, in the states it writes, and its sites are named as the partner notation
-    names them, so the complex is the one `EGFR{!drug}` reads."""
-    drug = Agent("drug", mods=[ModCondition("phosphorylation", "S", "10")])
-    (model, (emission,)), library = _bound(_SEQUESTERED, {"inhibited_by": [drug]})
-    assert [str(model.rules[r].rule_expression) for r in emission.rules] == [
-        "EGFR(drug=None) + drug(S10='p', egfr=None) | EGFR(drug=1) % drug(S10='p', egfr=1)",
-        "EGFR(drug=None) + AKT1(S473='u') >> EGFR(drug=None) + AKT1(S473='p')",
-    ]
-    assert emission.regulator_molecules == ("inhibited_by",)
-    assert S.describe("Phosphorylation", "bound", library) == _SEQUESTERED
-
-
-@pytest.mark.parametrize(
-    "scheme, match",
-    [
-        # The issue's own sketch: EGFR's site `inh` is none `EGFR{!drug}` reads.
-        (_SEQUESTERED.replace("enz(inhibited_by=", "enz(inh="),
-         r"bond 1 joins `enz\(inh=1\)` and `inhibited_by\(enz=1\)`: a regulator binds on sites "
-         r"named after each other, `enz\(inhibited_by=1\) % inhibited_by\(enz=1\)`"),
-        (_SEQUESTERED.replace("inhibited_by(enz=None)", "inhibited_by(enz=None, S10='p')"),
-         r"`inhibited_by\(S10='p'\)` writes a state on a regulator: .* a state it needs is "
-         r"written on the statement's agent \(`inhibited by X\{pS10\}`\)"),
-        (_SEQUESTERED.replace("@ kf", "@ kf*amount(inhibited_by(mod='on'))"),
-         r"`inhibited_by\(mod='on'\)` writes a state on a regulator"),
-    ],
-)
-def test_a_regulators_molecule_has_binding_sites_named_after_its_partners_only(scheme, match):
-    """A state on the molecule would read a form of the regulator the statement does not state,
-    and a bond on sites named otherwise forms a complex other rows cannot read as `E{!X}`."""
-    with pytest.raises(MechanismError, match=match):
-        _bound(scheme, {"inhibited_by": [Agent("drug")]})
-
-
-def test_a_regulator_bound_by_its_own_name_or_unstated_is_refused_naming_its_kind():
-    with pytest.raises(MechanismError, match=r"reads drug as an agent of its own.* the molecule "
-                       r"`inhibited_by` in a scheme's rules, which bind it on sites named after "
-                       r"each other \(`enz\(inhibited_by=1\) % inhibited_by\(enz=1\)`\)"):
-        _bound(_SEQUESTERED.replace("inhibited_by", "drug"), {"inhibited_by": [Agent("drug")]})
-    with pytest.raises(MechanismError, match=r"reads \['inhibited_by'\], which its statement does "
-                       r"not state"):
-        _bound(_SEQUESTERED, {})
-
-
 @pytest.mark.parametrize(
     "scheme, match",
     [
@@ -449,14 +372,13 @@ def test_a_scheme_rate_names_only_the_parameters_it_declares():
         _scheme("kf", ("kf", "kr"))
 
 
-def test_a_scheme_rate_reads_a_role_or_regulator_only_as_its_amount():
-    """A bare regulator was told to be declared in `parameters`, and neither refusal said that a
-    `rate` reads both bare (#193)."""
-    for name in ("sub", "inhibited_by"):
-        with pytest.raises(MechanismError, match=rf"Write `amount\({name}\)`") as exc:
-            _scheme(f"kf*{name}")
-        assert "only as `amount(<pattern>)`" in str(exc.value)
-        assert "`parameters`" not in str(exc.value)
+def test_a_scheme_rate_reads_a_role_only_as_its_amount():
+    """A bare role was told to be declared in `parameters`, and the refusal did not say that a
+    `rate` reads it bare (#193)."""
+    with pytest.raises(MechanismError, match=r"Write `amount\(sub\)`") as exc:
+        _scheme("kf*sub")
+    assert "only as `amount(<pattern>)`" in str(exc.value)
+    assert "`parameters`" not in str(exc.value)
 
 
 def test_a_scheme_rate_says_piecewise_is_a_rates():
@@ -537,3 +459,349 @@ def test_a_role_the_statement_leaves_empty_is_refused_naming_the_row():
     with pytest.raises(MechanismError, match=r"row 'b_syn': mechanism 'syn' reads `subj`, which "
                        r"`B is produced` leaves empty\. `E increases B`"):
         M.assemble([(IncreaseAmount(None, Agent("B")), "syn", "b_syn")], {}, library)
+
+
+# -- joint schemes: one binding over several rows ---------------------------------------------
+_PROCESSIVE = """
+    enz(sub=None) + sub(enz=None, mod_0='off') | enz(sub=1) % sub(enz=1, mod_0='off') @ kf, kr
+    enz(sub=1) % sub(enz=1, mod_0='off') >> enz(sub=1) % sub(enz=1, mod_0='on') @ kc
+    enz(sub=1) % sub(enz=1, mod_0='on', mod_1='off') >> enz(sub=None) + sub(enz=None, mod_0='on', mod_1='on') @ kc
+"""
+_MEK, _ERK = Agent("MEK"), Agent("ERK")
+_T185, _Y187 = Phosphorylation(_MEK, _ERK, "T", "185"), Phosphorylation(_MEK, _ERK, "Y", "187")
+
+
+def _joint(scheme, *stmts, binding=None, parameters=("kf", "kr", "kc"), **written):
+    """``stmts`` as rows r1, r2... under one joint binding of a written ``scheme`` (or, with
+    ``scheme=None``, of what ``written`` gives, a ``rate``)."""
+    library = dict(M.REGISTRY)
+    stmt_type = "+".join(type(s).__name__ for s in stmts)
+    library[(stmt_type, "joint")] = M.written(
+        {"statement_type": stmt_type, "policy": "joint", "parameters": list(parameters),
+         **({"scheme": scheme} if scheme else {}), **written},
+        library,
+    )
+    key = "+".join(f"r{i + 1}" for i in range(len(stmts)))
+    return M.assemble(
+        [(s, "joint", f"r{i + 1}", binding, key) for i, s in enumerate(stmts)], {}, library
+    )
+
+
+def test_a_joint_scheme_builds_once_for_every_row_it_joins():
+    """MEK phosphorylating ERK at T185 then Y187 in one encounter: two rows, one mechanism, built
+    once, its rules and constants (`r1_r2_*`) shared by both rows and bound once."""
+    model, (e1, e2) = _joint(_PROCESSIVE, _T185, _Y187, binding={"kf": "k_on"})
+    assert e1.rules == e2.rules == ("r1_r2_r0", "r1_r2_r1", "r1_r2_r2")
+    assert set(e1.parameters) == set(e2.parameters) == {"k_on", "r1_r2_kr", "r1_r2_kc"}
+    assert (e1.prefix, e2.prefix, e1.joint, e2.joint) == ("r1", "r2", ("r1", "r2"), ("r1", "r2"))
+    assert str(model.rules["r1_r2_r2"].rule_expression) == (
+        "MEK(erk=1) % ERK(T185='p', Y187='u', mek=1) >> MEK(erk=None) + ERK(T185='p', Y187='p', mek=None)"
+    )
+
+
+@pytest.mark.parametrize(
+    "scheme, stmts, parameters, match",
+    [
+        # Which statement's modification a bare `mod` would be is not the scheme's to guess.
+        ("enz() + sub(mod='off') >> enz() + sub(mod='on') @ k", (_T185, _Y187), ["k"],
+         r"`mod` in a scheme joining 2 statements: .* `mod_0`, `mod_1`"),
+        # A bare role the rows fill with different agents is one molecule standing for two.
+        (_PROCESSIVE, (_T185, Phosphorylation(_MEK, Agent("RSK"), "S", "380")),
+         ["kf", "kr", "kc"], r"`sub` is ERK and RSK in the joined statements: .* `sub_0`, `sub_1`"),
+    ],
+)
+def test_a_joint_scheme_is_refused_where_it_reads_one_row_for_another(
+    scheme, stmts, parameters, match
+):
+    with pytest.raises(MechanismError, match=match):
+        _joint(scheme, *stmts, parameters=parameters)
+
+
+# -- a causal chain coarse-grained into one rate law ------------------------------------------
+_RAF = Agent("RAF")
+_P_MEK = Agent("MEK", mods=[ModCondition("phosphorylation", "S", "218")])
+_RAF_MEK = Phosphorylation(_RAF, _MEK, "S", "218")
+_MEK_ERK = Phosphorylation(_P_MEK, _ERK, "T", "185")
+
+
+_SORAFENIB_RAF = Inhibition(Agent("sorafenib"), _RAF, "kinase")
+
+
+@pytest.mark.parametrize(
+    "upstream, rate, reaction, expected, implied",
+    [
+        # MEK, which RAF's step changes, folds out of the reaction, and pS218 with it; RAF, the
+        # input, is in the rate as the "activated by RAF" the chain implies...
+        (_RAF_MEK, "kcat*enz_0/(K + enz_0)", "ERK(T185='u') >> ERK(T185='p')",
+         "r1_r2_activated_by_0*r1_r2_kcat/(r1_r2_activated_by_0 + r1_r2_K)", ["activated_by"]),
+        # ...or a reactant, which mass action multiplies in: still the "activated by RAF" the
+        # chain implies, signed as one.
+        (_RAF_MEK, "kcat", "ERK(T185='u') + RAF() >> ERK(T185='p') + RAF()",
+         "r1_r2_kcat", ["activated_by"]),
+        # A regulator as a statement of its own: "RAF phosphorylates MEK, inhibited by sorafenib",
+        # RAF folded away, read in the rate here.
+        (_SORAFENIB_RAF, "kcat*enz_1/(1 + subj_0/K)", "MEK(S218='u') >> MEK(S218='p')",
+         "r1_r2_activated_by_0*r1_r2_kcat/(r1_r2_inhibited_by_0/r1_r2_K + 1)",
+         ["inhibited_by", "activated_by"]),
+    ],
+)
+def test_a_joint_rate_coarse_grains_a_chain_into_the_reaction_of_its_end(
+    upstream, rate, reaction, expected, implied
+):
+    """A rate over a chain re-rates the reaction of the row joined last: one rule, shared by both
+    rows, its output a reactant. What the folded rows change folds away; their inputs enter the
+    rate or the reactants, and each driver the rate reads is the regulator the chain gives it."""
+    end = _MEK_ERK if upstream is _RAF_MEK else _RAF_MEK
+    parameters = ["kcat", "K"] if "K" in rate else ["kcat"]
+    # Bound to a shared constant, each row keeps what its own emission says.
+    model, (e1, e2) = _joint(None, upstream, end, binding={"kcat": "k_on"},
+                             parameters=parameters, rate=rate)
+    assert e1.rules == e2.rules and len(model.rules) == 1
+    assert e1.parameters == e2.parameters and "k_on" in e2.parameters
+    assert (e1.implied, list(e2.implied), e1.folded, e2.folded) == ({}, implied, (), ("r1",))
+    (rule,) = model.rules
+    assert str(rule.rule_expression) == reaction
+    rate = rule.rate_forward.expr
+    assert getattr(rate, "name", str(rate)) == expected.replace("r1_r2_kcat", "k_on")
+
+
+_P_ERK = Agent("ERK", mods=[ModCondition("phosphorylation", "T", "185")])
+_RAF_MEK_222 = Phosphorylation(_RAF, _MEK, "S", "222")
+_PP_MEK = Agent("MEK", mods=[ModCondition("phosphorylation", "S", "218"),
+                            ModCondition("phosphorylation", "S", "222")])
+
+
+@pytest.mark.parametrize(
+    "stmts, rate, reaction, implied, molecules",
+    [
+        # RAF catalysing two folded rows drives the end once.
+        ((_RAF_MEK, _RAF_MEK_222, Phosphorylation(_PP_MEK, _ERK, "T", "185")),
+         "kcat", "ERK(T185='u') + RAF() >> ERK(T185='p') + RAF()",
+         {"activated_by": ["RAF"]}, ("activated_by_0",)),
+        ((_RAF_MEK, _RAF_MEK_222, Phosphorylation(_PP_MEK, _ERK, "T", "185")),
+         "kcat*enz_0", "ERK(T185='u') >> ERK(T185='p')", {"activated_by": ["RAF"]}, ()),
+        # ...and where its two ways disagree, it claims no direction.
+        ((_RAF_MEK, Dephosphorylation(_RAF, _MEK, "S", "222"), _MEK_ERK),
+         "kcat*enz_0", "ERK(T185='u') >> ERK(T185='p')", {"modulated_by": ["RAF"]}, ()),
+        # RAF, the input, is what the end changes: read, it takes part, no regulator of it.
+        ((_RAF_MEK, Phosphorylation(_MEK, _RAF, "S", "338")),
+         "kcat*enz_0", "RAF(S338='u') >> RAF(S338='p')", {}, ()),
+        # A self-modification is driven by its enzyme, here the active EGFR EGF makes.
+        ((Activation(Agent("EGF"), Agent("EGFR"), "kinase"),
+          Autophosphorylation(Agent("EGFR", activity=ActivityCondition("kinase", True)), "Y",
+                              "1068")),
+         "kcat", "EGFR(Y1068='u') + EGF() >> EGFR(Y1068='p') + EGF()",
+         {"activated_by": ["EGF"]}, ("activated_by_0",)),
+    ],
+)
+def test_a_chain_keeps_what_its_end_changes_and_reads_each_driver_once(
+    stmts, rate, reaction, implied, molecules
+):
+    model, emissions = _joint(None, *stmts, parameters=["kcat"], rate=rate)
+    (rule,) = model.rules
+    assert str(rule.rule_expression) == reaction
+    end = emissions[-1]
+    assert {k: [a["name"] for a in given] for k, given in end.implied.items()} == implied
+    assert end.regulator_molecules == molecules
+
+
+_A, _B, _C, _PP = Agent("A"), Agent("B"), Agent("C"), Agent("PP")
+_U, _P = "'u'", "'p'"
+
+
+@pytest.mark.parametrize(
+    "stmts, rate, reaction, implied",
+    [
+        # A conversion feeding what the last row takes composes into its reaction: A -> B -> C.
+        ((Conversion(None, [_A], [_B]), Conversion(None, [_B], [_C])), "k", "A() >> C()", {}),
+        # The step's catalyst speeds the composed reaction.
+        ((Conversion(Agent("E"), [_A], [_B]), Conversion(None, [_B], [_C])), "k",
+         "A() + E() >> C() + E()", {"activated_by": ["E"]}),
+        # Two phosphorylations of one molecule, one step; MEK catalyses it, no input.
+        ((Phosphorylation(_MEK, _ERK, "T", "185"), Phosphorylation(_MEK, _ERK, "Y", "187")), "k",
+         f"MEK() + ERK(T185={_U}, Y187={_U}) >> MEK() + ERK(T185={_P}, Y187={_P})", {}),
+        # Their removal composes alike.
+        ((Dephosphorylation(_PP, _ERK, "T", "185"), Dephosphorylation(_PP, _ERK, "Y", "187")), "k",
+         f"PP() + ERK(T185={_P}, Y187={_P}) >> PP() + ERK(T185={_U}, Y187={_U})", {}),
+        # A phosphatase on the path speeds it too, the kinase of the step before an input.
+        ((Phosphorylation(_MEK, _ERK, "T", "185"), Dephosphorylation(_PP, _ERK, "Y", "187")), "k",
+         f"PP() + ERK(T185={_U}, Y187={_P}) + MEK() >> PP() + ERK(T185={_P}, Y187={_U}) + MEK()",
+         {"activated_by": ["MEK"]}),
+        # A control row composes nothing: D0 inhibiting A is an input of A's conversion.
+        ((Inhibition(Agent("D0"), _A), Conversion(None, [_A], [_B])), "k/(1 + subj_0/K)",
+         "A() >> B()", {"inhibited_by": ["D0"]}),
+        ((Activation(Agent("X"), _A), Conversion(None, [_A], [_B])), "k*subj_0", "A() >> B()",
+         {"activated_by": ["X"]}),
+        # A phosphatase leaving the form an enzyme autophosphorylates is a step of it, and speeds
+        # it, though that form also drives it.
+        ((Dephosphorylation(_PP, _MEK, "S", "218"),
+          Autophosphorylation(Agent("MEK", mods=[ModCondition("phosphorylation", "S", "218", False)]),
+                              "T", "1")),
+         "k", f"MEK(S218={_P}, T1={_U}) + PP() >> MEK(S218={_U}, T1={_P}) + PP()",
+         {"activated_by": ["PP"]}),
+    ],
+)
+def test_a_chain_composes_its_conversions_and_reads_its_control(stmts, rate, reaction, implied):
+    params = [p for p in ("k", "K") if p in rate]
+    model, emissions = _joint(None, *stmts, parameters=params, rate=rate)
+    (rule,) = model.rules
+    assert str(rule.rule_expression) == reaction
+    assert {k: [a["name"] for a in v] for k, v in emissions[-1].implied.items()} == implied
+
+
+def test_a_chain_records_the_forms_its_conversions_fold_away():
+    """B of A -> B -> C, every form; ERK between its two phosphorylations; MEK in the state RAF
+    phosphorylates it in, folded away with it; nothing a control row makes."""
+    _, (_, end) = _joint(None, Conversion(None, [_A], [_B]), Conversion(None, [_B], [_C]),
+                         parameters=["k"], rate="k")
+    assert [(Agent._from_json(f["agent"]).name, f["any"]) for f in end.folded_forms] == [
+        ("B", True)]
+    _, (_, end) = _joint(None, Phosphorylation(_MEK, _ERK, "T", "185"),
+                         Phosphorylation(_MEK, _ERK, "Y", "187"), parameters=["k"], rate="k")
+    (form,) = end.folded_forms
+    assert str(Agent._from_json(form["agent"])) == "ERK(mods: (phosphorylation, Y, 187, False), " \
+        "(phosphorylation, T, 185))"
+    _, (_, end) = _joint(None, _RAF_MEK, _MEK_ERK, parameters=["k"], rate="k")
+    form, amount = end.folded_forms
+    assert (str(Agent._from_json(form["agent"])), form["any"]) == (
+        "MEK(mods: (phosphorylation, S, 218))", False)
+    # ...and MEK itself, out of the rule and read nowhere, whose amount the rate does not follow.
+    assert (Agent._from_json(amount["agent"]).name, amount.get("amount")) == ("MEK", True)
+    _, (_, end) = _joint(None, _SORAFENIB_RAF, _RAF_MEK, parameters=["k"], rate="k")
+    assert [f.get("amount") for f in end.folded_forms] == [True]  # only RAF's amount, unread
+
+
+@pytest.mark.parametrize("lone_first", [True, False])
+def test_a_chain_and_a_row_stating_what_its_end_strips_to_build_apart(lone_first):
+    """`MEK{pS218} phosphorylates ERK` folded after RAF's step strips to `MEK phosphorylates ERK`,
+    which a row of its own also states: each builds its own rule, the rows in either order."""
+    library = dict(M.REGISTRY)
+    library[("Phosphorylation+Phosphorylation", "fold")] = M.written(
+        {"statement_type": "Phosphorylation+Phosphorylation", "policy": "fold",
+         "rate": "kcat*enz_0", "parameters": ["kcat"]}, library)
+    chain = [(_RAF_MEK, "fold", "r1", None, "r1+r2"),
+             (_MEK_ERK, "fold", "r2", None, "r1+r2")]
+    lone = [(Phosphorylation(_MEK, _ERK, "T", "185"), "indra_default", "r3")]
+    model, emissions = M.assemble(lone + chain if lone_first else chain + lone, {}, library)
+    by_prefix = {e.prefix: e for e in emissions}
+    assert by_prefix["r2"].rules == ("r1_r2_r0",) and by_prefix["r3"].rules != ("r1_r2_r0",)
+    assert str(model.rules["r1_r2_r0"].rule_expression) == "ERK(T185='u') >> ERK(T185='p')"
+    (lone_rule,) = by_prefix["r3"].rules
+    assert str(model.rules[lone_rule].rule_expression) == (
+        "MEK() + ERK(T185='u') >> MEK() + ERK(T185='p')"
+    )
+
+
+def test_a_reversible_line_making_a_molecule_its_left_writes_in_part_is_refused():
+    """`source() | target()` beside a row phosphorylating A: the way back would make A unmodified,
+    a dephosphorylation no row claims (BioNetGen refused the line before it was refused here)."""
+    library = dict(M.REGISTRY)
+    library[("PopulationTransition", "both")] = M.written(
+        {"statement_type": "PopulationTransition", "policy": "both",
+         "scheme": "source() | target() @ kf, kr", "parameters": ["kf", "kr"]}, library)
+    with pytest.raises(MechanismError, match=r"line 1, a `\|`, makes on its way back A\(S1='u'\) "
+                                             r"where its left writes less"):
+        M.assemble([(PopulationTransition(_A, _B), "both", "r1"),
+                    (Phosphorylation(Agent("E"), _A, "S", "1"), M.INDRA_DEFAULT, "r2")],
+                   {}, library)
+
+
+def test_a_step_given_back_by_the_last_stays_a_catalyst_of_the_composite():
+    """E + S -> ES then ES -> E + P composes to E + S -> E + P: E, taken and given back, stays."""
+    model, _ = _joint(None, Conversion(None, [Agent("E"), Agent("S")], [Agent("ES")]),
+                      Conversion(None, [Agent("ES")], [Agent("E"), Agent("P")]),
+                      parameters=["kcat", "Km"], rate="kcat/(Km + obj_from_1_0)")
+    (rule,) = model.rules
+    assert str(rule.rule_expression) == "E() + S() >> E() + P()"
+
+
+def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
+    """`obj_from_0` over two conversions is the first statement's `obj_from`, as `subj_0` is its
+    `subj`; a list role's own position comes before its statement's (`obj_from_0_1`)."""
+    convert = ("subj_0() + obj_from_0() >> subj_0() + obj_to_0() @ k1\n"
+               "subj_1() + obj_from_0_1() >> subj_1() + obj_to_1() @ k2")
+    model, _ = _joint(convert, Conversion(Agent("C"), [Agent("X")], [Agent("E")]),
+                      Conversion(Agent("E"), [Agent("A")], [Agent("B")]), parameters=["k1", "k2"])
+    assert [str(r.rule_expression) for r in model.rules] == [
+        "C() + X() >> C() + E()", "E() + A() >> E() + B()"]
+
+
+@pytest.mark.parametrize(
+    "scheme, stmts, written, match",
+    [
+        # The chain ends with the row joined last.
+        (None, (_MEK_ERK, _RAF_MEK), {"rate": "kcat*enz_1"},
+         r"binding 'r1\+r2': a rate re-rates the reaction of the row it joins last .* \['r1'\]"),
+        # Rows that share no agent are two networks, not one chain.
+        (None, (_RAF_MEK, Phosphorylation(Agent("X"), Agent("Y"), "S", "1")), {"rate": "kcat"},
+         r"binding 'r1\+r2': \['r2'\] share no agent with row 'r1'"),
+        # A rule that changes nothing is the binding's, not its first row's.
+        ("enz_0() >> enz_0() @ kcat", (_RAF_MEK, _MEK_ERK), {},
+         r"binding 'r1\+r2': Phosphorylation\+Phosphorylation under 'joint' builds "
+         r"`RAF\(\) >> RAF\(\)`, which changes nothing"),
+        # D0 inhibiting A makes the inactive A the last row takes: read by its sign, it would
+        # drive it the other way.
+        (None, (Inhibition(Agent("D0"), _A, "kinase"),
+                Conversion(None, [Agent("A", activity=ActivityCondition("kinase", False))],
+                           [_B])),
+         {"rate": "kcat/(1 + subj_0)"},
+         r"row 'r1' lowers what A drives, but row 'r2' takes `A\{kinase:off\}`, the form 'r1' "
+         r"makes, so the step feeds it the other way"),
+        # A binding into what the last row takes composes into no rate...
+        (None, (Complex([_A, _B]), Conversion(None, [_A], [_C])), {"rate": "kcat"},
+         r"row 'r1' binds .* which a rate composes no binding into"),
+        # ...nor a step into a binding, or into a row taking a bound form.
+        (None, (Conversion(None, [_A], [_B]), Complex([_B, _C])), {"rate": "kcat"},
+         r"compose into a reaction that takes or makes a complex"),
+        (None, (Conversion(None, [_A], [_B]),
+                DecreaseAmount(None, Agent("B", bound_conditions=[BoundCondition(_C)]))),
+         {"rate": "kcat"}, r"compose into a reaction that takes or makes a complex"),
+        # Which of two A a step feeds is no rate's to guess.
+        (None, (Conversion(None, [Agent("X")], [_A]), Conversion(None, [_A, _A], [_C])),
+         {"rate": "kcat"}, r"row 'r1' makes `A`, which the chain's last steps take twice"),
+        (None, (DecreaseAmount(None, Agent("E")), Phosphorylation(Agent("E"), _A, "S", "2")),
+         {"rate": "kcat"}, r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
+        # The input the last row changes, multiplied in as its reactant, carries nothing of the
+        # row it drives: RAF -> MEK -> RAF{pS338} at `kcat` is MEK held constant.
+        (None, (_RAF_MEK, Phosphorylation(_MEK, _RAF, "S", "338")), {"rate": "kcat"},
+         r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
+        # One molecule both enzyme and substrate of the last row: which one a folded step changes
+        # is no rate's to guess.
+        (None, (Phosphorylation(_MEK, _ERK, "T", "185"), Phosphorylation(_P_ERK, _ERK, "Y", "187")),
+         {"rate": "kcat"}, r"'r1' change ERK, both the catalyst and what row 'r2' takes"),
+        # What the reaction makes acts on it only with the product present, which J holds absent.
+        (None, (Inhibition(_B, _A), Conversion(None, [_A], [_B])), {"rate": "kcat"},
+         r"B, which row 'r2' makes, drives its reaction through the chain.*Product "
+         r"inhibition needs no row"),
+        # Two forms of one molecule entering would be multiplied in twice.
+        (None, (Activation(Agent("D"), Agent("E")),
+                Inhibition(Agent("D", mods=[ModCondition("phosphorylation", "S", "1")]),
+                           Agent("E")), Conversion(Agent("E"), [_A], [_B])), {"rate": "kcat"},
+         r"D would enter the reaction twice"),
+        # Two rows making what the last steps take once: composing one would drop the other.
+        (None, (Conversion(None, [_A], [_C]), Conversion(None, [Agent("D")], [_C]),
+                Conversion(None, [_C], [_B])), {"rate": "kcat"},
+         r"rows 'r1' and 'r2' both make `C`, which the chain's last steps take once"),
+        # Steps that undo each other through new molecules compose into nothing.
+        (None, (Conversion(None, [_A], [_B]), Conversion(None, [_B], [_A])), {"rate": "kcat"},
+         r"its rows undo each other"),
+    ],
+)
+def test_a_chain_is_refused_where_its_rows_do_not_drive_its_end(scheme, stmts, written, match):
+    with pytest.raises(MechanismError, match=match):
+        _joint(scheme, *stmts, parameters=["kcat"], **written)
+
+
+def test_a_joint_scheme_holds_the_bond_a_row_writes_on_a_lone_molecule():
+    """Round seven: `EGFR{!EGF} phosphorylates SHC`, its step written `enz_1() + sub_1()`, dropped
+    the bond, so SHC was phosphorylated by EGFR whether EGF bound it or not."""
+    egfr = Agent("EGFR", bound_conditions=[BoundCondition(Agent("EGF"), True)])
+    model, emissions = _joint(
+        "members_0_0(members_1_0=None) + members_1_0(members_0_0=None) | "
+        "members_0_0(members_1_0=1) % members_1_0(members_0_0=1) @ kf, kr\n"
+        "enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on') @ kc",
+        Complex([Agent("EGF"), Agent("EGFR")]), Phosphorylation(egfr, Agent("SHC"), "Y", "317"))
+    kinase = model.rules[emissions[-1].rules[-1]]
+    (egfr_pattern,) = [mp for cp in kinase.reactant_pattern.complex_patterns
+                       for mp in cp.monomer_patterns if mp.monomer.name == "EGFR"]
+    assert egfr_pattern.site_conditions == {"egf": pysb.ANY}

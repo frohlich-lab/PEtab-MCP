@@ -173,6 +173,11 @@ def to_antimony(
         targets - entities.keys(),
     )
     _refuse_chains(model, emissions)
+    M.refuse_unfolded(
+        rows, emissions,
+        {f"seed {name!r}": agent for name, agent, _ in seeds},
+        {f"species {sid!r}": agent for sid, agent in entities.items()}, model,
+    )
     made, synthesised = set(), set()
     for rule in model.rules:
         reactants = _monomer_names(rule.reactant_pattern)
@@ -191,9 +196,26 @@ def to_antimony(
     readouts = {f"readout_{species}": species for species in entities}
     patterns = {name: get_monomer_pattern(model, entities[s]) for name, s in readouts.items()}
     declared = _declare(model, seeds, set(held))
+    # What only a chain's folded rows name, no rule makes or takes and nothing reads, is no
+    # species: seeded, it would sit inert, and be reported pruned on every build.
+    ruled = {mp.monomer.name for rule in model.rules
+             for side in (rule.reactant_pattern, rule.product_pattern)
+             for cp in side.complex_patterns if cp is not None for mp in cp.monomer_patterns}
+    ruled |= {mp.monomer.name for rule in model.rules
+              for o in regulation._observables(rule.rate_forward)
+              | regulation._observables(rule.rate_reverse)
+              for cp in o.reaction_pattern.complex_patterns for mp in cp.monomer_patterns}
+    folded_only = {
+        _n(a.name) for (stmt, _, prefix, *_), e in zip(rows, emissions)
+        if e.joint and prefix != e.joint[-1] for a in M.named_agents(stmt)
+    } - ruled - {_n(a.name) for a in entities.values()} - set(declared) - set(held)
+    # Nor is what a chain folds away in every form (B of A -> B -> C): read, it reads nothing.
+    folded_only |= {_n(Agent._from_json(f["agent"]).name) for e in emissions
+                    for f in e.folded_forms if f["any"] and not f.get("amount")} - set(held)
     _seed(
         model,
-        [m for m in model.monomers if (m.name not in made or m.name in held) and m.name not in declared],
+        [m for m in model.monomers if (m.name not in made or m.name in held)
+         and m.name not in declared and m.name not in folded_only],
     )
     if seeded:
         return model, emissions
@@ -209,7 +231,7 @@ def to_antimony(
     # copies it.
     as_written = (
         deepcopy(model, {id(time): time})
-        if reduce and any(row[4:5] and row[4] for row in rows) else None
+        if reduce and any(e.implied or e.joint for e in emissions) else None
     )
     if as_written is not None:
         # The copy builds each expression again, evaluated, over parameters sympy takes as
@@ -227,9 +249,14 @@ def to_antimony(
     present = reduction.reached(model, reduced)
     reached = {mp.monomer.name for i in present for mp in model.species[i].monomer_patterns}
     unreached = [
-        m for m in model.monomers if m.name in made - held.keys() - reached - declared
+        m for m in model.monomers
+        if m.name in made - held.keys() - reached - declared and m.name not in folded_only
     ]
     if unreached:
+        # Seeded in its default state, as a seed is (:func:`mechanisms.refuse_unfolded`).
+        M.refuse_unfolded(rows, emissions, {
+            f"seed {m.name!r} (nothing forms it from what the model starts with)": Agent(m.name)
+            for m in unreached}, {}, as_written or model)
         _seed(model, unreached)
         model.reset_equations()
         _expand(model)
@@ -263,11 +290,14 @@ def to_antimony(
             )
     fired = reduction.fired(model, reduced, present)
     never = []
-    stuck = sorted({e.prefix for e in emissions if not fired.issuperset(e.rules)})
+    # A joint binding's rows share its rules: it is named once, by its last row.
+    stuck = sorted({e.prefix for e in emissions if not fired.issuperset(e.rules)
+                    and (not e.joint or e.prefix == e.joint[-1])})
+    # A chain's composite reads the states its steps start from, which is no site misnamed.
     misnamed = {
         e.prefix: hint
         for e in emissions
-        if e.prefix in stuck
+        if e.prefix in stuck and not e.folded
         and (hint := _misnamed(
             f"Row {e.prefix!r}", set().union(*(sites[0][r] for r in e.rules if r not in fired)),
             sites[1],
@@ -314,11 +344,30 @@ def to_antimony(
                 ]
             )
         )
+    # An amount a rate reads that nothing forms is 0 throughout: a scheme's `amount(...)`, a role a
+    # written rate reads, or an input a chain implies, whether or not its net rate can be read.
     for e in emissions:
-        for name, written in e.amounts.items():
-            observable = model.observables[name]
-            if not reduction.reads(reduced.amounts.get(observable, observable), present):
-                raise MechanismError(_unformed(e, observable, written))
+        if e.joint and e.prefix != e.joint[-1]:  # its binding's rules, read by its last row
+            continue
+        stated = {kind: [Agent._from_json(a) for a in given] for kind, given in e.implied.items()}
+        for rule in (model.rules[r] for r in e.rules if r in model.rules.keys()):
+            for observable in (regulation._observables(rule.rate_forward)
+                               | regulation._observables(rule.rate_reverse)):
+                if reduction.reads(reduced.amounts.get(observable, observable), present):
+                    continue
+                found = regulation._READ.search(observable.name)
+                if (s := found and regulation.position(found.group(1))) and (
+                    s.rpartition("_")[0] in stated
+                ):
+                    raise MechanismError(
+                        f"row {e.prefix!r}: its rate reads `{regulation._said(s, stated)}`, but "
+                        f"nothing in the model forms {regulation._agent(stated, s)}, so the rate "
+                        "does not change with it. Add the statement that forms it, declare it "
+                        "present in `seeds`, or rewrite the rows folded into its rate "
+                        f"({', '.join(e.folded)})"
+                    )
+                raise MechanismError(_unformed(e, observable, e.amounts.get(
+                    observable.name, str(observable.reaction_pattern))))
     if notes is not None:
         # On the reduced rules' expansion, where a catalyst is its amount (:mod:`reduction`).
         constant = {
@@ -922,7 +971,8 @@ def _stateless_catalysts(rows, emissions, constant: set[str]) -> list[str]:
         for other in rows:
             taken = [a for a in _reactants(other[0]) if _n(a.name) == name]
             given = [a for a, effect in _products(other[0]) if effect > 0 and _n(a.name) == name]
-            if other[2] != e.prefix and taken and given:
+            # A row of its own joint binding makes no state apart from it (:mod:`mechanisms`).
+            if other[2] != e.prefix and other[2] not in e.joint and taken and given:
                 writers.append(other[2])
                 forms |= {agent_text(a.to_json()): a for a in taken + given}
         if not writers:
@@ -943,9 +993,8 @@ def _stateless_catalysts(rows, emissions, constant: set[str]) -> list[str]:
             named.mods, named.activity = list(active.mods), active.activity
             written = deepcopy(stmt)
             setattr(written, next(k for k, v in vars(stmt).items() if v is enzyme), named)
-            regulators = {k: [a.to_json() for a in v] for k, v in (row[4:5] or [{}])[0].items()}
             try:
-                example = f": `{statement_text({**written.to_json(), **regulators})}`"
+                example = f": `{statement_text(written.to_json())}`"
             except ValueError:
                 example = f": `{agent_text(named.to_json())}`"
         text = (

@@ -5,27 +5,6 @@
  "advice/c1_degradation": {
   "verdict": "accepted"
  },
- "advice/products_at_0/autocatalysis/product_stated": {
-  "verdict": "accepted"
- },
- "advice/products_at_0/autocatalysis_basal/own_row": {
-  "verdict": "accepted"
- },
- "advice/products_at_0/autocatalysis_basal/product_stated": {
-  "verdict": "accepted"
- },
- "advice/products_at_0/autoregulation/own_row": {
-  "verdict": "accepted"
- },
- "advice/products_at_0/autoregulation/product_stated": {
-  "verdict": "accepted"
- },
- "advice/products_at_0/ras_sos/own_row": {
-  "verdict": "accepted"
- },
- "advice/products_at_0/ras_sos/product_stated": {
-  "verdict": "accepted"
- },
  "grounding/shared/cycle": {
   "verdict": "accepted"
  },
@@ -47,15 +26,14 @@
   "verdict": "accepted"
  },
  "issue140/as_written": {
-  "kind": "build",
-  "verdict": "refused"
+  "verdict": "accepted"
  },
  "issue140/binds_substrate": {
   "kind": "unseen",
   "verdict": "refused"
  },
  "issue140/both_act": {
-  "kind": "unseen",
+  "kind": "unread",
   "verdict": "refused"
  },
  "issue140/bound_acts": {
@@ -73,11 +51,6 @@
   "verdict": "accepted"
  },
  "issue140/free_read": {
-  "derived": {
-   "p": {
-    "modulated_by_0": "inhibited_by"
-   }
-  },
   "verdict": "accepted"
  },
  "issue140/one_bound_one_read": {
@@ -142,14 +115,6 @@
   },
   "verdict": "accepted"
  },
- "netrate/3/enzyme_inhibits_itself": {
-  "derived": {
-   "p": {
-    "inhibited_by_0": "activated_by"
-   }
-  },
-  "verdict": "accepted"
- },
  "netrate/t10/e3_kdeg_slowed": {
   "verdict": "accepted"
  },
@@ -175,18 +140,13 @@
   "verdict": "refused"
  },
  "netrate/t11/degradation_sped": {
-  "kind": "unseen",
-  "verdict": "refused"
+  "verdict": "accepted"
  },
  "netrate/t11/subj_and_synthesis": {
   "kind": "unseen",
   "verdict": "refused"
  },
  "netrate/t11/synthesis_activated": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "netrate/t11/synthesis_modulated": {
   "kind": "unseen",
   "verdict": "refused"
  },
@@ -201,11 +161,6 @@
   "verdict": "accepted"
  },
  "netrate/t14/hill": {
-  "derived": {
-   "p": {
-    "modulated_by_0": "inhibited_by"
-   }
-  },
   "verdict": "accepted"
  },
  "netrate/t17/back_sped_more": {
@@ -227,31 +182,6 @@
   "verdict": "refused"
  },
  "netrate/t17/saturating_kc": {
-  "verdict": "accepted"
- },
- "netrate/t19/kc": {
-  "derived": {
-   "p": {
-    "modulated_by_2": "inhibited_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "netrate/t19/kf": {
-  "derived": {
-   "p": {
-    "modulated_by_2": "inhibited_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "netrate/t19/kr": {
-  "derived": {
-   "p": {
-    "inhibited_by_0": "activated_by",
-    "modulated_by_2": "activated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "netrate/t2/fwd_kf_slowed": {
@@ -292,20 +222,9 @@
   "verdict": "accepted"
  },
  "netrate/t21/2sum": {
-  "derived": {
-   "p": {
-    "modulated_by_0": "activated_by",
-    "modulated_by_1": "activated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "netrate/t21/3reg": {
-  "derived": {
-   "p": {
-    "modulated_by_0": "inhibited_by"
-   }
-  },
   "verdict": "accepted"
  },
  "netrate/t22/activated_by": {
@@ -322,9 +241,6 @@
     "inhibited_by_0": "modulated_by"
    }
   },
-  "verdict": "accepted"
- },
- "netrate/t22/modulated_by": {
   "verdict": "accepted"
  },
  "netrate/t4/Activation_binding": {
@@ -384,14 +300,6 @@
  "netrate/v3/four_regulators": {
   "verdict": "accepted"
  },
- "netrate/v5/itself": {
-  "derived": {
-   "d": {
-    "inhibited_by_0": "activated_by"
-   }
-  },
-  "verdict": "accepted"
- },
  "prover/a_crossbind/other": {
   "kind": "build",
   "verdict": "refused"
@@ -422,37 +330,13 @@
  "prover/alias": {
   "verdict": "accepted"
  },
- "prover/alias2/role": {
-  "verdict": "accepted"
- },
  "prover/alias2/scheme": {
   "verdict": "accepted"
  },
  "prover/alias2/zero": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "prover/b_overlap/overlap": {
-  "derived": {
-   "r3": {
-    "activated_by_0": "modulated_by",
-    "inhibited_by_0": "modulated_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "prover/b_overlap/self": {
-  "derived": {
-   "r1": {
-    "inhibited_by_0": "activated_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "prover/b_overlap/two_kinds": {
   "derived": {
    "r2": {
-    "activated_by_0": "inhibited_by"
+    "inhibited_by_0": "activated_by"
    }
   },
   "verdict": "accepted"
@@ -714,9 +598,6 @@
  "prover/c3/2": {
   "verdict": "accepted"
  },
- "prover/c3/20": {
-  "verdict": "accepted"
- },
  "prover/c3/21": {
   "verdict": "accepted"
  },
@@ -934,21 +815,14 @@
   "kind": "build",
   "verdict": "refused"
  },
- "refusals/t10/binding_stated": {
-  "kind": "unread",
-  "verdict": "refused"
- },
  "refusals/t10/wild": {
-  "verdict": "accepted"
- },
- "refusals/t11/product_stated": {
   "verdict": "accepted"
  },
  "refusals/t11/ternary": {
   "verdict": "accepted"
  },
  "refusals/t12/bare_two": {
-  "kind": "unstated",
+  "kind": "build",
   "verdict": "refused"
  },
  "refusals/t12/both_ways": {
@@ -965,8 +839,7 @@
   "verdict": "refused"
  },
  "refusals/t4a/by_name": {
-  "kind": "unnamed",
-  "verdict": "refused"
+  "verdict": "accepted"
  },
  "refusals/t4b/0": {
   "kind": "unnamed",
@@ -1010,9 +883,6 @@
     "inhibited_by_0": "modulated_by"
    }
   },
-  "verdict": "accepted"
- },
- "refusals/t4g/square": {
   "verdict": "accepted"
  },
  "refusals/t5h/side": {
@@ -1072,14 +942,6 @@
  "refusals/t9/any": {
   "verdict": "accepted"
  },
- "review127/b1/three_steps/activated_by_ERK{pT202}": {
-  "derived": {
-   "p": {
-    "activated_by_0": "modulated_by"
-   }
-  },
-  "verdict": "accepted"
- },
  "review127/b1/three_steps/activated_by_X": {
   "derived": {
    "p": {
@@ -1088,42 +950,7 @@
   },
   "verdict": "accepted"
  },
- "review127/b1/three_steps/inhibited_by_ERK{pT202}": {
-  "derived": {
-   "p": {
-    "inhibited_by_0": "modulated_by"
-   }
-  },
-  "verdict": "accepted"
- },
  "review127/b1/three_steps/inhibited_by_X": {
-  "verdict": "accepted"
- },
- "review127/b1/two_steps/activated_by_MEK": {
-  "verdict": "accepted"
- },
- "review127/b1/two_steps/inhibited_by_ERK": {
-  "derived": {
-   "p": {
-    "inhibited_by_0": "modulated_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "review127/b1/two_steps/inhibited_by_MEK": {
-  "derived": {
-   "p": {
-    "inhibited_by_0": "activated_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "review127/b1/two_steps/inhibited_by_MEK{~ERK}": {
-  "derived": {
-   "p": {
-    "inhibited_by_0": "modulated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "review127/b2/conversion/activated_by": {
@@ -1246,9 +1073,6 @@
   "kind": "needs_product",
   "verdict": "refused"
  },
- "review128b/gef/followed": {
-  "verdict": "accepted"
- },
  "review128b/kept/a1": {
   "verdict": "accepted"
  },
@@ -1282,9 +1106,6 @@
  "review128b/multiproduct/feedback": {
   "kind": "needs_product",
   "verdict": "refused"
- },
- "review128b/multiproduct/followed": {
-  "verdict": "accepted"
  },
  "review128b/problem/difference": {
   "verdict": "accepted"
@@ -1380,9 +1201,6 @@
  "review128b/vanish/8_forms_4_inhibitors": {
   "verdict": "accepted"
  },
- "rewrite/t10_modreg": {
-  "verdict": "accepted"
- },
  "rewrite/t11_fwd": {
   "verdict": "accepted"
  },
@@ -1404,18 +1222,6 @@
  "rewrite/t3_conv2": {
   "verdict": "accepted"
  },
- "rewrite/t6_twice/bell": {
-  "verdict": "accepted"
- },
- "rewrite/t6_twice/both_kinds": {
-  "derived": {
-   "conv": {
-    "activated_by_0": "modulated_by",
-    "inhibited_by_0": "modulated_by"
-   }
-  },
-  "verdict": "accepted"
- },
  "rewrite/t7_turnover/one_line": {
   "kind": "unseen",
   "verdict": "refused"
@@ -1427,10 +1233,6 @@
  "rewrite/t7b/backwards": {
   "verdict": "accepted"
  },
- "rewrite/t7b/modulated": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
  "rewrite/t8_actsite": {
   "verdict": "accepted"
  },
@@ -1441,14 +1243,6 @@
   "verdict": "accepted"
  },
  "sweep_55max/case2/gene_repress": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/case22/p21turn": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/case23/p21turn": {
   "kind": "unseen",
   "verdict": "refused"
  },
@@ -1489,9 +1283,6 @@
   "kind": "unseen",
   "verdict": "refused"
  },
- "sweep_55max/case33/gexpr5": {
-  "verdict": "accepted"
- },
  "sweep_55max/case34/gexpr8": {
   "kind": "unseen",
   "verdict": "refused"
@@ -1507,32 +1298,8 @@
   "kind": "unseen",
   "verdict": "refused"
  },
- "sweep_55max/case38/gexpr12": {
-  "derived": {
-   "r": {
-    "inhibited_by_0": "modulated_by"
-   }
-  },
-  "verdict": "accepted"
- },
  "sweep_55max/case4/gene_repress2": {
   "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/case40/gexpr13": {
-  "derived": {
-   "r": {
-    "inhibited_by_0": "modulated_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "sweep_55max/case41/pka_release_camp": {
-  "kind": "build",
-  "verdict": "refused"
- },
- "sweep_55max/case42/pka_release_camp": {
-  "kind": "build",
   "verdict": "refused"
  },
  "sweep_55max/case43/gene_ind": {
@@ -1541,28 +1308,10 @@
  "sweep_55max/case44/gene_rep": {
   "verdict": "accepted"
  },
- "sweep_55max/case45/gene_mix": {
-  "derived": {
-   "r": {
-    "inhibited_by_0": "modulated_by",
-    "inhibited_by_1": "modulated_by"
-   }
-  },
-  "verdict": "accepted"
- },
  "sweep_55max/case46/gene_ind2": {
   "verdict": "accepted"
  },
  "sweep_55max/case47/gene_rep2": {
-  "verdict": "accepted"
- },
- "sweep_55max/case48/gene_mix2": {
-  "derived": {
-   "r": {
-    "inhibited_by_0": "modulated_by",
-    "inhibited_by_1": "modulated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "sweep_55max/case49/gene_ind3": {
@@ -1572,14 +1321,6 @@
   "verdict": "accepted"
  },
  "sweep_55max/case50/gene_rep3": {
-  "verdict": "accepted"
- },
- "sweep_55max/case51/gene_mix3": {
-  "derived": {
-   "r": {
-    "inhibited_by_0": "modulated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "sweep_55max/case52/gene_int": {
@@ -1599,25 +1340,7 @@
  "sweep_55max/case55/gene_ind4": {
   "verdict": "accepted"
  },
- "sweep_55max/case56/gene_mix4": {
-  "derived": {
-   "r": {
-    "inhibited_by_0": "modulated_by",
-    "inhibited_by_1": "modulated_by"
-   }
-  },
-  "verdict": "accepted"
- },
  "sweep_55max/case57/gene_ind4": {
-  "verdict": "accepted"
- },
- "sweep_55max/case58/gene_mix4": {
-  "derived": {
-   "r": {
-    "inhibited_by_0": "modulated_by",
-    "inhibited_by_1": "modulated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "sweep_55max/case59/gene_rep3": {
@@ -1637,12 +1360,6 @@
  "sweep_55max/case61/gene_ind_ppS3": {
   "verdict": "accepted"
  },
- "sweep_55max/case62/gene_mix6": {
-  "verdict": "accepted"
- },
- "sweep_55max/case63/gene_mix6": {
-  "verdict": "accepted"
- },
  "sweep_55max/case64/camp_release": {
   "kind": "unseen",
   "verdict": "refused"
@@ -1652,10 +1369,6 @@
   "verdict": "refused"
  },
  "sweep_55max/case66/camp_release_hill": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/case67/camp_release_h": {
   "kind": "unseen",
   "verdict": "refused"
  },
@@ -1709,24 +1422,9 @@
   "verdict": "refused"
  },
  "sweep_55max/multi106/gene_ind": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by",
-    "modulated_by_1": "activated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "sweep_55max/multi107/gene_rep": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "inhibited_by",
-    "modulated_by_1": "inhibited_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "sweep_55max/multi108/gene_mix": {
   "verdict": "accepted"
  },
  "sweep_55max/multi109/rr_S2S2_pp": {
@@ -1819,115 +1517,37 @@
   "verdict": "accepted"
  },
  "sweep_55max/multi133/gene_ind2": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by",
-    "modulated_by_1": "activated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "sweep_55max/multi134/gene_rep2": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "inhibited_by",
-    "modulated_by_1": "inhibited_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "sweep_55max/multi135/gene_mix2": {
   "verdict": "accepted"
  },
  "sweep_55max/multi136/gene_ind3": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by",
-    "modulated_by_1": "activated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "sweep_55max/multi137/gene_rep3": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "inhibited_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "sweep_55max/multi138/gene_mix3": {
   "verdict": "accepted"
  },
  "sweep_55max/multi139/gene_int": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by",
-    "modulated_by_1": "activated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "sweep_55max/multi14/h4_ac_coop_16c": {
   "verdict": "accepted"
  },
  "sweep_55max/multi140/gene_ind_ppS3": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "sweep_55max/multi141/gene_int_R": {
   "verdict": "accepted"
  },
  "sweep_55max/multi142/gene_ind4": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by",
-    "modulated_by_1": "activated_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "sweep_55max/multi143/gene_mix4": {
   "verdict": "accepted"
  },
  "sweep_55max/multi144/gene_ind4": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by",
-    "modulated_by_1": "activated_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "sweep_55max/multi145/gene_mix4": {
   "verdict": "accepted"
  },
  "sweep_55max/multi146/gene_rep3": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "inhibited_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "sweep_55max/multi147/gene_int_R": {
   "verdict": "accepted"
  },
  "sweep_55max/multi148/gene_ind_ppS3": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by"
-   }
-  },
   "verdict": "accepted"
- },
- "sweep_55max/multi149/gene_mix6": {
-  "kind": "build",
-  "verdict": "refused"
  },
  "sweep_55max/multi15/raf_act_gate": {
   "verdict": "accepted"
@@ -2035,13 +1655,6 @@
   "verdict": "accepted"
  },
  "sweep_55max/multi18/gene_module": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by",
-    "modulated_by_1": "activated_by",
-    "modulated_by_2": "activated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "sweep_55max/multi180/rec_v5": {
@@ -2088,26 +1701,6 @@
  "sweep_55max/multi192/proc_bind": {
   "verdict": "accepted"
  },
- "sweep_55max/multi193/camp_release": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/multi194/camp_release_comp": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/multi195/camp_release_hill": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/multi196/camp_release_h": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/multi197/camp_release_phos": {
-  "kind": "build",
-  "verdict": "refused"
- },
  "sweep_55max/multi198/turnover": {
   "verdict": "accepted"
  },
@@ -2118,58 +1711,22 @@
   "verdict": "accepted"
  },
  "sweep_55max/multi20/gene_module": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by",
-    "modulated_by_1": "activated_by",
-    "modulated_by_2": "activated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "sweep_55max/multi200/int_two_step": {
   "verdict": "accepted"
- },
- "sweep_55max/multi21/gene_repress": {
-  "kind": "unseen",
-  "verdict": "refused"
  },
  "sweep_55max/multi22/c24u_m": {
   "kind": "build",
   "verdict": "refused"
  },
  "sweep_55max/multi23/gene_module3": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by",
-    "modulated_by_1": "activated_by",
-    "modulated_by_2": "activated_by",
-    "modulated_by_3": "activated_by"
-   }
-  },
   "verdict": "accepted"
  },
- "sweep_55max/multi24/gene_repress2": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
  "sweep_55max/multi25/gene_module4": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by",
-    "modulated_by_1": "activated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "sweep_55max/multi26/gene_module5": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by",
-    "modulated_by_1": "activated_by",
-    "modulated_by_2": "activated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "sweep_55max/multi27/lig_bind": {
@@ -2200,88 +1757,12 @@
  "sweep_55max/multi33/cascade_conversion": {
   "verdict": "accepted"
  },
- "sweep_55max/multi34/homeo1": {
-  "kind": "build",
-  "verdict": "refused"
- },
- "sweep_55max/multi35/homeo2q": {
-  "kind": "build",
-  "verdict": "refused"
- },
- "sweep_55max/multi36/protturn": {
-  "kind": "build",
-  "verdict": "refused"
- },
- "sweep_55max/multi37/homeo1": {
-  "kind": "build",
-  "verdict": "refused"
- },
- "sweep_55max/multi38/homeo2q": {
-  "kind": "build",
-  "verdict": "refused"
- },
- "sweep_55max/multi39/protturn": {
-  "kind": "build",
-  "verdict": "refused"
- },
  "sweep_55max/multi4/h4_ac_coop_16": {
   "kind": "build",
   "verdict": "refused"
  },
- "sweep_55max/multi40/homeo1": {
-  "kind": "build",
-  "verdict": "refused"
- },
- "sweep_55max/multi41/homeo2q": {
-  "kind": "build",
-  "verdict": "refused"
- },
- "sweep_55max/multi42/protturn": {
-  "kind": "build",
-  "verdict": "refused"
- },
- "sweep_55max/multi43/homeo1": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/multi44/homeo2q": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/multi45/protturn": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/multi49/p21turn": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
  "sweep_55max/multi5/h4_ac_coop_16": {
   "kind": "build",
-  "verdict": "refused"
- },
- "sweep_55max/multi50/p21turn": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/multi51/p21turn3": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/multi52/p21turn4": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/multi53/p21turn5": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/multi54/homeo1b": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/multi55/p21turn6": {
-  "kind": "unseen",
   "verdict": "refused"
  },
  "sweep_55max/multi56/hat1_pair": {
@@ -2338,75 +1819,15 @@
   "verdict": "accepted"
  },
  "sweep_55max/multi71/gexpr": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by",
-    "modulated_by_1": "activated_by",
-    "modulated_by_2": "activated_by",
-    "modulated_by_3": "activated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "sweep_55max/multi72/gexpr2": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by",
-    "modulated_by_1": "activated_by",
-    "modulated_by_2": "activated_by",
-    "modulated_by_3": "activated_by"
-   }
-  },
   "verdict": "accepted"
- },
- "sweep_55max/multi73/gexpr3": {
-  "kind": "build",
-  "verdict": "refused"
- },
- "sweep_55max/multi74/gexpr3": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/multi75/gexpr5": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by",
-    "modulated_by_1": "activated_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "sweep_55max/multi76/gexpr8": {
-  "kind": "unseen",
-  "verdict": "refused"
  },
  "sweep_55max/multi77/gexpr9": {
-  "derived": {
-   "r": {
-    "modulated_by_0": "activated_by"
-   }
-  },
   "verdict": "accepted"
- },
- "sweep_55max/multi78/gexpr10": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/multi79/gexpr11": {
-  "kind": "unseen",
-  "verdict": "refused"
  },
  "sweep_55max/multi8/h4_ac_coop_8": {
-  "verdict": "accepted"
- },
- "sweep_55max/multi80/gexpr12": {
-  "kind": "build",
-  "verdict": "refused"
- },
- "sweep_55max/multi81/gexpr12": {
-  "verdict": "accepted"
- },
- "sweep_55max/multi82/gexpr13": {
   "verdict": "accepted"
  },
  "sweep_55max/multi83/bind_ir": {
@@ -2448,19 +1869,11 @@
  "sweep_55max/multi92/phos_bd": {
   "verdict": "accepted"
  },
- "sweep_55max/multi93/pka_release_camp": {
-  "kind": "build",
-  "verdict": "refused"
- },
  "sweep_55max/multi94/pka_release_sp": {
   "kind": "build",
   "verdict": "refused"
  },
  "sweep_55max/multi95/pka_reassoc": {
-  "kind": "build",
-  "verdict": "refused"
- },
- "sweep_55max/multi96/pka_release_camp": {
   "kind": "build",
   "verdict": "refused"
  },
