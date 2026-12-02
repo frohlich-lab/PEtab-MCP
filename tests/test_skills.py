@@ -254,11 +254,16 @@ def test_the_skills_stay_short():
     a symbol to itself). Each one costs a whole edit-and-fit cycle when it fires and gives an error
     that points somewhere else, so they earn their characters — but the budget is a real cost, so
     keep new entries at rule-plus-consequence length and keep the measured evidence out of the
-    skill."""
+    skill.
+
+    Measured as sent: a skill holding merge-hint prose in both wordings (``withheld.render``) is
+    charged its longer side, since an agent is sent one."""
+    from petab_mcp import withheld
+
     for skill_dir in sorted(SKILLS_DIR.iterdir()):
         md = skill_dir / "SKILL.md"
         if md.is_file():
-            n = len(md.read_text())
+            n = max(len(withheld.render(md.read_text(), hints)) for hints in (True, False))
             assert n < 6500, f"{skill_dir.name}/SKILL.md is {n} chars — too long to re-send"
 
 

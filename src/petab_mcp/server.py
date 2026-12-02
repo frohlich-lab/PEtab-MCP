@@ -766,18 +766,28 @@ class _Heartbeat(Middleware):
         return result
 
 
-class _FixPointers(Middleware):
-    """Sends every tool result and resource without the numbers :mod:`withheld` cuts; installed
-    only by ``create_server(fix_pointers=False)``. A JSON text block is cut as its structured
-    content is, and one that loses nothing is sent as it was."""
+class _Withheld(Middleware):
+    """Sends every tool result, tool description and resource as ``create_server``'s
+    ``fix_pointers`` and ``merge_hints`` say (:func:`withheld.withhold`): without the numbers
+    :mod:`withheld` cuts, and with the merge-hint prose rendered. A JSON text block is cut as its
+    structured content is, one that loses nothing is sent as it was, and any other text (a skill)
+    is rendered."""
 
-    @staticmethod
-    def _text(text: str) -> str:
+    def __init__(self, fix_pointers: bool, merge_hints: bool) -> None:
+        self.fix_pointers = fix_pointers
+        self.merge_hints = merge_hints
+
+    def _value(self, value: Any) -> Any:
+        return withheld.withhold(
+            value, fix_pointers=self.fix_pointers, merge_hints=self.merge_hints
+        )
+
+    def _text(self, text: str) -> str:
         try:
             value = json.loads(text)
         except ValueError:
-            return text
-        cut = withheld.strip(value)
+            return withheld.render(text, self.merge_hints)
+        cut = self._value(value)
         return text if cut == value else json.dumps(cut, ensure_ascii=False)
 
     async def on_call_tool(self, context, call_next):
@@ -791,9 +801,20 @@ class _FixPointers(Middleware):
         return result.model_copy(
             update={
                 "content": content,
-                "structured_content": withheld.strip(result.structured_content),
+                "structured_content": self._value(result.structured_content),
             }
         )
+
+    async def on_list_tools(self, context, call_next):
+        return [
+            t.model_copy(
+                update={
+                    "description": t.description and withheld.render(t.description, self.merge_hints),
+                    "parameters": withheld.render_all(t.parameters, self.merge_hints),
+                }
+            )
+            for t in await call_next(context)
+        ]
 
     async def on_read_resource(self, context, call_next):
         result = await call_next(context)
@@ -1331,8 +1352,8 @@ k*u*X1'}`, `{op: 'remove_reaction', id}`, `{op: 'set_rate_law', id, antimony: 'k
 `id := expr` rule holding at ALL times — how a `readout_*` symbol an observable formula \
 references is defined in terms of YOUR states), `{op: 'remove_assignment', id}`, `{op: 'rename', \
 old, new}` (`new` keeps `old`'s fitted value, bounds and scale; onto an existing parameter it \
-MERGES the two in one op, keeping `new`'s; a `merge_hints` row's `take` is the ops that tie its \
-pair). Nothing to quote; they \
+MERGES the two in one op, keeping `new`'s⟦; a `merge_hints` row's `take` is the ops that tie its \
+pair⟧). Nothing to quote; they \
 apply in order, all or nothing, and a bad id is rejected with the valid ids listed. Put the WHOLE \
 change in ONE call: one call is one fit. What they cannot express (an event, a compartment) is a \
 re-author with `antimony`.
@@ -1363,7 +1384,7 @@ model again (version N's with `base_version=N`) as a new version. One with neith
 
 ALL-OR-NOTHING: a change that is rejected, or whose fit produces no version, is REVERTED, so the \
 working model is always a scored one. The result IS the fit, flat, in `get_fit_summary`'s \
-fields, with the noise report, the `merge_hints` and the flagged observables cut to what is \
+fields, with the noise report⟦, the `merge_hints`⟧ and the flagged observables cut to what is \
 flagged or new since the parent version, and its pins split into `parameters_newly_at_bound` and \
 the ids of those the parent held, `parameters_still_at_bound`. Read `applied` first: \
 `false` → nothing moved — rejected, reverted because the fit failed, or already an earlier fitted \
@@ -2376,9 +2397,9 @@ def _register_fit_tools(mcp: FastMCP, route: Callable[[], _Ctx]) -> None:
         The flags to act on: `parameters_at_bound` (a parameter that re-pins after one widening is
         UNIDENTIFIABLE, not under-explored), `noise_sigma_report` with `noise_sigma_inflated` /
         `noise_sigma_collapsed` (an estimated sigma absorbing misfit or overfitting the noise: fix
-        the model's form, not the noise), the `residual_structure` verdict, and `merge_hints`
+        the model's form, not the noise),⟦ the `residual_structure` verdict, and `merge_hints`
         (parameter pairs whose merge the criterion would pay for, by a local estimate at the
-        optimum of `priced_at_version`; a refit decides).⦃ With
+        optimum of `priced_at_version`; a refit decides)⟧⟪ and the `residual_structure` verdict⟫.⦃ With
         estimated sigmas, `reduced_chi2` and `chi2_gof_pvalue` sit near their null whatever the
         fit and say nothing about adequacy.⦄
         """
@@ -2573,8 +2594,8 @@ def _register_fit_tools(mcp: FastMCP, route: Callable[[], _Ctx]) -> None:
         pin), and a ranked `candidates` list. `merge_candidates` estimates giving a pair ONE SHARED
         value: `dnll`, cheapest first; `dscore`, NEGATIVE when the merge lowers the score;
         `move_scaled`, how far the tie moves a parameter. Only same-role, same-scale pairs with
-        neither member at a bound are priced (`n_ties_skipped` counts the rest), and the fit
-        result's `merge_hints` are the cheapest few. Remedies are MODEL edits, in this order: drop
+        neither member at a bound are priced (`n_ties_skipped` counts the rest)⟦, and the fit
+        result's `merge_hints` are the cheapest few⟧. Remedies are MODEL edits, in this order: drop
         the term; take its limiting (irreversible or instantaneous) form; merge a pair, into the
         combination the data constrain (`ka*kb` → one `kab`) or one shared value; last, for a pure
         scale degeneracy where every value fits equally well, write one member as 1 in the rate
@@ -3200,6 +3221,7 @@ def create_server(
     constraint_updates: str = "off",
     cluster: Any | None = None,
     fix_pointers: bool = True,
+    merge_hints: bool = True,
     progress_signals: bool = True,
 ) -> FastMCP:
     """Build a FastMCP server bound to the PEtab problem at ``yaml_path``.
@@ -3255,6 +3277,10 @@ def create_server(
     that point the agent at what to change or where the fit is off (the merge hints, the payoff of
     a tie, the per-observable residual tables and outliers, which observables a verdict flags; see
     :mod:`withheld`) and still computes and stores them.
+
+    ``merge_hints`` (default on) sends the merge hints with every fit. Off, the server withholds
+    them alone, and the tool-description and skill prose that names them, and still computes and
+    stores them (:mod:`withheld`); ``get_fit_diagnosis``' priced ties stay.
 
     ``progress_signals`` (default on) keeps the numbers that tell the agent how well it is doing:
     the best version and which fit became it, score differences against the parent or the best,
@@ -3320,7 +3346,7 @@ def create_server(
         instructions=signals_mod.render(instructions, progress_signals),
         middleware=[
             _ProgressSignals(progress_signals),
-            *([] if fix_pointers else [_FixPointers()]),
+            _Withheld(fix_pointers, merge_hints),
             _InfrastructureErrors(
                 ctx.session.logger, ctx.engine.build_root, ctx.session.provenance.root
             ),

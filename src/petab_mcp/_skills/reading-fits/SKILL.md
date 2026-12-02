@@ -19,9 +19,9 @@ description: >-
   With estimated sigmas chi2 sits near `n_data_points` by construction.
 ⦄- Fitted values are LINEAR whatever the estimation scale; `parameter_scales` gives each scale.
 - A change's result lists only what is new since the parent version in
-  `fitted_parameters_changed`, `parameter_scales` and `merge_hints`, only flagged sigmas in
+  `fitted_parameters_changed`⟦, `parameter_scales` and `merge_hints`⟧⟪ and `parameter_scales`⟫, only flagged sigmas in
   `noise_sigma_report`, and three flagged observables in `residual_structure`, with
-  `n_merge_hints` and `n_flagged_observables` the full counts; its pins split into
+  ⟦`n_merge_hints` and `n_flagged_observables` the full counts⟧⟪`n_flagged_observables` the full count⟫; its pins split into
   `parameters_newly_at_bound` and `parameters_still_at_bound`. A fit summary has them all.
 ⦃- `is_new_best`: this version became the best model, `progress.best_version`, the lowest score
   so far. A lower score that did not carries `new_best_declined`, saying why.
@@ -43,8 +43,8 @@ description: >-
 - `residual_structure`: the verdict over the residual tests, with a replicate lack-of-fit arm
   where the design has replicates. A flag marks where the fit is off, not proof of a better form,
   and stops nothing. Its `sigma_heterogeneity` names the sigmas whose `p` (below) survives Holm.
-- `merge_hints`: the cheapest few ties (below).
-
+⟦- `merge_hints`: the cheapest few ties (below).
+⟧
 ## Diagnosis: residuals
 
 - Per observable: `chi2`, `mean_weighted_residual` (bias: far from 0 is a systematic over- or
@@ -72,7 +72,7 @@ different structure is in the working state.
   `partial_correlations`; `flat_directions`, the parameter combinations the data cannot pin;
   `candidates` ranks the parameters to cut. The FIM is local: read it with the multistart spread.
 - `merge_candidates` estimates tying a pair to one value: `dnll`, `dscore` (negative when the
-  merge lowers the score), `move_scaled` (how far the tie moves a parameter; a hint moving a decade
+  merge lowers the score), `move_scaled` (how far the tie moves a parameter; ⟦a hint⟧⟪a tie⟫ moving a decade
   or more is `price_unreliable`), valid at its `priced_at_version` only. Only pairs the model's
   math reads, of one role and scale, neither at a bound, are priced: absent is not dear.
 

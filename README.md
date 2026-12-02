@@ -77,6 +77,7 @@ petab-mcp --petab-yaml path/to/problem.yaml
 # --transport {stdio,sse,streamable-http}
 # --criterion {bic,caic,aic,aicc,hqc,tic}   (env PETAB_MCP_CRITERION; default bic)
 # --fit-pool ADDRESS     (env PETAB_MCP_FIT_POOL; see "Fitting on SLURM")
+# --no-merge-hints       (env PETAB_MCP_MERGE_HINTS=0; fit results carry no merge hints, an ablation arm)
 # env PETAB_MCP_FIT_AMICI_N_THREADS=T   (AMICI threads per start, default 1; workers x T <= cores; on a pool, job-cpu = processes x T)
 ```
 

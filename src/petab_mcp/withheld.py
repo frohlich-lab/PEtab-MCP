@@ -18,6 +18,14 @@ base (:func:`identifiability.unhinted_ties`), which goes whole. Cut:
 
 Kept: every score and total, whether a verdict flags anything, ``low_power``, each noise sigma's
 ``status``, the parameters at a bound, the per-parameter identifiability and each tie's ``dnll``.
+
+``create_server(merge_hints=False)`` withholds the merge hints alone (:data:`MERGE_HINTS`, and the
+unhinted-tie warning that reads them), and with them the agent-facing prose that names them: tool
+descriptions and skills write that prose as ``⟦with hints⟧``, optionally followed by
+``⟪without them⟫``, and :func:`render` keeps one side. The ``get_fit_diagnosis`` priced ties
+(``merge_candidates``) stay whole, so an agent can still find a tie by asking for the diagnosis;
+only the hints that arrive unasked with every fit go. ``fix_pointers=False`` cuts the hints too,
+but leaves the prose as written.
 """
 
 from __future__ import annotations
@@ -45,6 +53,14 @@ _CUT = frozenset(
         "fitted_over_data_noise",
     }
 )
+
+#: What ``create_server(merge_hints=False)`` cuts, at any depth (:func:`withhold`).
+MERGE_HINTS = frozenset({"merge_hints", "n_merge_hints"})
+
+#: Prose about the merge hints, kept with them, and its stand-in, kept without them. Distinct from
+#: ``progress_signals``' brackets, so the two switches render independently.
+_HINT = re.compile("⟦([^⟦⟧⟪⟫]*)⟧")
+_NO_HINT = re.compile("⟪([^⟦⟧⟪⟫]*)⟫")
 
 #: The worst replicated points a lack-of-fit line names, ``(<label> <z>; ...; Holm p``
 #: (``data_access._replicate_lof_advice``).
@@ -89,3 +105,42 @@ def _unnamed(summary: str, flagged: list, n: int) -> str:
         names += f" (+{n - _MAX_NAMED} more)"
     count = f"{n} observable{'' if n == 1 else 's'}"
     return summary.replace(f"residual structure in {names} (", f"residual structure in {count} (")
+
+
+def render(text: str, hints: bool) -> str:
+    """``text`` with its merge-hint prose kept (``hints``) or cut, and no brackets left."""
+    if "⟦" not in text and "⟪" not in text:
+        return text
+    keep, cut = (_HINT, _NO_HINT) if hints else (_NO_HINT, _HINT)
+    return cut.sub("", keep.sub(lambda m: m[1], text))
+
+
+def render_all(value: Any, hints: bool) -> Any:
+    """:func:`render` on every string in a JSON-like ``value`` (dict values, list items)."""
+    if isinstance(value, str):
+        return render(value, hints)
+    if isinstance(value, dict):
+        return {k: render_all(v, hints) for k, v in value.items()}
+    if isinstance(value, list):
+        return [render_all(v, hints) for v in value]
+    return value
+
+
+def _cut_hints(value: Any) -> Any:
+    """``value`` without :data:`MERGE_HINTS` or the unhinted-tie warning, at any depth."""
+    if isinstance(value, list):
+        return [_cut_hints(v) for v in value if not _unhinted(v)]
+    if isinstance(value, dict):
+        return {k: _cut_hints(v) for k, v in value.items() if k not in MERGE_HINTS}
+    return value
+
+
+def withhold(value: Any, *, fix_pointers: bool, merge_hints: bool) -> Any:
+    """A JSON-like result as the agent gets it under ``create_server``'s two switches: cut by
+    :func:`strip` with ``fix_pointers`` off, else of the merge hints with ``merge_hints`` off, and
+    its merge-hint prose rendered either way."""
+    if not fix_pointers:
+        value = strip(value)
+    elif not merge_hints:
+        value = _cut_hints(value)
+    return render_all(value, merge_hints)

@@ -85,6 +85,15 @@ def build_parser() -> argparse.ArgumentParser:
         "session (default off: the tool does not exist).",
     )
     parser.add_argument(
+        "--no-merge-hints",
+        dest="merge_hints",
+        action="store_false",
+        default=os.environ.get("PETAB_MCP_MERGE_HINTS", "1") != "0",
+        help="Withhold the merge hints every fit result carries, and the tool-description and "
+        "skill prose that names them (or set PETAB_MCP_MERGE_HINTS=0). get_fit_diagnosis still "
+        "prices ties.",
+    )
+    parser.add_argument(
         "--transport",
         default="stdio",
         choices=["stdio", "sse", "streamable-http"],
@@ -183,6 +192,7 @@ def main(argv: list[str] | None = None) -> int:
         constraints=args.constraints,
         constraint_updates=args.constraint_updates,
         cluster=args.fit_pool,
+        merge_hints=args.merge_hints,
     )
     server.run(transport=args.transport)
     return 0
