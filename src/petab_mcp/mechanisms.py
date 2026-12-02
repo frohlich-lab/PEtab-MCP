@@ -1434,7 +1434,7 @@ def _chain_links(over: tuple[Statement, ...]) -> tuple[dict, set[int], Callable]
     for j in range(end - 1, -1, -1):
         if not isinstance(over[j], _CONTROL) and any("takes" in links[(j, k)] for k in into):
             into.add(j)
-        if any("catalyst" in links[(j, k)] and _way(over[j], [_subject(over[k])]) == 1
+        if any("catalyst" in links[(j, k)] and _way(over[j], [_subject(over[k])]) in (1, -1)
                or "takes" in links[(j, k)] and k in onward and feeds(j, k)
                for k in range(j + 1, end + 1)):
             onward.add(j)

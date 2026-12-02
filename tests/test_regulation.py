@@ -3295,6 +3295,16 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
         "'off') @ kkd\nagent_2(S1='p', activity='active', loc='cytoplasm') >> agent_2(S1='p', "
         "activity='active', loc='nucleus') @ km\nagent_2(loc='nucleus') >> agent_2(loc='cytoplasm') "
         "@ kb", "kx", "kxd", "kk", "kkd", "km", "kb")], {"ways": {"K": 1, "X": 1}}),
+    # round twenty-three: a step feeding a binding that holds the last row's catalyst away is
+    # reached through it, driving down: ERK read, unsigned, warned, no longer dropped.
+    ([(("k: ERK phosphorylates P27 at T187", "b: P27{pT187} binds CDK2",
+        "p: CDK2{~P27} phosphorylates RB at S807"), "joint")], [_joint_scheme(
+        "Phosphorylation", "enz_0() + sub_0(mod_0='off') >> enz_0() + sub_0(mod_0='on') @ kk\n"
+        "sub_0(mod_0='on', members_1_1=None) >> sub_0(mod_0='off', members_1_1=None) @ kd\n"
+        "members_0_1(members_1_1=None) + members_1_1(members_0_1=None) | members_0_1(members_1_1=1)"
+        " % members_1_1(members_0_1=1) @ kf, kr\nenz_2() + sub_2(mod_2='off') >> enz_2() + sub_2("
+        "mod_2='on') @ kc\nsub_2(mod_2='on') >> sub_2(mod_2='off') @ ke", "kk", "kd", "kf", "kr",
+        "kc", "ke")], {"ways": {"ERK": None, "P27": None}}),
     # round twenty-three: a folded row on what an autophosphorylation makes is carried by it.
     ([(("a: K autophosphorylates at S5", "x: K{pS5} activates E", "p: E phosphorylates S at S1"),
        "joint")], [_joint_scheme(
