@@ -44,13 +44,17 @@ WORSE_SCORE_MARGIN = 5.0
 
 def _refit(ran: int | None, max_starts: int) -> str:
     """How the refusals below say a model that ran ``ran`` starts is refitted (``make_changes``
-    with no model route): new bounds, or more starts unless it already ran the cap."""
+    with no model route): new bounds, other fit settings, or more starts unless it already ran the
+    cap."""
     if isinstance(ran, int) and ran >= max_starts:
         return (
-            f"give it new bounds (`parameters`): it ran {ran} starts, and `n_starts` is capped "
-            f"at {max_starts}"
+            f"give it new bounds (`parameters`) or other `fit_settings`: it ran {ran} starts, and "
+            f"`n_starts` is capped at {max_starts}"
         )
-    return "give it new bounds (`parameters`) or more starts than it ran (`n_starts`)"
+    return (
+        "give it new bounds (`parameters`), other `fit_settings`, or more starts than it ran "
+        "(`n_starts`)"
+    )
 
 
 def estimation_setup_signature(parameter_df) -> tuple:
@@ -86,7 +90,9 @@ def estimation_setup_signature(parameter_df) -> tuple:
     return tuple(rows)
 
 
-def reauthor_key(structure_hash: str, parameter_df, starts: int) -> str:
+def reauthor_key(
+    structure_hash: str, parameter_df, starts: int, settings: dict[str, Any] | None = None
+) -> str:
     """Identity of an *identical re-author* — the same structure, the same estimation setup AND
     the same multistart count, so the fit is fully determined and would reproduce byte-for-byte.
 
@@ -96,12 +102,15 @@ def reauthor_key(structure_hash: str, parameter_df, starts: int) -> str:
     change that CAN move the fit (e.g. iterative bound widening) — and could refuse it; the same
     holds for a refit with more starts. Keying on (structure + setup + starts) means only a
     genuinely identical re-author (which truly cannot change the result) is counted toward
-    termination.
+    termination. ``settings`` (a fit's :meth:`~petab_mcp.fit_settings.FitSettings.record`) join
+    the key for the same reason: other tolerances, limits or warm starts can move the fit. A fit at
+    the defaults keys as it always did.
     """
     from .parameters import sha16
 
     setup = repr(estimation_setup_signature(parameter_df))
-    return sha16(f"{structure_hash}\n{setup}\n{starts}")
+    tail = f"\n{sorted(settings.items())!r}" if settings else ""
+    return sha16(f"{structure_hash}\n{setup}\n{starts}{tail}")
 
 
 def build_registry(session) -> list[dict[str, Any]]:
@@ -146,6 +155,7 @@ def build_registry(session) -> list[dict[str, Any]]:
                 "setup": setup,
                 "fitted": meta.get("fit_status") == "fit",
                 "n_starts": _completed(meta),
+                "fit_settings": meta.get("fit_settings") or {},
                 "neg_log_likelihood": meta.get("neg_log_likelihood"),
                 "score": criterion.score_of(meta),
                 "criterion": criterion.name,
@@ -180,6 +190,7 @@ def decide(
     head_version: int,
     registry: list[dict[str, Any]],
     prior_attempts: int,
+    settings: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Decide what a ``set_model`` re-author should do — run AFTER reconcile+validate, BEFORE
     the fit. Pure: all state comes in as arguments.
@@ -192,6 +203,9 @@ def decide(
         head_version: the current HEAD version number.
         registry: prior committed versions (see :func:`build_registry`).
         prior_attempts: how many times this exact structure has already been authored this session.
+        settings: the fit's non-default settings (``FitSettings.record()``); a version fitted with
+            other settings never stands for it, since tolerances, limits and warm starts can each
+            move the fit.
 
     Returns one of:
         ``{"action": "terminate", "message": ...}`` — refuse; the caller loops on one structure.
@@ -221,7 +235,13 @@ def decide(
     # sees the multistart count, and standing in for a bigger multistart would return the weaker
     # metrics for a deliberate "fit harder". A version with no int `n_starts` (a rollback
     # snapshot, one written before it was recorded) is unknown rather than smaller, so it stands.
-    twins = [r for r in matches if r.get("fitted") and r.get("setup") == setup]
+    twins = [
+        r
+        for r in matches
+        if r.get("fitted")
+        and r.get("setup") == setup
+        and (r.get("fit_settings") or {}) == (settings or {})
+    ]
     standing = [
         r for r in twins if not (isinstance(r.get("n_starts"), int) and starts > r["n_starts"])
     ]

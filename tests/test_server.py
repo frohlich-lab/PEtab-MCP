@@ -122,6 +122,7 @@ def test_tools_registered(tmp_path):
         "get_parameters",
         "get_fit_summary",
         "get_fit_diagnosis",
+        "get_gradient",
         "get_run_timing",
         "query_data",
         "list_data_tables",

@@ -28,6 +28,13 @@ DEFAULT_AUTO_FIT_STARTS = 5
 #: on a default of 50 or more.
 MAX_FIT_STARTS_FACTOR = 10
 
+#: The longest per-start time limit one fit may set (``make_changes``' ``fit_settings``), as a
+#: multiple of the session's own (``PetabSession.fit_per_start_timeout``, 180 s by default). A
+#: client sizes its read timeout and stall watchdog to the server's limit (see
+#: ``fitting.FIT_PER_START_TIMEOUT_S``), so a fit allowed far past it would read as a hang; 4x keeps
+#: one stiff model's fit within a budget a client can still plan for. A draft value, not measured.
+MAX_PER_START_TIMEOUT_FACTOR = 4
+
 # -- early-stop chain (effect-size gate + non-improving-streak cap + best-score checkpoint) ---
 # The model-building loop otherwise wanders past the noise floor until the client's step limit or
 # a provider error fires — a whole-model op is ~4 agent steps, so by the time a 500-step limit

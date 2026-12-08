@@ -47,7 +47,9 @@ from pydantic.json_schema import SkipJsonSchema
 from petab.v2.C import EXPERIMENT_ID, OBSERVABLE_ID
 
 from . import data_access as data_mod
+from . import fit_settings as fit_settings_mod
 from . import fitting as fitting_mod
+from . import gradients as gradients_mod
 from . import identifiability as identifiability_mod
 from . import logging_setup
 from . import messages as msg_mod
@@ -65,6 +67,7 @@ from . import withheld
 from .constants import (
     DEFAULT_AUTO_FIT_STARTS,
     MAX_FIT_STARTS_FACTOR,
+    MAX_PER_START_TIMEOUT_FACTOR,
     NON_IMPROVING_STREAK_CAP,
     PLATEAU_WINDOW,
     STREAK_RESET_MIN_SCORE_GAIN,
@@ -114,7 +117,8 @@ _SKILLS_INSTRUCTION = (
     " New to this server? Call `list_skills` and read "
     "`get_skill('petab-model-building')` for the full tool-usage workflow; "
     "`get_skill('reading-fits')` says what a fit result's scores, flags and diagnosis mean, and "
-    "how to summarise the fit's tables in SQL."
+    "how to summarise the fit's tables in SQL; `get_skill('failed-fits')` what to do when the fit "
+    "itself fails."
 )
 #: Appended where the `statements` route is offered, with the skill only it registers.
 _STATEMENTS_SKILL_INSTRUCTION = (
@@ -167,6 +171,53 @@ class ParameterChange(BaseModel):
         "there and a decade beyond, which only a combination the data cannot pin passes. Alone "
         "in its entry, one per call, in a call with no model route; the next model edit "
         "estimates it again.",
+    )
+
+
+# Typed for the schema like ParameterChange, with `extra="forbid"`; the bounds are NOT in the schema
+# because the per-start limit's depends on the session, so `fit_settings.parse` checks them all and
+# names each one's range (and `_FitSettings` lets a malformed value through to it, as `_ModelOps`
+# does, rather than answering with pydantic's dump).
+_TOLERANCE_RANGE = f"({fit_settings_mod.TOLERANCE_MIN:g} to {fit_settings_mod.TOLERANCE_MAX:g})"
+
+
+class FitSettingsArg(BaseModel):
+    """Settings for THIS fit only; each one left out keeps the server's default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rtol: float | None = Field(
+        default=None,
+        description=f"the ODE solver's relative tolerance {_TOLERANCE_RANGE}.",
+    )
+    atol: float | None = Field(
+        default=None,
+        description=f"the ODE solver's absolute tolerance {_TOLERANCE_RANGE}.",
+    )
+    rtol_steady_state: float | None = Field(
+        default=None,
+        description=f"the pre-equilibration's relative tolerance {_TOLERANCE_RANGE}.",
+    )
+    atol_steady_state: float | None = Field(
+        default=None,
+        description=f"the pre-equilibration's absolute tolerance {_TOLERANCE_RANGE}.",
+    )
+    per_start_timeout: float | None = Field(
+        default=None,
+        description=f"seconds each start may run, from {fit_settings_mod.PER_START_TIMEOUT_MIN_S:g} "
+        f"to {MAX_PER_START_TIMEOUT_FACTOR}x the "
+        "server's limit (`describe_problem` → `fit_per_start_timeout_s`).",
+    )
+    max_iterations: int | None = Field(
+        default=None,
+        description="the optimizer's iteration limit per start "
+        f"({fit_settings_mod.MAX_ITERATIONS_MIN} to {fit_settings_mod.MAX_ITERATIONS_MAX}; Fides' "
+        "default 1000).",
+    )
+    warm_start_fraction: float | None = Field(
+        default=None,
+        description="the share of the starts seeded from the previous fit's optima (0 to 1; "
+        f"default {fitting_mod.WARM_START_FRACTION:g}). 0 makes every start fresh.",
     )
 
 
@@ -500,6 +551,9 @@ _Readouts = Annotated[dict[str, str] | None, BeforeValidator(_unwrap_objectish)]
 _Amounts = Annotated[dict[str, dict[str, Any] | str] | None, BeforeValidator(_unwrap_objectish)]
 _MechanismDefs = Annotated[list[MechanismDef] | None, BeforeValidator(_unwrap_listish)]
 _SeedRows = Annotated[list[SeedRow] | None, BeforeValidator(_unwrap_listish)]
+_FitSettings = Annotated[
+    FitSettingsArg | SkipJsonSchema[Any] | None, BeforeValidator(_unwrap_objectish)
+]
 _StatementEdits = Annotated[list[StatementEdit] | None, BeforeValidator(_unwrap_listish)]
 
 
@@ -1012,6 +1066,7 @@ class _Ctx:
         n_starts: int | None,
         justification: str,
         before: dict[str, Any],
+        fit_settings: Any = None,
     ) -> dict[str, Any]:
         """Score a just-applied edit, reverting it if the fit produced no version.
 
@@ -1049,8 +1104,9 @@ class _Ctx:
                         for m in edit_result.get("messages") or []
                         if m.get("level") == msg_mod.LEVEL_WARNING
                     ],
+                    fit_settings=fit_settings,
                 ),
-                {"n_starts": n_starts},
+                {"n_starts": n_starts, "fit_settings": fit_settings},
             )
         except Exception as exc:  # noqa: BLE001 - already logged by run_fit; see the docstring
             if (infra := disk_full_error(exc)) is not None:
@@ -1144,6 +1200,29 @@ class _Ctx:
                 default,
             )
         return None
+
+    def check_fit_settings(
+        self, op_name: str, fit_settings: Any
+    ) -> tuple[Any, dict[str, Any] | None]:
+        """``(settings, None)`` with ``fit_settings`` parsed, or ``(None, rejection)``: validated
+        BEFORE the edit runs, as ``n_starts`` is (:meth:`check_n_starts`), so a bad value is a pure
+        no-op rather than an applied edit with an unscored fit."""
+        if fit_settings is None:
+            return None, None
+        raw = (
+            fit_settings.model_dump(exclude_none=True)
+            if isinstance(fit_settings, BaseModel)
+            else fit_settings
+        )
+        try:
+            return fit_settings_mod.parse(raw, self.session.fit_per_start_timeout), None
+        except PetabMcpError as exc:
+            return None, self.reject_operation(
+                op_name,
+                f"{op_name}: {exc} NOTHING was applied.",
+                {"fit_settings": raw},
+                cause="fit_settings",
+            )
 
     def run(self, tool: str, fn, args: dict[str, Any] | None = None, *, record: bool = True):
         """Run a non-operation tool; log failures (return {ok:false} or re-raise).
@@ -1358,8 +1437,18 @@ reformulating where it is that sharp (a switch-like term), not more starts. Star
 fit's wall time, and do not help starts that run out of the per-start time limit \
 (`ExitFlag.MAXTIME`).
 
-A REFIT is a call with no model route: `parameters` and/or `n_starts` alone fit the current \
-model again (version N's with `base_version=N`) as a new version. One with neither new bounds nor more starts than that model ran is refused.
+A REFIT is a call with no model route: `parameters`, `n_starts` and/or `fit_settings` alone fit \
+the current model again (version N's with `base_version=N`) as a new version. One with no new \
+bounds, no more starts than that model ran and the same `fit_settings` is refused.
+
+`fit_settings` changes how THIS fit runs, never the model, and the next fit is back at the \
+server's defaults: the solver's tolerances (`rtol`, `atol`, and the pre-equilibration's), the \
+per-start time limit, the optimizer's iteration limit, and the share of starts seeded from the \
+previous fit's optima (`warm_start_fraction`; 0 makes every start fresh, and drops the warm start \
+that keeps a nested edit from fitting worse than its parent). Tolerances change the objective, so \
+a fit at your own is scored at the SERVER's, as every version is: its score stays comparable, and \
+`neg_log_likelihood_at_fit_tolerances` is what the optimizer reached at yours. The result and the \
+version carry `fit_settings` wherever a fit set any.
 
 ALL-OR-NOTHING: a change that is rejected, or whose fit produces no version, is REVERTED, so the \
 working model is always a scored one. The result IS the fit, flat, in `get_fit_summary`'s \
@@ -1813,6 +1902,7 @@ def _register_model_tools(
         readouts: _Readouts = None,
         amounts: _Amounts = None,
         statement_edits: _StatementEdits = None,
+        fit_settings: _FitSettings = None,
     ) -> dict[str, Any]:
         ctx = route()
         session = ctx.session
@@ -1866,7 +1956,11 @@ def _register_model_tools(
                 {"routes": routes_given},
                 cause="route_conflict",
             )
-        if not (antimony or ops or rows or edits or parameters) and n_starts is None:
+        if (
+            not (antimony or ops or rows or edits or parameters)
+            and n_starts is None
+            and fit_settings is None
+        ):
             # Names NO other tool: advice to `restore_version` would send the agent to a tool its
             # client may withhold, the defection-trigger class the sibling rejections avoid.
             return ctx.reject_operation(
@@ -1880,6 +1974,7 @@ def _register_model_tools(
                     "usual route), `antimony` (author the model wholesale), "
                 )
                 + "`parameters` (to set bounds/scale), `n_starts` (to refit with more starts), "
+                "`fit_settings` (to refit with other solver tolerances, limits or warm starts), "
                 "or a combination."
                 + (
                     " `base_version` only picks the version they apply to. To RETURN to it "
@@ -1891,6 +1986,9 @@ def _register_model_tools(
                 {"base_version": base_version},
             )
         rejected = ctx.check_n_starts("make_changes", n_starts)
+        if rejected is not None:
+            return rejected
+        settings, rejected = ctx.check_fit_settings("make_changes", fit_settings)
         if rejected is not None:
             return rejected
         # WHOLESALE authoring must arrive fully addressable, because the very next change will be
@@ -1968,6 +2066,7 @@ def _register_model_tools(
                 "readouts": readouts,
                 "amounts": amounts,
                 "statement_edits": edits,
+                "fit_settings": settings.record() if settings is not None else None,
             }
             if (refusal := _implicit_base(session, call)) is not None:
                 return ctx.reject_operation("make_changes", refusal, {}, cause="implicit_base")
@@ -2157,7 +2256,7 @@ def _register_model_tools(
                     *tie_warnings,
                     *(result.get("messages") or []),
                 ]
-                out = ctx.edit_then_fit(result, n_starts, justification, before)
+                out = ctx.edit_then_fit(result, n_starts, justification, before, settings)
             finally:
                 session.derived_from = None
                 session.renamed = []
@@ -2213,6 +2312,7 @@ def _register_model_tools(
             readouts: _Readouts = None,
             amounts: _Amounts = None,
             statement_edits: _StatementEdits = None,
+            fit_settings: _FitSettings = None,
         ) -> dict[str, Any]:
             return _make_changes(
                 justification=justification,
@@ -2227,6 +2327,7 @@ def _register_model_tools(
                 readouts=readouts,
                 amounts=amounts,
                 statement_edits=statement_edits,
+                fit_settings=fit_settings,
             )
 
         mcp.tool(
@@ -2247,6 +2348,7 @@ def _register_model_tools(
         parameters: _ParameterChanges = None,
         references: _References = None,
         n_starts: int | None = None,
+        fit_settings: _FitSettings = None,
     ) -> dict[str, Any]:
         return _make_changes(
             justification=justification,
@@ -2256,6 +2358,7 @@ def _register_model_tools(
             parameters=parameters,
             references=references,
             n_starts=n_starts,
+            fit_settings=fit_settings,
         )
 
     mcp.tool(
@@ -2361,6 +2464,30 @@ def _diagnosis_sections(sections: Any) -> frozenset[str]:
         raise ValidationError(
             f"sections must be one of {sorted(_DIAGNOSIS_SECTIONS)}, got {sections!r}."
         ) from None
+
+
+#: ``get_gradient``'s description, interpolating the finite-difference cap it states.
+_GET_GRADIENT_DOC = f"""\
+The objective (`neg_log_likelihood`) and its gradient from AMICI's sensitivities at one point of \
+the LAST fit this server ran, committed or not: a fit whose every start failed is reverted, and \
+this is how to see why. Read-only; it compiles nothing and changes nothing. `fit` says which fit \
+(`version`, or `committed: false`).
+
+`at`: 'optimum' (its best start's end point), 'nominal' (the parameter table the fit started \
+from: the previous optimum, with any new parameter at its default), 'start_end' / 'start_begin' \
+(where start `start` ended / began, numbered as `optimization_starts.start`, 0 the best), or \
+'values' (the optimum, or the starting table if there is none, with `values`, \
+`{{parameter id: LINEAR value}}`, set). It evaluates at the solver tolerances that fit ran at \
+(`tolerances`).
+
+Reports `non_finite` (the parameters whose derivative is not a number: a start stops on its first \
+such gradient), `gradient_norm` and `projected_gradient_norm` (zeroing a component that pushes \
+against a bound the parameter sits at; near 0 at a true optimum), the `top_n` `largest` \
+components, and `simulation_failures` (each experiment AMICI failed in, with its status). \
+Gradients are per unit of each parameter's estimation scale. `finite_differences=true` also checks \
+each sensitivity against a central difference of the objective, two simulations per parameter (at \
+most {gradients_mod.FD_MAX_PARAMETERS}): one that `disagree`s means the gradient the optimizer \
+follows is wrong there, which tighter tolerances (`make_changes`' `fit_settings`) often fix."""
 
 
 # ------------------------------------------------------- fit + simulation tools
@@ -2647,6 +2774,42 @@ def _register_fit_tools(mcp: FastMCP, route: Callable[[], _Ctx]) -> None:
             "get_fit_diagnosis",
             run,
             {"sections": sections, "worst_n": worst_n, "top_n": top_n, "version": version},
+        )
+
+    @mcp.tool(annotations=_READ_ONLY, description=_GET_GRADIENT_DOC)
+    def get_gradient(
+        at: Literal["optimum", "nominal", "start_end", "start_begin", "values"] = "optimum",
+        start: int | None = None,
+        values: Annotated[dict[str, float] | None, BeforeValidator(_unwrap_objectish)] = None,
+        finite_differences: bool = False,
+        top_n: int = gradients_mod.DEFAULT_TOP_N,
+    ) -> dict[str, Any]:
+        ctx = route()
+        session = ctx.session
+
+        def run() -> dict[str, Any]:
+            if (began := session.change_began) is not None:
+                raise ValidationError(_fit_in_progress(began, session.change_progress))
+            probe = session.gradient_probe
+            if probe is None:
+                raise ValidationError(
+                    "no fit has run in this server process yet: the gradient is read off the last "
+                    "fit's objective, which is held in memory only."
+                )
+            with session.lock:
+                return gradients_mod.evaluate(
+                    probe,
+                    at=at,
+                    start=start,
+                    values=values,
+                    finite_differences=finite_differences,
+                    top_n=top_n,
+                )
+
+        return ctx.run(
+            "get_gradient",
+            run,
+            {"at": at, "start": start, "values": values, "finite_differences": finite_differences},
         )
 
 

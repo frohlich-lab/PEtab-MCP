@@ -910,7 +910,7 @@ def test_a_fit_the_pool_failed_does_not_count_toward_the_identical_fit_guard(
     from petab_mcp.errors import FitBackendError
     from petab_mcp.session import PetabSession
 
-    def died(self, n_starts=None):
+    def died(self, n_starts=None, settings=None):
         raise FitBackendError("a worker of the fit pool died")
 
     monkeypatch.setattr(PetabSession, "_auto_fit_and_improvement", died)

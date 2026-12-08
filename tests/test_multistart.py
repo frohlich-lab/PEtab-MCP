@@ -561,7 +561,7 @@ def test_a_change_arriving_during_a_fit_is_refused_at_once(tmp_path, monkeypatch
     timing out again behind the fit it resends; once that fit ends the session takes changes."""
     fitting_, release = threading.Event(), threading.Event()
 
-    def _fit(self, n_starts=None):
+    def _fit(self, n_starts=None, settings=None):
         fitting_.set()
         release.wait(30)
         raise ModelUpdateError("the stub's fit ended")
@@ -588,7 +588,7 @@ def test_a_cancelled_call_stops_its_fit_and_undoes_its_edit(tmp_path, monkeypatc
     multistart.CANCELLED: the edit is undone and the session takes the next change."""
     started, heard = threading.Event(), threading.Event()
 
-    def _fit(self, n_starts=None):
+    def _fit(self, n_starts=None, settings=None):
         started.set()
         if M.CANCELLED.get().wait(30):
             heard.set()
@@ -617,7 +617,7 @@ def _stuck_fit(monkeypatch, **progress):
     returns ``(fitting, release)``."""
     fitting_, release = threading.Event(), threading.Event()
 
-    def _fit(self, n_starts=None):
+    def _fit(self, n_starts=None, settings=None):
         for key, value in progress.items():
             setattr(M.PROGRESS.get(), key, value)
         fitting_.set()
@@ -737,7 +737,7 @@ def test_progress_and_timing_answer_during_a_fit_with_what_it_has_recorded(tmp_p
     ended (PEtab-MCP#180). Both answer while the change holds it, with what it has recorded."""
     fitting_, release, released = threading.Event(), threading.Event(), []
 
-    def _fit(self, n_starts=None):
+    def _fit(self, n_starts=None, settings=None):
         self.add_timing(compile_seconds=2.5, n_compiles=1)
         self.record_fit_progress(1, _FITSIM, {"is_new_best": True})
         fitting_.set()
@@ -818,5 +818,5 @@ def test_a_read_racing_an_update_sees_all_of_it(session, monkeypatch, write, pau
     assert seen == [read(session)]
 
 
-def _fit_ends(self, n_starts=None):
+def _fit_ends(self, n_starts=None, settings=None):
     raise ModelUpdateError("the stub's fit ended")

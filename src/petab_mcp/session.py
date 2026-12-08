@@ -119,6 +119,13 @@ _CLOSED_FORM_ADVICE = (
 )
 
 
+#: What a fit whose starts mostly ran out of time is told it may change for its next fit.
+_FIT_SETTINGS_ADVICE = (
+    " For the fit itself, `fit_settings` can raise `per_start_timeout` or loosen the solver's "
+    "`rtol`/`atol` for one refit; the version is scored at the server's tolerances either way."
+)
+
+
 def _integrates_to_steady_state_only(problem) -> bool:
     """Whether every measurement is at t=inf and the model has reactions or rate rules to
     integrate there."""
@@ -341,6 +348,9 @@ class PetabSession:
         # (see `fitting.FitRecord`). EVERY diagnosis of a fit reads this and nothing live, which is
         # what makes it impossible for a diagnosis to trigger an AMICI build.
         self.fit_record: Any | None = None
+        # The last multistart's objective and where its starts went, committed or not, for
+        # `get_gradient` (see `gradients.GradientProbe`). In memory only.
+        self.gradient_probe: Any | None = None
         self.auto_fit: bool = True
         self.auto_fit_starts: int = DEFAULT_AUTO_FIT_STARTS
         # Each start's wall-clock cap in seconds, for this session's fits and held-out refits; a
@@ -953,6 +963,9 @@ class PetabSession:
             # caller cannot tell whether the value it passes fits harder or (silently) weaker,
             # and guessing low degrades every fit it makes.
             "fit_n_starts_default": int(self.auto_fit_starts),
+            # The per-start time limit a fit runs at unless its `fit_settings` set another, which
+            # may be at most MAX_PER_START_TIMEOUT_FACTOR times this.
+            "fit_per_start_timeout_s": float(self.fit_per_start_timeout),
             "fixed_tables": ["measurements", "conditions", "experiments", "observables"],
             "inputs": [{"input": i.id, "rule": i.rule} for i in self.inputs],
             "neg_log_likelihood": (self.simulation or {}).get("neg_log_likelihood"),
@@ -1137,7 +1150,7 @@ class PetabSession:
 
     # -- fit + simulate ----------------------------------------------------
     def _auto_fit_and_improvement(
-        self, n_starts: int | None = None
+        self, n_starts: int | None = None, settings: Any = None
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Fit + simulate for a ``fit`` call, returning (payload, improvement).
 
@@ -1170,7 +1183,9 @@ class PetabSession:
                 "(or keep using the shipped free parameters) — then re-author with "
                 "make_changes."
             )
-        fitsim = fitting.fit_and_simulate(self, engine, do_fit=True, n_starts=starts)
+        fitsim = fitting.fit_and_simulate(
+            self, engine, do_fit=True, n_starts=starts, settings=settings
+        )
         # The multistart count this fit ACTUALLY used, so a caller never has to infer whether its
         # `n_starts` raised or lowered the server default (`n_starts` overrides it).
         fitsim["n_starts"] = starts
@@ -1606,7 +1621,9 @@ class PetabSession:
                 PROGRESS.reset(token)
 
     # -- fit ---------------------------------------------------------------
-    def _fit_dedup(self, starts: int) -> tuple[dict[str, Any], str]:
+    def _fit_dedup(
+        self, starts: int, settings: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any], str]:
         """Decide what an explicit `fit` should do with the current working model (see :mod:`dedup`).
 
         The de-dup gates the FIT — the expensive step. Returns ``(decision, fit_key)`` where
@@ -1617,17 +1634,20 @@ class PetabSession:
         hold ``self.lock``.
 
         ``starts`` is the multistart count this fit would run with: a version fitted with fewer
-        does not stand for it (see :func:`dedup.decide`).
+        does not stand for it (see :func:`dedup.decide`). ``settings`` is the fit's
+        :meth:`~petab_mcp.fit_settings.FitSettings.record`: a version fitted with other settings
+        does not stand for it either.
         """
         from . import dedup as D
         from .parameters import structure_fingerprint
 
         structure_hash = structure_fingerprint(self.model.sbml_model, self.problem.parameter_df)
-        fit_key = D.reauthor_key(structure_hash, self.problem.parameter_df, starts)
+        fit_key = D.reauthor_key(structure_hash, self.problem.parameter_df, starts, settings)
         decision = D.decide(
             structure_hash=structure_hash,
             setup=D.estimation_setup_signature(self.problem.parameter_df),
             starts=starts,
+            settings=settings,
             max_starts=self.max_fit_starts,
             head_version=self.provenance.current_version,
             registry=D.build_registry(self),
@@ -1641,6 +1661,7 @@ class PetabSession:
         justification: str | None = None,
         staged_edits: "list[dict[str, Any]] | None" = None,
         edit_warnings: "list[dict[str, str]] | None" = None,
+        fit_settings: Any = None,
     ) -> dict[str, Any]:
         """Fit the current working model, snapshot a version, and score it.
 
@@ -1681,20 +1702,27 @@ class PetabSession:
         refused, naming it, and HEAD stays put — in both cases unless this fit runs MORE
         multistarts than that version did, which is a more thorough search and does run; and the
         same structure fitted too many times is refused, to break an unproductive loop.
+
+        ``fit_settings`` (a mapping or :class:`~petab_mcp.fit_settings.FitSettings`) override the
+        server's fit settings for this fit only, and are recorded in the version's meta; a fit at
+        tolerances of its own is scored at the server's (:func:`fitting.fit_and_simulate`).
         """
         from . import fitting, identifiability
+        from . import fit_settings as fit_settings_mod
         from .operations import _compile_fit_failure_message
 
         with self.lock:
             # Validate n_starts BEFORE the de-dup so a rejected value never counts toward the
             # identical-fit loop guard (which is only bumped once we commit to a real fit below).
             n_starts = self._coerce_n_starts(n_starts)
+            settings = fit_settings_mod.parse(fit_settings, self.fit_per_start_timeout)
+            per_start = settings.timeout(self.fit_per_start_timeout)
 
             # The count this fit would actually run with — the de-dup needs it to tell a genuine
             # "fit harder" from a redundant refit (see `_fit_dedup`). Mirrors the same expression
             # in `_auto_fit_and_improvement`.
             starts = self.auto_fit_starts if n_starts is None else n_starts
-            decision, fit_key = self._fit_dedup(starts)
+            decision, fit_key = self._fit_dedup(starts, settings.record())
             if decision["action"] in ("terminate", "refuse"):
                 raise ModelUpdateError(decision["message"])
             if decision["action"] == "skip":
@@ -1712,7 +1740,7 @@ class PetabSession:
             # since a build whose install step hit the quota fails only at the import after it.
             began = time.monotonic()
             try:
-                fitsim, improvement = self._auto_fit_and_improvement(n_starts)
+                fitsim, improvement = self._auto_fit_and_improvement(n_starts, settings)
                 # The fit's wall time, model build and queue included (PEtab-MCP#331).
                 wall_seconds = round(time.monotonic() - began)
             except Exception as exc:  # noqa: BLE001 - surface as a clean, actionable rejection
@@ -1732,7 +1760,7 @@ class PetabSession:
             if killed := fitsim.get("n_starts_killed"):
                 warnings = [
                     *warnings,
-                    f"Starts stopped past the {self.fit_per_start_timeout:.0f}s per-start "
+                    f"Starts stopped past the {per_start:.0f}s per-start "
                     f"cap: {killed} of {starts}. They count as failed starts, and the fit is "
                     f"scored from the other {starts - killed}.",
                 ]
@@ -1744,7 +1772,7 @@ class PetabSession:
                 warnings = [
                     *warnings,
                     f"{timed_out} of {starts} starts ran out of the "
-                    f"{self.fit_per_start_timeout:.0f}s per-start time limit (MAXTIME). More "
+                    f"{per_start:.0f}s per-start time limit (MAXTIME). More "
                     "starts will not fix that: the limit applies to each start, so added starts "
                     "hit it too. The usual causes are a stiff or badly scaled model, or bounds "
                     "that allow extreme rates."
@@ -1752,7 +1780,8 @@ class PetabSession:
                         _CLOSED_FORM_ADVICE
                         if _integrates_to_steady_state_only(self.problem)
                         else ""
-                    ),
+                    )
+                    + _FIT_SETTINGS_ADVICE,
                 ]
             # A raise that still leaves 0 to 2 FRESH starts at the best, fewer than half of the
             # fresh ones that ran to the end (2 of 2 completed is no needle): more will not help
@@ -1792,7 +1821,10 @@ class PetabSession:
                 )
                 text = f"{text}. {causes}".strip()
                 if most:
-                    text += " Fix that before judging the structure on this fit."
+                    text += (
+                        " Fix that before judging the structure on this fit; `get_gradient` names "
+                        "the parameters whose derivative is not a number at a start's point."
+                    )
                 warnings = [*warnings, text]
 
             staged = list(staged_edits or [])
@@ -1898,11 +1930,16 @@ class PetabSession:
                     "noise_sigma_inflated": noise_sigma_inflated(_nsr),
                     "noise_sigma_collapsed": noise_sigma_collapsed(_nsr),
                     "edit_warnings": list(edit_warnings or []),
+                    # What this call set (`make_changes`' `fit_settings`), ABSENT at the server's
+                    # defaults; the de-dup reads it (see `_fit_dedup`).
+                    **({"fit_settings": settings.record()} if settings.record() else {}),
                     **improvement,
                 },
                 sim=fitsim,
             )
             fitsim["version"] = version
+            if (probe := self.gradient_probe) is not None and fitsim.get("status") == "fit":
+                probe.version = version
             if fitsim.get("status") == "fit":
                 fitsim["merge_hints"] = identifiability.merge_hints(
                     (fitsim.get(identifiability.STORED_DIAGNOSIS_KEY) or {}).get("diagnosis"),

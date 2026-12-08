@@ -218,13 +218,19 @@ def _apply_amici_solver_defaults(problem) -> None:
 WARM_START_FRACTION = 0.5
 
 
-def _fides_maxtime_options(per_start_timeout: float) -> dict[str, Any]:
+def _fides_maxtime_options(
+    per_start_timeout: float, max_iterations: int | None = None
+) -> dict[str, Any]:
     """``{fides.Options.MAXTIME: per_start_timeout}`` when this ``fides`` exposes ``MAXTIME``,
-    else ``{}`` (older/absent fides just runs uncapped)."""
+    else ``{}`` (older/absent fides just runs uncapped), with ``MAXITER`` too where a fit's
+    ``fit_settings`` set ``max_iterations`` (else Fides' own default, 1000)."""
     try:
         import fides
 
-        return {fides.Options.MAXTIME: per_start_timeout}
+        options: dict[str, Any] = {fides.Options.MAXTIME: per_start_timeout}
+        if max_iterations is not None:
+            options[fides.Options.MAXITER] = int(max_iterations)
+        return options
     except Exception:  # noqa: BLE001 - no fides / no MAXTIME on this version: run uncapped
         return {}
 
@@ -1015,9 +1021,11 @@ def renamed_optimization(optimization, renamed) -> dict[str, Any] | None:
     return {**optimization, "x_names": [new_of.get(str(n), n) for n in names]}
 
 
-def warm_start_guesses(problem, parameter_df, n_starts: int, optimization=None):
-    """At most ``WARM_START_FRACTION`` of the multistart's start points, seeded from the PREVIOUS
-    fit. Returns a ``(n_warm, dim_full)`` array — pyPESTO fills the first ``n_warm`` starts from it
+def warm_start_guesses(
+    problem, parameter_df, n_starts: int, optimization=None, fraction: float = WARM_START_FRACTION
+):
+    """At most ``fraction`` (by default :data:`WARM_START_FRACTION`; a fit's ``fit_settings`` may set
+    it, 0 included) of the multistart's start points, seeded from the PREVIOUS fit. Returns a ``(n_warm, dim_full)`` array — pyPESTO fills the first ``n_warm`` starts from it
     and samples the remaining ``n_starts - n_warm`` freshly.
 
     The warm starts are seeded from the PREVIOUS fit's optima — and any parameter the previous
@@ -1061,7 +1069,7 @@ def warm_start_guesses(problem, parameter_df, n_starts: int, optimization=None):
     # `None` means an all-free problem; an EMPTY list means an all-FIXED one. Collapsing the two
     # (a plain `or` falls back on both) would warm-start a problem with nothing to estimate.
     free = list(range(dim_full)) if free_idx is None else list(free_idx)
-    n_warm = int(n_starts * WARM_START_FRACTION)
+    n_warm = int(n_starts * fraction)
     if n_warm < 1 or not free:
         return np.zeros((0, dim_full))
     # Every FREE parameter needs a usable nominal value. Where one is missing,
@@ -1177,21 +1185,36 @@ def parent_starts(problem, guesses, optimization) -> frozenset[str]:
     return frozenset(str(j) for j, row in enumerate(guesses) if np.array_equal(row[shared], at))
 
 
-def _run_fit(session, engine, n_starts: int) -> dict[str, Any]:
+def _run_fit(session, engine, n_starts: int, settings=None) -> dict[str, Any]:
     """Estimate the free parameters with pyPESTO and write the best fit back.
 
     Writes the best start's (unscaled) values into ``nominalValue``. Returns the fit's
     ``neg_log_likelihood`` (pyPESTO ``fval``), the fitted values, and the objective at the
     pre-fit nominal values (for improvement tracking). No snapshot, no simulation — callers
     own those.
+
+    ``settings`` (:class:`~petab_mcp.fit_settings.FitSettings`) override the server's per-start
+    time limit, Fides' iteration limit, the warm-start share and the solver's tolerances for THIS
+    fit only; the tolerances are put back before it returns, so its optimum is re-scored at the
+    server's (see :func:`fit_and_simulate`). Every multistart that ran, committed or not, leaves
+    a :class:`~petab_mcp.gradients.GradientProbe` on ``session.gradient_probe``.
     """
     import numpy as np
     import pypesto.optimize
 
+    from . import gradients
     from .engine import _ensure_swig_on_path
+    from .fit_settings import DEFAULT, solver_tolerances
 
     _ensure_swig_on_path()
 
+    settings = settings or DEFAULT
+    per_start_timeout = settings.timeout(session.fit_per_start_timeout)
+    warm_fraction = (
+        settings.warm_start_fraction
+        if settings.warm_start_fraction is not None
+        else WARM_START_FRACTION
+    )
     log = session.logger
     # objective at the current nominal values, for improvement tracking
     # May be None: `evaluate_objective` reports a non-finite likelihood as a MISSING score, and
@@ -1240,7 +1263,13 @@ def _run_fit(session, engine, n_starts: int) -> dict[str, Any]:
     previous = renamed_optimization(session.optimization, session.renamed)
     _has_new = bool(set(problem.x_names) - set((previous or {}).get("x_names") or []))
     guesses = (
-        warm_start_guesses(problem, session.problem.parameter_df, n_starts, optimization=previous)
+        warm_start_guesses(
+            problem,
+            session.problem.parameter_df,
+            n_starts,
+            optimization=previous,
+            fraction=warm_fraction,
+        )
         if (objective_before is not None or (_has_new and previous))
         else np.zeros((0, len(problem.x_names)))
     )
@@ -1251,7 +1280,7 @@ def _run_fit(session, engine, n_starts: int) -> dict[str, Any]:
     # there instead.
     pp_engine = _fit_engine(
         n_starts,
-        session.fit_per_start_timeout,
+        per_start_timeout,
         engine.fit_engine,
         session.optimization,
         parent_starts(problem, guesses, previous),
@@ -1261,7 +1290,7 @@ def _run_fit(session, engine, n_starts: int) -> dict[str, Any]:
         workers = f"dask({pp_engine.starts_per_task} starts per task)"
     log.info(
         "fit: start optimizer=fides n_starts=%d warm_starts=%d workers=%s amici_threads=%d "
-        "n_free=%d sbml=%s objective_before=%s",
+        "n_free=%d sbml=%s objective_before=%s fit_settings=%s",
         n_starts,
         len(guesses),
         workers,
@@ -1269,6 +1298,7 @@ def _run_fit(session, engine, n_starts: int) -> dict[str, Any]:
         n_free,
         session.sbml_hash(),
         _fmt(objective_before),
+        settings.record() or "default",
     )
     # Fides: a Newton trust-region optimizer that exploits AMICI's sensitivities; more
     # robust than the default L-BFGS-B on stiff ODE likelihoods. MAXTIME caps each start's
@@ -1303,7 +1333,8 @@ def _run_fit(session, engine, n_starts: int) -> dict[str, Any]:
     # line, n_starts times per fit. `get_fitting_log` is likewise unaffected: it reads the
     # in-memory HistoryOptions(trace_record=True) trace, not this stream.
     optimizer = pypesto.optimize.FidesOptimizer(
-        verbose=logging.ERROR, options=_fides_maxtime_options(session.fit_per_start_timeout)
+        verbose=logging.ERROR,
+        options=_fides_maxtime_options(per_start_timeout, settings.max_iterations),
     )
     # Record the per-iteration optimization history in memory (no trace files) so the
     # traces can be exposed as SQL tables. Older pyPESTO without HistoryOptions just runs
@@ -1313,7 +1344,72 @@ def _run_fit(session, engine, n_starts: int) -> dict[str, Any]:
         minimize_kwargs["history_options"] = pypesto.HistoryOptions(trace_record=True)
     except Exception:  # noqa: BLE001 - HistoryOptions absent/renamed in this pyPESTO
         pass
-    t0 = time.perf_counter()
+    # The probe's start point: the table as the fit found it, before the write-back below.
+    try:
+        x_nominal = problem_x_from_nominal(problem, session.problem.parameter_df)
+    except Exception:  # noqa: BLE001 - the probe then has no `nominal` point, and the fit goes on
+        x_nominal = None
+    # The caller's tolerances, if it set any, for the multistart and the failure analysis after
+    # it, which re-simulates start points as the optimizer saw them; the server's are back however
+    # this returns or raises, so the re-score and every later evaluation of this shared problem
+    # run at them.
+    with solver_tolerances(problem, settings):
+        t0 = time.perf_counter()
+        result, killed, queued = _multistart(
+            problem, optimizer, n_starts, pp_engine, minimize_kwargs, log
+        )
+        duration = time.perf_counter() - t0
+        # The multistart optimization is the recurring "fit" cost (a fit-cache hit returns above
+        # without reaching here, so it correctly adds nothing).
+        session.add_timing(fit_seconds=duration, queue_seconds=queued, n_fits=1)
+
+        # pyPESTO's own multistart report -> pypesto.log (its native logging is otherwise
+        # sparse for a successful minimize; warnings/errors it emits are captured there too).
+        try:
+            logging.getLogger("pypesto").info("multistart summary:\n%s", result.summary())
+        except Exception:  # summary() API drift across pyPESTO versions must not fail a fit
+            pass
+
+        best = result.optimize_result.list[0]
+        # Every multistart that ran can be inspected afterwards (`get_gradient`), a failed one most
+        # of all: its edit is reverted, and the probe is then the only handle left on its
+        # objective. Never at the fit's cost.
+        try:
+            session.gradient_probe = gradients.GradientProbe.from_result(
+                problem,
+                result,
+                x_nominal=x_nominal,
+                settings=settings,
+                inner=sorted(inner),
+                structure_hash=structure_fingerprint(
+                    session.model.sbml_model, session.problem.parameter_df
+                ),
+            )
+        except Exception:  # noqa: BLE001 - the probe is a diagnosis; the fit stands without it
+            session.gradient_probe = None
+            log.warning("fit: could not keep the gradient probe", exc_info=True)
+        return _fitted_or_refused(
+            session,
+            engine,
+            problem,
+            inner,
+            result,
+            best,
+            objective_before=objective_before,
+            before=before,
+            guesses=guesses,
+            killed=killed,
+            hierarchical=hierarchical,
+            duration=duration,
+        )
+
+
+def _multistart(problem, optimizer, n_starts: int, pp_engine, minimize_kwargs, log):
+    """pyPESTO's multistart of ``problem`` on ``pp_engine``: ``(result, killed, queue_seconds)``,
+    ``killed`` the starts the engine stopped past their cap and scored as failed, and the seconds
+    they waited with none running (:mod:`multistart`)."""
+    import pypesto.optimize
+
     try:
         result = pypesto.optimize.minimize(
             problem,
@@ -1323,10 +1419,11 @@ def _run_fit(session, engine, n_starts: int) -> dict[str, Any]:
             progress_bar=False,
             **minimize_kwargs,
         )
-        # The starts the engine stopped past their cap and scored as failed, and the seconds they
-        # waited with none running (multistart).
-        killed = getattr(pp_engine, "killed", [])
-        queued = getattr(pp_engine, "queue_seconds", 0.0)
+        return (
+            result,
+            getattr(pp_engine, "killed", []),
+            getattr(pp_engine, "queue_seconds", 0.0),
+        )
     except Exception as exc:  # noqa: BLE001 - retry sequentially before giving up
         # A parallel multistart can construct its engine fine yet still fail at runtime
         # (pickling/spawn issues, a worker dying). That is a parallel-only failure — the same fit
@@ -1351,20 +1448,28 @@ def _run_fit(session, engine, n_starts: int) -> dict[str, Any]:
             progress_bar=False,
             **minimize_kwargs,
         )
-        killed, queued = [], 0.0
-    duration = time.perf_counter() - t0
-    # The multistart optimization is the recurring "fit" cost (a fit-cache hit returns above
-    # without reaching here, so it correctly adds nothing).
-    session.add_timing(fit_seconds=duration, queue_seconds=queued, n_fits=1)
+        return result, [], 0.0
 
-    # pyPESTO's own multistart report -> pypesto.log (its native logging is otherwise
-    # sparse for a successful minimize; warnings/errors it emits are captured there too).
-    try:
-        logging.getLogger("pypesto").info("multistart summary:\n%s", result.summary())
-    except Exception:  # summary() API drift across pyPESTO versions must not fail a fit
-        pass
 
-    best = result.optimize_result.list[0]
+def _fitted_or_refused(
+    session,
+    engine,
+    problem,
+    inner,
+    result,
+    best,
+    *,
+    objective_before,
+    before,
+    guesses,
+    killed,
+    hierarchical,
+    duration,
+) -> dict[str, Any]:
+    """The rest of :func:`_run_fit` once its multistart has returned: a refusal naming why when
+    every start failed, else the best start written back and frozen."""
+
+    log = session.logger
     # An all-starts-failed multistart leaves `x` as None. Indexing it below raises a bare
     # TypeError, which _compile_fit_failure_message can only read as an ill-posed ODE — a
     # confident, WRONG diagnosis that sends the agent to rewrite a structurally fine model.
@@ -1906,12 +2011,17 @@ def _reconcile_objective(
     one point differ, without blaming either: told it was the server's fault, agents abandoned
     whole mechanism families whose real fault was a sink a condition switched off (#335).
 
-    A pass with no fit has only the simulated value, which is then its score.
+    A pass with no fit has only the simulated value, which is then its score. So does a fit made
+    at tolerances of the caller's own (``fit["tolerances"]``, :mod:`~petab_mcp.fit_settings`): the
+    optimizer minimised a different objective, so its value is no check on the re-simulation, which
+    ran at the server's tolerances and is the one number comparable with every other version's.
     """
     nll_sim = _flt(sim.get("neg_log_likelihood"))
     if fit is None:
         return nll_sim, None
     nll_opt = _flt(fit.get("neg_log_likelihood"))
+    if fit.get("tolerances"):
+        return _rescored(session, fit["tolerances"], nll_opt, nll_sim, sim)
     if nll_opt is not None and nll_sim is not None and not _disagree(nll_opt, nll_sim):
         return nll_opt, None
     if nll_opt is None:
@@ -1951,6 +2061,40 @@ def _reconcile_objective(
         )
     session.logger.warning("fit: %s", note)
     return None, note
+
+
+def _rescored(
+    session,
+    tolerances: dict[str, float],
+    nll_opt: float | None,
+    nll_sim: float | None,
+    sim: dict[str, Any],
+) -> tuple[float | None, str | None]:
+    """:func:`_reconcile_objective` for a fit made at the caller's ``tolerances``: its score is the
+    re-simulation at the server's (``nll_sim``), with a note where that differs from the optimizer's
+    ``nll_opt`` or has no value."""
+    said = ", ".join(f"{k}={v:g}" for k, v in tolerances.items())
+    if nll_sim is None:
+        failed = sim.get("failed_experiments") or []
+        note = (
+            f"This fit is not scored: it was optimized at your tolerances ({said}), and re-scoring "
+            f"its optimum at the server's leaves {sim.get('n_missing_simulations')} of "
+            f"{sim.get('n_expected_points')} measured points without a value"
+            + (f" ({'; '.join(failed[:3])}{'; ...' if len(failed) > 3 else ''})" if failed else "")
+            + ". A version is ranked only at the server's tolerances, so the model must simulate "
+            "there."
+        )
+        session.logger.warning("fit: %s", note)
+        return None, note
+    if nll_opt is not None and _disagree(nll_opt, nll_sim):
+        note = (
+            f"Optimized at your tolerances ({said}) to nll {_fmt(nll_opt)}; scored at the "
+            f"server's tolerances, as every version is, at nll {_fmt(nll_sim)}. The gap is what the "
+            "tolerances change: the optimum need not be the server objective's."
+        )
+        session.logger.info("fit: %s", note)
+        return nll_sim, note
+    return nll_sim, None
 
 
 def _no_steady_state(sources: list[str]) -> str:
@@ -2095,7 +2239,9 @@ def _committed_score_note(session, nll_sim: float | None) -> str | None:
     return note
 
 
-def fit_and_simulate(session, engine, *, do_fit: bool, n_starts: int) -> dict[str, Any]:
+def fit_and_simulate(
+    session, engine, *, do_fit: bool, n_starts: int, settings=None
+) -> dict[str, Any]:
     """Fit (optional) and simulate, storing the result on ``session.simulation``.
 
     ``do_fit`` runs the optimiser first (writing fitted ``nominalValue``s); either way a
@@ -2108,9 +2254,21 @@ def fit_and_simulate(session, engine, *, do_fit: bool, n_starts: int) -> dict[st
     intentional simulate-only pass, e.g. ``n_starts=0`` or a rollback restore). When a fit
     runs, its pyPESTO per-start results and per-iteration traces are stored on
     ``session.optimization`` (``None`` on a simulate-only pass).
+
+    ``settings`` (:class:`~petab_mcp.fit_settings.FitSettings`) are the caller's for this fit. A
+    fit at tolerances of its own is SCORED at the server's: the re-simulation below runs at them,
+    since :func:`_run_fit` has put them back, and its value is the score rather than a check on
+    the optimizer's (:func:`_reconcile_objective`). Every version is so ranked on one objective,
+    whatever its fit was optimized against; the optimizer's value rides beside it as
+    ``neg_log_likelihood_at_fit_tolerances``.
     """
+    from .fit_settings import DEFAULT
+
+    settings = settings or DEFAULT
     with session.lock:
-        fit = _run_fit(session, engine, n_starts) if do_fit else None
+        fit = _run_fit(session, engine, n_starts, settings) if do_fit else None
+        if fit is not None:
+            fit["tolerances"] = settings.tolerances
         # The effective parameter count at the optimum the fit just froze (see
         # identifiability.effective_parameter_count). It reaches a client through the stored
         # version (build_sim_payload_for_version) and no agent-facing result — docs/RATIONALE.md.
@@ -2132,7 +2290,7 @@ def fit_and_simulate(session, engine, *, do_fit: bool, n_starts: int) -> dict[st
         # A pass with no fit scores the table's sigmas and scalings as they stand; a fit's point
         # is re-scored as its optimizer scored it, gradient included.
         sim = engine.residuals(solve_inner=do_fit, gradient=do_fit)
-        if fit is not None and _unreproduced(fit, sim):
+        if fit is not None and not fit["tolerances"] and _unreproduced(fit, sim):
             # Once more at tighter tolerances: a gap the fit's own tolerances open closes there,
             # and that re-simulation is then the one scored (PEtab-MCP#335).
             with _tightened(estimation_problem(session, engine)[0]):
@@ -2174,6 +2332,17 @@ def fit_and_simulate(session, engine, *, do_fit: bool, n_starts: int) -> dict[st
             # disagreement between the two stays visible rather than silently resolved.
             "neg_log_likelihood_simulated": sim["neg_log_likelihood"],
             "objective_note": nll_note,
+            # What this fit's call set (`make_changes`' `fit_settings`), ABSENT for a fit at the
+            # server's defaults; and where it set tolerances, the value its optimizer reached at
+            # them, which the score above (taken at the server's) replaces.
+            **(
+                {"fit_settings": settings.record()} if fit is not None and settings.record() else {}
+            ),
+            **(
+                {"neg_log_likelihood_at_fit_tolerances": _flt(fit.get("neg_log_likelihood"))}
+                if fit is not None and fit["tolerances"]
+                else {}
+            ),
             # None on a fit left unscored, as `neg_log_likelihood` is.
             "chi2": None if fit is not None and nllh is None else sim["chi2"],
             "n_data_points": sim["n_data_points"],
@@ -2855,6 +3024,7 @@ def fit_summary(session, engine) -> dict[str, Any]:
             "version",
         )
     }
+    out.update(_fit_settings_fields(sim))
     problem = session.fit_problem()
     pdf = problem.parameter_df
     out["parameter_scales"] = _parameter_scales_for(
@@ -3152,6 +3322,16 @@ def _starts_at_best_text(fitsim: dict[str, Any]) -> str | None:
     return text
 
 
+def _fit_settings_fields(fitsim: dict[str, Any]) -> dict[str, Any]:
+    """``fitsim``'s ``fit_settings`` and ``neg_log_likelihood_at_fit_tolerances``, each only where
+    present: a fit at the server's defaults carries neither."""
+    return {
+        k: fitsim[k]
+        for k in ("fit_settings", "neg_log_likelihood_at_fit_tolerances")
+        if fitsim.get(k) is not None
+    }
+
+
 def fit_result_block(
     fitsim: dict[str, Any] | None,
     improvement: dict[str, Any] | None = None,
@@ -3221,6 +3401,8 @@ def fit_result_block(
         # and the likelihood came from the optimizer rather than the re-simulation.
         "n_missing_simulations": fitsim.get("n_missing_simulations"),
         "objective_note": fitsim.get("objective_note"),
+        # What the call set (`fit_settings`), ABSENT at the server's defaults: re-sent each turn.
+        **_fit_settings_fields(fitsim),
         # Surface k next to the scores so the parameter penalty in bic = k*ln(n) + 2*nll (or
         # whichever criterion the session ranks by) is legible — adding a free parameter must earn
         # its keep — and its two addends, so a k that exceeds n_estimated is explained by the
@@ -3353,6 +3535,8 @@ def build_sim_payload_for_version(payload: dict[str, Any] | None) -> dict[str, A
         "k_eff": payload.get("k_eff"),
         "records": payload.get("records"),
         "state_trajectories": payload.get("state_trajectories"),
+        # Omitted at the server's defaults, so a key present always means a fit of its own.
+        **_fit_settings_fields(payload),
     }
     # The PARAMETER-GEOMETRY verdict of this fit (see identifiability.fit_diagnosis_block). Persisted
     # because it cannot be recomputed later without the built problem the optimizer used: a process

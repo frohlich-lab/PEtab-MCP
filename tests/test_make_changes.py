@@ -974,7 +974,9 @@ def test_the_single_editor_carries_the_whole_change(tmp_path):
     assert core <= got, f"the one editor dropped part of its promise: {sorted(core - got)}"
     # Plus the structured model route, and EXACTLY that — a stray optional argument here is how
     # the two halves of the promise came apart before.
-    extra = {"model_edits", "base_version"}
+    # `fit_settings` changes how the fit runs (tolerances, limits, warm starts), never whether it
+    # runs, so it cannot let a change be committed without a score.
+    extra = {"model_edits", "base_version", "fit_settings"}
     assert got == core | extra, f"unexpected make_changes args: {sorted(got - (core | extra))}"
     # and NO fit flag: fitting is unconditional, and an optional flag would let a change be
     # committed without a score.
@@ -3195,7 +3197,7 @@ def test_reads_during_a_fit_show_the_last_version_and_say_so(tmp_path, monkeypat
 
     fitting_, release = threading.Event(), threading.Event()
 
-    def _fit(self, n_starts=None):
+    def _fit(self, n_starts=None, settings=None):
         fitting_.set()
         release.wait(60)
         raise ModelUpdateError("the stub's fit ended")
