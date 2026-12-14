@@ -67,24 +67,13 @@ Principles to hold onto when extending this package.
   reading a form folded away or one nothing forms, an input the reaction takes whose read does not
   move the rate or moves it against its sign, one molecule entering twice, a row feeding back through the
   reaction's own product, by its subject or by what it takes (read the product in the last row's
-  rate instead). A scheme folds a row it writes no step for, reading its input as an amount or
-  binding it as a molecule (sorafenib sequestering RAF); it composes nothing, so no rule makes what
-  a folded row makes, and a rule taking it never fires. Each written step feeds the nearest rows it
-  drives: their rules take what it changes in the form it makes, or, where it drives them down, the
-  form it takes away; a control row's step turns its object's activity alone, its subject binding
-  it or not. A step uses up nothing a later row takes unless that row makes the same change. A
-  scheme's chain is read as one reaction: its net rate holds what the chain takes from outside and
-  each written step's subject at its conserved total, and solves what the steps make, so each
-  subject and input is signed by its total effect on the whole chain at equilibrium, a way back it
-  speeds or a reaction it slows beside its own claim included. The steps are solved block by
-  block, each block of forms a reaction changes together before the blocks it only catalyses
-  (MEK{pS218} before ERK's step), so a cascade has that rate too. Where the total effect is shown
-  nil (a step nothing undoes fixes the chain's flux: E3, and a drug on it, do not move it), each is
-  signed by its direct effect: on the net rate of each written row's own reaction, on the rules
-  that run no other row's claim with that row's subject in them, its reactants held as a lone
-  row's are, times the sign that row drives the chain with. Where the chain has no such rate (a
-  Michaelis–Menten step, a dimer, a feedback between tiers, nothing left at steady state), nothing
-  is claimed: each input is unsigned, and the warning says why. Every sign is read
+  rate instead). A joint scheme, like a joint rate, writes only the row joined last and folds every
+  row before it, reading its input as an amount or binding it as a molecule (sorafenib
+  sequestering RAF); a rule making the claim of a row before the last is refused, each written row
+  being a binding of its own. A scheme composes nothing, so no rule makes what a folded row makes,
+  and a rule taking it never fires. Each input is signed on the net rate of the last row's
+  reaction; where that reaction has no such rate (a Michaelis–Menten step, a dimer, nothing left
+  at steady state), nothing is claimed: each input is unsigned, and the warning says why. Every sign is read
   on the expanded reactions, as the net rate is: mass action and the way each runs are BioNetGen's;
   each such reading is kept and signed again on every version's bounds, as the net rate is, a
   reversal refused and a sign that cannot be shown said. Each input is recorded as the kind the reaction's rate

@@ -2226,42 +2226,53 @@ _REVERSIBLE = {"statement_type": "PopulationTransition+PopulationTransition", "p
                "scheme": "source_0() | target_0() @ kf, kr", "parameters": ["kf", "kr"]}
 
 
+#: `x+conv`'s scheme: conv written, x folded into its rate, C read by its role.
+_SLOWED = {"statement_type": "Inhibition+PopulationTransition", "policy": "slowed",
+           "scheme": "source() >> target() @ k/(1 + amount(subj_0)/Ki)", "parameters": ["k", "Ki"]}
+
+
 def test_a_joint_binding_builds_one_mechanism_over_its_rows(tmp_path):
-    """`conv+back` binds both rows to one scheme: its constants named after the binding, its key
+    """`x+conv` binds both rows to one scheme: its constants named after the binding, its key
     the record's and `get_model`'s, each row still its own claim. A `rebind`, a `replace_row` with
-    a binding or a `remove_row` taking one row out leaves the other unbound, refused; rebinding
-    both splits them, and `rebind` joins them back with a row `add_row` brings in unbound."""
+    a binding or a `remove_row` taking one row out leaves the other unbound, refused; a row
+    `add_row` brings in unbound is joined by `rebind`."""
     mcp = _statements_server(tmp_path)
 
     def make(**args):
         return _call(mcp, "make_changes", {"justification": "x", **args})
 
-    out = make(statements=[_CONV, _BACK], bindings={"conv+back": "rev kr=k_back"},
-               mechanisms=[_REVERSIBLE])
+    out = make(statements=["x: C inhibits A", _CONV], bindings={"x+conv": "slowed Ki=K_i"},
+               mechanisms=[_SLOWED])
     assert out["applied"] is True, out.get("error")
     record = _stored_rows(tmp_path, 0)
-    assert record["bindings"] == {"conv+back": {"policy": "rev", "parameters": {"kr": "k_back"}}}
-    assert [r["emission"]["joint"] for r in record["rows"]] == [["conv", "back"]] * 2
-    assert set(record["rows"][1]["emission"]["parameters"]) == {"conv_back_kf", "k_back"}
-    assert "binding conv+back: rev kr=k_back" in _text(mcp, "get_model", {"format": "statements"})
+    assert record["bindings"] == {"x+conv": {"policy": "slowed", "parameters": {"Ki": "K_i"}}}
+    assert [r["emission"]["joint"] for r in record["rows"]] == [["x", "conv"]] * 2
+    assert set(record["rows"][1]["emission"]["parameters"]) == {"x_conv_k", "K_i"}
+    assert "binding x+conv: slowed Ki=K_i" in _text(mcp, "get_model", {"format": "statements"})
 
     for edit in ({"op": "rebind", "prefix": "conv", "binding": "mass_action"},
                  {"op": "replace_row", "row": "conv: A becomes B", "binding": "mass_action"},
                  {"op": "remove_row", "prefix": "conv"}):
         out = make(statement_edits=[edit])
         assert out["error_cause"] == "unbound_row", out
-        assert ("it takes row `back`'s joint binding `conv+back` apart, which leaves `back` "
+        assert ("it takes row `x`'s joint binding `x+conv` apart, which leaves `x` "
                 "unbound") in out["error"]
-    out = make(statement_edits=[{"op": "rebind", "prefix": "conv", "binding": "mass_action"},
-                                {"op": "rebind", "prefix": "back", "binding": "mass_action"}])
+    out = make(statement_edits=[{"op": "remove_row", "prefix": "x"},
+                                {"op": "add_row", "row": "y: C inhibits A"},
+                                {"op": "rebind", "prefix": "y+conv", "binding": "slowed"}])
     assert out["applied"] is True, out.get("error")
-    assert _stored_rows(tmp_path, 1)["bindings"] == {p: {"policy": "mass_action"} for p in _MASS_ACTION}
+    assert _stored_rows(tmp_path, 1)["bindings"] == {"y+conv": {"policy": "slowed"}}
 
-    out = make(statement_edits=[{"op": "remove_row", "prefix": "back"},
-                                {"op": "add_row", "row": "back2: B becomes A"},
-                                {"op": "rebind", "prefix": "conv+back2", "binding": "rev"}])
-    assert out["applied"] is True, out.get("error")
-    assert _stored_rows(tmp_path, 2)["bindings"] == {"conv+back2": {"policy": "rev"}}
+
+def test_a_joint_binding_writing_a_row_before_its_last_is_refused(tmp_path):
+    """A joint binding writes its last row; a rule making the claim of a row before it (`conv`, on
+    the reversible line `back` runs back) is refused: each written row is a binding of its own."""
+    out = _call(_statements_server(tmp_path), "make_changes", {
+        "justification": "x", "statements": [_CONV, _BACK], "bindings": {"conv+back": "rev"},
+        "mechanisms": [_REVERSIBLE]})
+    assert out["applied"] is False
+    assert ("binding 'conv+back': rule 'conv_back_r0' makes row 'conv''s claim, but a joint "
+            "binding writes only the row joined last") in out["error"]
 
 
 def test_a_joint_binding_names_distinct_rows_each_bound_once(tmp_path):

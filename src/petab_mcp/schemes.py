@@ -35,18 +35,17 @@ type::
   reactant's amount, as PySB does. A name a rate does not declare is refused: a parameter the
   problem ships or a condition input enters through a row's binding, as for a written ``rate``.
   ``delete_molecules`` after the rates removes only the molecules that vanish, not their complex.
-- A JOINT scheme (``statement_type`` ``Phosphorylation+Phosphorylation``) is built once over the
-  statements of the rows one binding joins (``bindings={"r1+r2": ...}``), so one encounter can
-  make two claims (a processive double phosphorylation), or a causal chain's steps fold into one
-  rule. A role the statements fill with one agent is read bare (``enz``), any by its statement's
-  position (``sub_1``), a list role's agent by its own position, then its statement's
-  (``obj_from_0_1``), and each statement's own modification by its position (``mod_0``,
-  ``mod_1``); a bare role they fill differently is refused. It reads only what the joined
-  statements name. A row whose claim its rules make is a step; one they make none of is folded,
-  as a joint rate folds it (:func:`mechanisms._fold_schemes`): its subject an input of the row
-  joined last, read as an amount (``amount(subj_0)``) or bound as a molecule
-  (``enz_1(subj_0=1) % subj_0(enz_1=1)``, a drug its enzyme cannot act while bound to), signed on
-  that row's net rate (:mod:`regulation`), which holds one the rules bind at its free amount.
+- A JOINT scheme (``statement_type`` ``Inhibition+Phosphorylation``) is built once over the
+  statements of the rows one binding joins (``bindings={"x+r1": ...}``). A role the statements
+  fill with one agent is read bare (``enz``), any by its statement's position (``sub_1``), a list
+  role's agent by its own position, then its statement's (``obj_from_0_1``), and each statement's
+  own modification by its position (``mod_0``, ``mod_1``); a bare role they fill differently is
+  refused. It reads only what the joined statements name. Its rules write the row joined last;
+  every row before it is folded, as a joint rate folds it (:func:`mechanisms._fold_schemes`): its
+  subject an input of the row joined last, read as an amount (``amount(subj_0)``) or bound as a
+  molecule (``enz_1(subj_0=1) % subj_0(enz_1=1)``, a drug its enzyme cannot act while bound to),
+  signed on that row's net rate (:mod:`regulation`), which holds one the rules bind at its free
+  amount.
 
 :func:`describe` writes any library entry this way, from a statement of placeholder agents named
 by role, and :func:`rate_parameters` reads the parameters it names; :func:`compile_scheme` turns a

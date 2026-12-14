@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import re
 
-import pysb
 import pytest
 from indra.statements import (
     Activation,
@@ -487,18 +486,6 @@ def _joint(scheme, *stmts, binding=None, parameters=("kf", "kr", "kc"), **writte
     )
 
 
-def test_a_joint_scheme_builds_once_for_every_row_it_joins():
-    """MEK phosphorylating ERK at T185 then Y187 in one encounter: two rows, one mechanism, built
-    once, its rules and constants (`r1_r2_*`) shared by both rows and bound once."""
-    model, (e1, e2) = _joint(_PROCESSIVE, _T185, _Y187, binding={"kf": "k_on"})
-    assert e1.rules == e2.rules == ("r1_r2_r0", "r1_r2_r1", "r1_r2_r2")
-    assert set(e1.parameters) == set(e2.parameters) == {"k_on", "r1_r2_kr", "r1_r2_kc"}
-    assert (e1.prefix, e2.prefix, e1.joint, e2.joint) == ("r1", "r2", ("r1", "r2"), ("r1", "r2"))
-    assert str(model.rules["r1_r2_r2"].rule_expression) == (
-        "MEK(erk=1) % ERK(T185='p', Y187='u', mek=1) >> MEK(erk=None) + ERK(T185='p', Y187='p', mek=None)"
-    )
-
-
 @pytest.mark.parametrize(
     "scheme, stmts, parameters, match",
     [
@@ -715,17 +702,6 @@ def test_a_step_given_back_by_the_last_stays_a_catalyst_of_the_composite():
     assert str(rule.rule_expression) == "E() + S() >> E() + P()"
 
 
-def test_a_joint_scheme_reads_a_position_alone_as_its_statements():
-    """`obj_from_0` over two conversions is the first statement's `obj_from`, as `subj_0` is its
-    `subj`; a list role's own position comes before its statement's (`obj_from_0_1`)."""
-    convert = ("subj_0() + obj_from_0() >> subj_0() + obj_to_0() @ k1\n"
-               "subj_1() + obj_from_0_1() >> subj_1() + obj_to_1() @ k2")
-    model, _ = _joint(convert, Conversion(Agent("C"), [Agent("X")], [Agent("E")]),
-                      Conversion(Agent("E"), [Agent("A")], [Agent("B")]), parameters=["k1", "k2"])
-    assert [str(r.rule_expression) for r in model.rules] == [
-        "C() + X() >> C() + E()", "E() + A() >> E() + B()"]
-
-
 @pytest.mark.parametrize(
     "scheme, stmts, written, match",
     [
@@ -791,17 +767,3 @@ def test_a_chain_is_refused_where_its_rows_do_not_drive_its_end(scheme, stmts, w
     with pytest.raises(MechanismError, match=match):
         _joint(scheme, *stmts, parameters=["kcat"], **written)
 
-
-def test_a_joint_scheme_holds_the_bond_a_row_writes_on_a_lone_molecule():
-    """Round seven: `EGFR{!EGF} phosphorylates SHC`, its step written `enz_1() + sub_1()`, dropped
-    the bond, so SHC was phosphorylated by EGFR whether EGF bound it or not."""
-    egfr = Agent("EGFR", bound_conditions=[BoundCondition(Agent("EGF"), True)])
-    model, emissions = _joint(
-        "members_0_0(members_1_0=None) + members_1_0(members_0_0=None) | "
-        "members_0_0(members_1_0=1) % members_1_0(members_0_0=1) @ kf, kr\n"
-        "enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on') @ kc",
-        Complex([Agent("EGF"), Agent("EGFR")]), Phosphorylation(egfr, Agent("SHC"), "Y", "317"))
-    kinase = model.rules[emissions[-1].rules[-1]]
-    (egfr_pattern,) = [mp for cp in kinase.reactant_pattern.complex_patterns
-                       for mp in cp.monomer_patterns if mp.monomer.name == "EGFR"]
-    assert egfr_pattern.site_conditions == {"egf": pysb.ANY}

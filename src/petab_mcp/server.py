@@ -305,8 +305,9 @@ class MechanismDef(BaseModel):
         "this way, with the `parameters` it declares: start from one. A rate is an expression "
         "over your `parameters`, `amount(<pattern>)`, `time` and exp/log/sqrt. A molecule is a "
         "role, or by its name a partner the statement writes a role bound or not bound to (`C` of "
-        "`E{~C}`). A joint scheme (`statement_type` `Inhibition+Phosphorylation`) folds a row it "
-        "writes no step for, its subject read by role as an amount (`amount(subj_0)`) or bound "
+        "`E{~C}`). A joint scheme (`statement_type` `Inhibition+Phosphorylation`) writes only "
+        "the row joined last and folds each row before it, its subject read by role as an "
+        "amount (`amount(subj_0)`) or bound "
         "(a drug sequestering the enzyme: `enz_1(subj_0=None) + subj_0(enz_1=None) | "
         "enz_1(subj_0=1) % subj_0(enz_1=1)`, the catalytic step on `enz_1(subj_0=None)`). A "
         "mechanism reads no agent its statements do not name. Give `scheme` or `rate`, not both.",

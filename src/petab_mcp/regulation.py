@@ -38,10 +38,8 @@ from __future__ import annotations
 import logging
 import random
 import re
-from collections.abc import Collection
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from functools import cache
 from time import monotonic
 
 import numpy as np
@@ -112,8 +110,7 @@ def position(name: str) -> str:
     return name if name[-1].isdigit() else f"{name}_0"
 
 
-def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
-             present: Collection[str] = ()) -> NetRate:
+def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None) -> NetRate:
     """The net rate J of the row whose ``rules`` built ``stmt``, on ``model`` expanded (see the module
     docstring). ``molecules`` are the regulators its rules bind as molecules of their own
     (:attr:`mechanisms.Emission.regulator_molecules`), by stated position, each the agent stated
@@ -150,10 +147,7 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
     made = {i for rx in reactions for i in rx["products"]}
     used = {i for rx in reactions for i in rx["reactants"]}
     observed = {i for rate in _all_observables(model, rules) for i in lumped(rate.species)}
-    # A molecule ``present`` (a written step's subject) is one of the reaction's own, held at its
-    # conserved total, the forms other inputs bind it in solved (a drug sequestering the kinase).
-    steps = {s: molecules[s] for s in present}
-    roles = {_n(agent.name) for agent in [*stmt.real_agent_list(), *steps.values()]}
+    roles = {_n(agent.name) for agent in stmt.real_agent_list()}
 
     def apart(i: int, names: set[str] = roles) -> bool:
         """Whether species ``i`` holds none of the statement's agents (of ``names``)."""
@@ -204,7 +198,7 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
     conserved = within.T.nullspace() if intermediates else []
     totals = [sympy.Symbol(f"total{k}", positive=True) for k in range(len(conserved))]
     # A regulator reading a form the net rate solves for reads no amount held apart from the
-    # reaction: refused (a written step's subject, read at its conserved total, is ``present``).
+    # reaction: refused.
     for stated_at, observables in sorted(read.items()):
         for o in observables:
             if set(reads(o)) & set(intermediates):
@@ -330,15 +324,6 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
     stated = stated | (lumped(_containing(model, _reactants(stmt))) & set(net) - made_lump)
     made_now = sorted(made_lump & moving) or [i for i in sorted(products) if i in moving]
     removed = sorted(removed_lump & moving)
-    for s, agent in steps.items():  # every form of its molecule, as it is conserved
-        pattern = pysb.ComplexPattern(agent_pattern(
-            model, Agent(agent.name, mutations=agent.mutations)), None)
-        weights = [match_complex_pattern(pattern, model.species[i], count=True)
-                   for i in intermediates]
-        found = _as_totals(weights, conserved, totals) if any(weights) else None
-        # Its conserved totals; its amount where it is only read; none where the claim takes it.
-        regulated[s] = tuple(sorted(found.free_symbols, key=str)) if found is not None else tuple(
-            amounts[i] for i in sorted(lumped(_containing(model, [agent])) & observed - made - used))
     if not made_now and not removed:
         stated_products = {i for i, e in effects.items() if e > 0}
         making = [k for k, rx in enumerate(reactions) if set(rx["products"]) & stated_products]
@@ -486,20 +471,6 @@ def _lumped(model: pysb.Model, rules: set, stmt, reactions: list) -> tuple[dict[
         out.append({"rule": rule, "reverse": reverse, "reactants": reactants, "products": products,
                     "rate": members[0]["rate"].xreplace(to_lump)})
     return rep, out
-
-
-def _as_totals(weights: list, conserved: list, totals: list) -> sympy.Expr | None:
-    """The amount ``weights`` (over the intermediates) reads at steady state, where it is a sum
-    of conserved ``totals`` with no negative weight; ``None`` otherwise."""
-    if not conserved:
-        return None
-    try:
-        solution, _ = sympy.Matrix.hstack(*conserved).gauss_jordan_solve(sympy.Matrix(weights))
-    except ValueError:  # no sum of them
-        return None
-    if any(x.is_negative is not False for x in solution):
-        return None
-    return sympy.Add(*(x * t for x, t in zip(solution, totals)))
 
 
 def _own_form(model: pysb.Model, stated_at: str, observables, inside: list[int]) -> str:
@@ -958,33 +929,20 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
             kind: [Agent._from_json(a) for a in given] for kind, given in emission.implied.items()
         }
         positions = [f"{kind}_{i}" for kind, agents in stated.items() for i in range(len(agents))]
-        steps = _steps(model, emission, stmts)
-        if not positions and not steps:
+        if not positions:
             out.append(emission)
             continue
-        # The whole chain's net rate, what its written steps make at steady state, each step's
-        # subject held at its total: each input signed by its total effect, and where that is
-        # shown nil, by its direct effect (:func:`_direct`). A chain with no net rate claims
-        # nothing: each input unsigned, and said so.
-        reaction = _reaction_of(stmt, emission, stmts, chain=True)
-        molecules = bound(emission, stated) | {s: c for s, (c, *_) in steps.items()}
-        direct = cache(lambda: _direct(model, emission, stmts, molecules, steps, prefix))
+        # A chain with no net rate claims nothing: each input unsigned, and said so.
+        reaction = _reaction_of(stmt, emission, stmts)
         rate = none = None
         failed = False
         try:
-            rate = net_rate(model, emission.rules, reaction, molecules, present=steps)
+            rate = net_rate(model, emission.rules, reaction, bound(emission, stated))
         except MechanismError as exc:
             none = str(exc)
         except Exception:  # noqa: BLE001 - a check that breaks claims nothing; never a crash
             logger.exception("row %r: reading its net rate failed", prefix)
             none, failed = "its net rate could not be read", True
-        deadline = monotonic() + ROW_SECONDS
-        for s, (c, want, says) in steps.items():
-            _signed(rate, none, direct, s, c, want, says, emission, readings, times, prefix,
-                    deadline)
-        if not positions:
-            out.append(emission)
-            continue
         if none is not None:
             out.append(replace(emission, derived=_unsigned(positions),
                                rate={"none": none} | ({"failed": True} if failed else {})))
@@ -992,13 +950,13 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
         consumes = _consuming(model, emission, reaction, stated)
         signed, domain = _timed(rate, times)
         ill = not _well_posed(signed.value)
+        deadline = monotonic() + ROW_SECONDS
         found = {s: None if ill else _shown_safely(signed, s, prefix, domain)
                  if monotonic() < deadline else None for s in positions}
+        for s in (s for s, way in found.items() if way == 0):
+            raise MechanismError(_unseen(model, emission, stmt, reaction, policy, prefix, stated, s))
         kept = stored(rate) | ({"consumes": consumes} if consumes else {}) | (
             {"ill_posed": True} if ill else {})
-        for s in (s for s, way in found.items() if way == 0):
-            found[s] = _direct_found(model, direct, s, kept, times, prefix, policy, stated,
-                                     emission, stmt, reaction)
         out.append(replace(emission, derived=_derived(_unupgraded(found, consumes)), rate=kept))
     return [replace(e, rate={**e.rate, "coefficients": readings[e.prefix]})
             if e.prefix in readings else e for e in out]
@@ -1031,8 +989,8 @@ def refuse_against_chain(model: pysb.Model, rows: list[tuple], emissions, times=
     """Refuse a joint binding whose last row's reaction takes a chain subject and moves against
     the chain with it, beside what mass action does: its coefficient alone is read
     (:func:`_reading`), signed as J is (:func:`_coefficient`), ``time`` over ``times``. The net rate
-    signs every other subject, by its total effect (:func:`record`). Returns each binding's
-    readings, by the prefix of its row joined last, for :func:`resign` to sign again."""
+    signs every other input (:func:`record`). Returns each binding's readings, by the prefix of
+    its row joined last, for :func:`resign` to sign again."""
     from collections import Counter
 
     from .constraints import _subject
@@ -1090,212 +1048,28 @@ def _coefficient(rate: NetRate, domain, prefix: str, want: int) -> int | None:
 
 def against(reading: dict) -> str:
     """The refusal of a reading of :func:`refuse_against_chain` moving against its chain."""
-    agent, rate = reading["agent"], rate_of(reading)
     return (
-        f"binding {reading['binding']!r}: {reading['says']}, but {rate} "
-        f"{'falls' if reading['want'] > 0 else 'rises'} as {agent} rises"
-        + (", beside what mass action does" if reading["rule"] else "")
-        + ": write it to move the way the chain says"
+        f"binding {reading['binding']!r}: {reading['says']}, but {rate_of(reading)} "
+        f"{'falls' if reading['want'] > 0 else 'rises'} as {reading['agent']} rises, beside what "
+        "mass action does: write it to move the way the chain says"
     )
 
 
 def rate_of(reading: dict) -> str:
     """What a reading of :func:`refuse_against_chain` reads, in words."""
-    if row := reading.get("row"):
-        lowers = reading.get("drives", 1) < 0  # a row driving the chain's last reaction down
-        return f"the net rate of row {row!r}" + (
-            f", which lowers the reaction of row {reading['binding'].split(JOIN)[-1]!r},"
-            if lowers else "")
-    return f"the rate of rule {reading['rule']!r}" if reading["rule"] else "the chain's net rate"
+    return f"the rate of rule {reading['rule']!r}"
 
 
-def _reaction_of(stmt, emission, stmts: dict, chain: bool = False):
+def _reaction_of(stmt, emission, stmts: dict):
     """What the row's net rate is the rate of: the reaction its chain composes into
     (:attr:`mechanisms.Emission.reaction`), else its statement as the chain builds it, without
-    the states its folded rows make (:func:`mechanisms._as_read`; ``stmts`` by prefix). With
-    ``chain``, a joint scheme's whole chain: each form a written step makes for it taken as that
-    step takes it, so the net rate holds only what the chain takes from outside and solves what
-    its steps make at their steady state (BCAT{pS33}, which GSK3 makes for its degradation)."""
-    from .constraints import _subject
-    from .mechanisms import (_as_read, _chain_links, _changed, _compatible, _facets, _link_way,
-                             _refuse_undone, _with_facets)
-    from .statements import Composed, taken_and_made
+    the states its folded rows make (:func:`mechanisms._as_read`; ``stmts`` by prefix)."""
+    from .mechanisms import _as_read
+    from .statements import Composed
 
     if emission.reaction:
         return Composed.from_json(emission.reaction)
-    reaction = _as_read(stmt, [stmts[p] for p in emission.folded])
-    if not chain or len(emission.joint) < 2:
-        return reaction
-    over = tuple(stmts[p] for p in emission.joint)
-    links = _chain_links(over)[0]
-    # A written step composes where it feeds a row what that row takes, up (:func:`_link_way`); one
-    # driving no row so (putting back what one changed, an input, a control using it up) acts beside.
-    written = [over[i] for i, p in enumerate(emission.joint[:-1]) if p not in emission.folded
-               and any("takes" in links[(i, k)] and _link_way(over, i, k, "takes") == 1
-                       for k in range(i + 1, len(over)))]
-    # What a step with a subject makes is the chain's own, solved, though it composes into nothing
-    # (MEK a folded row reads, RAF's step making it).
-    made = [a for i, p in enumerate(emission.joint[:-1]) if p not in emission.folded
-            and _subject(over[i]) is not None and any(
-                links[(i, k)] - {"input"} for k in range(i + 1, len(over)))
-            for a, e in taken_and_made(over[i])[1] if e > 0]
-    if not written and not made:
-        return reaction
-    takes, makes = (list(x) for x in taken_and_made(reaction))
-    through = reaction.real_agent_list() + made
-    for step in reversed(written):
-        taken, given = taken_and_made(step)
-        for after in (a for a, e in given if e > 0):
-            # One molecule holds one activity: a step on another type acts beside (RAS's GTP).
-            ats = [i for i, t in enumerate(takes) if t.name == after.name and _compatible(
-                t, after, set()) and len({f[1] for x in (t, after) for f in _facets(x)
-                                          if f[0] == "activity"}) < 2]
-            before = next((x for x in taken if x.name == after.name), None)
-            for at in reversed(ats):  # each copy it makes (both partners of a homodimer)
-                through.append(takes[at])  # what a step hands on is the chain's own, solved
-                new = [_with_facets(takes[at], before, _changed(before, after))] if (
-                    before is not None) else list(taken)
-                # What the last steps take away, they now take away as the step took it.
-                makes = [(m, e) for m, e in makes if not (e < 0 and m.name == after.name)] + [
-                    (x, e) for m, e in makes if e < 0 and m.name == after.name for x in new]
-                takes[at:at + 1] = new
-    _refuse_undone(JOIN.join(emission.joint), takes, makes)
-    return Composed(takes, makes, through)
-
-
-def _direct(model, emission, stmts: dict, molecules: dict, steps: dict, prefix: str
-            ) -> tuple[list[tuple[NetRate, int, str]], bool]:
-    """Each written row's own net rate (:func:`net_rate`: a step's reaction or the last row's, on
-    the rules that run no other written row's claim with that row's subject in them, its
-    reactants held and its products absent, as a lone row's is), with the sign its claim drives
-    the chain's last reaction with and its prefix: what an input does directly, read where its
-    total effect on the chain is shown nil (E3 or a drug on it, after a step nothing undoes,
-    which fixes the chain's flux). And whether every row's net rate was read."""
-    from .constraints import _subject
-    from .mechanisms import _chain_links, _drives, _mentions
-
-    over = tuple(stmts[p] for p in emission.joint)
-    sign = _chain_links(over)[2]
-    rows = {row: _reaction_of(over[k], emission, stmts) for k, row in enumerate(emission.joint)
-            if row not in emission.folded}
-    claims = {row: (_claim(model, claim), _subject(stmts[row])) for row, claim in rows.items()}
-    runs: dict[str, set[str]] = {rule: set() for rule in emission.rules}
-    for rx in (rx for rx in model.reactions if set(rx["rule"]) & set(emission.rules)):
-        claimed = {row for row, (effects, _) in claims.items() if _runs(rx, effects)}
-        for rule, back in zip(rx["rule"], rx["reverse"]):  # its rule naming the row's subject
-            runs[rule] |= {row for row in claimed if (c := claims[row][1]) is None or _mentions(
-                model, model.rules[rule], _n(c.name), back)} or claimed  # else every row it runs
-    out, complete = [], True
-    for k, row in enumerate(emission.joint):
-        way = 1 if k == len(over) - 1 else sign(k)
-        if row in emission.folded or not way:
-            continue
-        own = [rule for rule in emission.rules if row in runs[rule] or not runs[rule] and any(
-            _drives(model, model.rules[rule], a) for a in rows[row].real_agent_list())]
-        mine = [s for s in steps if s.split("_")[1] == str(k)]  # another step's, only where read
-        try:
-            out.append((net_rate(model, own, rows[row], molecules, present=mine), way, row))
-        except MechanismError:
-            complete = False
-        except Exception:  # noqa: BLE001 - a check that breaks claims nothing; never a crash
-            logger.exception("row %r: reading row %r's net rate failed", prefix, row)
-            complete = False
-    return out, complete
-
-
-def _direct_way(signed: list[tuple[tuple[NetRate, object], int]], s: str, prefix: str
-                ) -> int | None:
-    """How ``s`` moves the rows' own net rates (:func:`_direct`), each ``(rate, domain)`` with
-    the sign its claim drives the chain with: the one way every one that moves shows, ``0`` where
-    none moves, ``None`` where one is not shown (or can go negative, or passes a pole) or two
-    disagree."""
-    ways = set()
-    for (rate, domain), way in signed:
-        moves = _shown_safely(rate, s, prefix, domain) if _well_posed(rate.value) else None
-        ways.add(moves * way if moves else moves)
-    ways.discard(0)
-    return ways.pop() if len(ways) == 1 else None if ways else 0
-
-
-def _direct_found(model, direct, s: str, kept: dict, times, prefix: str, policy, stated: dict,
-                  emission, stmt, reaction) -> int | None:
-    """Regulator ``s`` signed by its direct effect (:func:`_direct_way`), the rates it reads kept
-    in ``kept`` for :func:`resign`; refused where every row's net rate was read and none moves
-    with it (:func:`_unseen`)."""
-    rates, complete = direct()
-    on = [(j, way) for j, way, _ in rates if s in j.regulators]
-    way = _direct_way([(_timed(j, times), w) for j, w in on], s, prefix)
-    if way == 0 and complete:
-        raise MechanismError(_unseen(model, emission, stmt, reaction, policy, prefix, stated, s))
-    if on:
-        kept.setdefault("direct", {})[s] = [stored(j) | {"sign": w} for j, w in on]
-    return way or None
-
-
-def _signed(rate: NetRate | None, none: str | None, direct, s: str, agent, want: int | None,
-            says: str, emission, readings: dict, times, prefix: str, deadline: float) -> None:
-    """Sign a written step's subject, at ``s``, by its total effect on the chain's net ``rate``
-    where that moves, else, shown nil, by its direct effect on each row's own (``direct``,
-    :func:`_direct`), each reading kept for :func:`resign`. Refused where one moves against the
-    chain's ``want``; its own step's net rate reads it, the scheme's claims seeing to that. With
-    no net rate (``none``, why), driving the reaction no one way (no ``want``), or past the row's
-    ``deadline`` (``late``), nothing is claimed, and the reading kept says so."""
-    reading = {"want": want, "binding": JOIN.join(emission.joint), "says": says, "rule": None,
-               "agent": agent.name}
-    if rate is None or not want:
-        readings.setdefault(prefix, []).append(reading | {"way": None, "none": none})
-        return
-
-    def read(on: NetRate, way: int, row: str | None) -> dict:
-        late = monotonic() >= deadline  # past the row's time: no sign, nor a rate to sign again
-        return reading | {"want": want * way, "row": row, "drives": way} | ({"way": None, "late": True} if late else {
-            "rate": stored(on), "way": _coefficient(*_timed(on, times), prefix, want * way)})
-
-    found = [read(replace(rate, regulators={"c": rate.regulators[s]}), 1, None)] if (
-        rate.regulators.get(s)) else []
-    if all(r["way"] == 0 for r in found):
-        found = [read(replace(j, regulators={"c": j.regulators[s]}), way, row)
-                 for j, way, row in direct()[0] if j.regulators.get(s)]
-    for r in found:
-        if r["way"] == -r["want"]:
-            raise MechanismError(against(r))
-    readings.setdefault(prefix, []).extend(
-        [r for r in found if r["way"] != 0] or [reading | {"way": None, "nil": True}])  # warned
-
-
-def _steps(model: pysb.Model, emission, stmts: dict) -> dict[str, tuple]:
-    """For a joint scheme's row joined last, each written step's subject, by a position of its
-    own: the agent, the sign the chain drives the last row's reaction with it, and the words of a
-    refusal (:func:`against`). An input of the state a control last row turns is signed by that
-    state's amount, which J, the product absent, cannot show where it drives the state both ways
-    (a GEF catalysing the exchange back): none."""
-    from .constraints import _subject
-    from .mechanisms import _chain_links, _converts_on, _mentions
-    from .statements import taken_and_made
-
-    if not emission.joint or emission.prefix != emission.joint[-1] or emission.reaction:
-        return {}
-    key = emission.joint
-    over = tuple(stmts[p] for p in key)
-    links, reached, sign = _chain_links(over)
-    taken = {a.name for a in taken_and_made(over[-1])[0]}
-    reactions = [rx for rx in model.reactions if set(rx["rule"]) & set(emission.rules)]
-    turned = _claim(model, over[-1])
-    out = {}
-    for k in (k for k in range(len(key) - 1) if key[k] not in emission.folded and k in reached):
-        drivers = [c] if (c := _subject(over[k])) else [  # a binding's partners
-            a for a in _converts_on(over[k], over) if a.name not in taken] if isinstance(
-            over[k], Complex) else []
-        for n, c in enumerate(drivers):
-            ways = {_runs(rx, turned) for rx in reactions if any(  # a rule naming it, any form
-                _mentions(model, model.rules[r], _n(c.name), back)
-                for r, back in zip(rx["rule"], rx["reverse"]))}
-            want = None if "input" in links[(k, len(key) - 1)] and {1, -1} <= ways else sign(k)
-            out[f"step_{k}" + (f"_{n}" if n else "")] = (c, want, f"by row {key[k]!r}, {c.name} "
-                + (f"{'raises' if want > 0 else 'lowers'} the reaction of row {key[-1]!r}"
-                   if want else f"is given no one way on the reaction of row {key[-1]!r}"))
-    return out
-
+    return _as_read(stmt, [stmts[p] for p in emission.folded])
 
 def bound(emission, stated: dict) -> dict:
     """The regulators ``emission``'s rules bind as molecules of their own, by stated position, each
@@ -1645,8 +1419,6 @@ def resign(record: dict, problem) -> tuple[dict, int, list[str]]:
     for row in record.get("rows", []):
         emission = row.get("emission") or {}
         for reading in (emission.get("rate") or {}).get("coefficients") or ():
-            if "rate" not in reading:  # read on no net rate: nothing to sign
-                continue
             try:
                 reading["way"] = _on_bounds([restored(reading["rate"])], problem, lambda b: (
                     _coefficient(*b[0], row.get("prefix"), reading["want"])))
@@ -1674,11 +1446,6 @@ def resign(record: dict, problem) -> tuple[dict, int, list[str]]:
             deadline = monotonic() + ROW_SECONDS
             found = {s: None if ill else _on_bounds([rate], problem, lambda b, s=s: shown(
                 b[0][0], s, b[0][1])) if monotonic() < deadline else None for s in positions}
-            for s, rates in (data.get("direct") or {}).items():
-                if found.get(s) == 0:
-                    signs = [r["sign"] for r in rates]
-                    found[s] = _on_bounds([restored(r) for r in rates], problem, lambda b, s=s, w=signs: (
-                        _direct_way(list(zip(b, w)), s, row.get("prefix")))) or None
         except Exception:  # noqa: BLE001 - a sign that breaks is not shown; never a crash
             logger.exception("row %r: signing its regulators on the version's bounds failed",
                              row.get("prefix"))

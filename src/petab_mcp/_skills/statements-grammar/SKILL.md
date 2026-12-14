@@ -72,7 +72,7 @@ away, so read it (`enz`): RAF phosphorylating MEK before MEK phosphorylating ERK
 step, RAF read or a reactant. Any other joined row is a step of the last row's reaction: `A -> B` and
 `B -> C` fold to `A -> C`, two phosphorylations of one molecule to one; nothing else may need a
 form folded away. A role both fill alike is bare (`enz`), else by position (`subj_0`); sites
-`mod_0`, `mod_1`. A scheme folds the rows it writes no step for.
+`mod_0`, `mod_1`. A scheme writes only the last row.
 
 ## The mechanism library
 
