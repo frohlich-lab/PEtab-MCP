@@ -1,6 +1,7 @@
-"""The regulator corpus (``tests/data/regulator_corpus``): every repro from the reviews of
-PEtab-MCP#127 and #128, and every mechanism agents wrote in a sweep, through the check of
-the regulators a chain implies (:mod:`petab_mcp.regulation`).
+"""The regulator corpus (``tests/data/regulator_corpus``): the repros from the reviews of
+PEtab-MCP#127 and #128 and the mechanisms agents wrote in a sweep that, between them, reach every
+line and branch of the package the whole set reached, and every kind of verdict, through the check
+of the regulators a chain implies (:mod:`petab_mcp.regulation`).
 
 - ``rows.json``: rows as a model states them, with their bindings and the mechanisms they use,
   each regulator a control row (``x0: D inhibits A``) joined to the row it drives by one binding

@@ -439,9 +439,7 @@ def _catalyst_present(rule: str, reduction: Reduction, present: set[int]) -> boo
 
 def unformed(model: pysb.Model, reduction: Reduction, rule: str, present: set[int]) -> str | None:
     """A reactant of ``rule``, as written, that no ``present`` species matches: its catalyst
-    first; ``None`` when each has one."""
-    if rule in reduction.catalysts and not _catalyst_present(rule, reduction, present):
-        return reduction.catalysts[rule][0]
+    last, which a start reaching nothing holds no species of either; ``None`` when each has one."""
     species = [model.species[i] for i in sorted(present)]
     reactants = [cp for cp in model.rules[rule].reactant_pattern.complex_patterns if cp is not None]
     # A rule nothing rewrote is as written: every rule, when nothing was reduced.
@@ -449,6 +447,8 @@ def unformed(model: pysb.Model, reduction: Reduction, rule: str, present: set[in
     for text, cp in zip(written, reactants):
         if not any(match_complex_pattern(cp, sp) for sp in species):
             return text
+    if rule in reduction.catalysts and not _catalyst_present(rule, reduction, present):
+        return reduction.catalysts[rule][0]
     return None
 
 

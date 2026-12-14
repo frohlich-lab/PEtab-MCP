@@ -1003,7 +1003,7 @@ def refuse_against_chain(model: pysb.Model, rows: list[tuple], emissions, times=
             continue
         key, binding = emission.joint, JOIN.join(emission.joint)
         over = tuple(stmts[p] for p in key)
-        signs = _chain_links(over)[2]
+        signs = _chain_links(over, list(key))[2]
         claim = _reaction_of(over[-1], emission, stmts)
         effects = _claim(model, claim)
         drivers = [(j, c, next(iter(signs[j])) if len(signs[j]) == 1 else None,

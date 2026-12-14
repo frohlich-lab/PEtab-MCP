@@ -720,7 +720,7 @@ def test_a_step_given_back_by_the_last_stays_a_catalyst_of_the_composite():
         (None, (Complex([_A, _B]),
                 Conversion(None, [Agent("A", bound_conditions=[BoundCondition(_B, False)])],
                            [_C])), {"rate": "kcat"},
-         r"row 'r1' binds .* which a rate composes no binding into"),
+         r"row 'r1' binds `A`, which the chain's last row takes, and a rate composes no binding"),
         # ...nor a step into a binding.
         (None, (Conversion(None, [_A], [_B]), Complex([_B, _C])), {"rate": "kcat"},
          r"compose into a reaction that takes or makes a complex"),

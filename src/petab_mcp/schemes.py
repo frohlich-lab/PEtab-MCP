@@ -761,6 +761,15 @@ def _pattern_side(over, model, side, agents, fresh):
             given = {
                 _site_name(over, mol.name, s, agents): _site_value(over, s, v) for s, v in mol.sites
             }
+            if fresh is None and (other := next((site for site, value in given.items()
+                                                 if isinstance(value, str) and isinstance(
+                                                     stated.get(site), str)
+                                                 and stated[site] != value), None)):
+                raise MechanismError(
+                    f"`{mol.name}` writes {other} {given[other]!r}, but its row writes "
+                    f"{agent.name} with {other} {stated[other]!r}: a molecule of a scheme is its "
+                    "row's agent, in the states the row writes it in"
+                )
             state = {**stated, **given}
             if fresh is not None:
                 left[monomer.name] = left.get(monomer.name, 0) - 1

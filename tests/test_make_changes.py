@@ -3027,6 +3027,15 @@ def test_a_rule_that_never_fires_names_the_form_nothing_makes(tmp_path):
     )
     assert out["applied"] is False
     assert "nothing forms out: A(" in out["error"] and "nucleus" in out["error"]
+    # round twenty-four: the bound form the row takes, not its free catalyst.
+    out = _call(mcp, "make_changes", {
+        "justification": "x",
+        "statements": ["conv: A becomes B", "a: RAF phosphorylates MEK{!KSR} at S218"],
+        "bindings": {"conv": "mass_action", "a": "w"},
+        "mechanisms": [{"statement_type": "Phosphorylation", "policy": "w", "parameters": ["kc"],
+                        "scheme": "enz() + sub(mod='off') >> enz() + sub(mod='on') @ kc"}],
+    })
+    assert "nothing forms a: MEK(ksr=ANY, S218='u')" in out["error"]
 
 
 def test_an_enzyme_less_modification_under_a_written_rate_names_basal(tmp_path):

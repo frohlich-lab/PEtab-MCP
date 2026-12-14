@@ -55,11 +55,13 @@ Principles to hold onto when extending this package.
   by a control row, may still be modelled elsewhere). A binding's partner (the ligand) read
   in the rate is an input too, as is what a row with no subject converts on. Each input's sign is
   the one the rate shows, and the rows must hold a path of that sign (`influence.signs`): each
-  row is built alone by mass action, each later row acting on what an earlier one turns as turned,
-  and BioNetGen expands them; as in Kappa's influence map, a path runs from a reaction to each
+  row is built alone by mass action, each later row acting on a molecule as the rows nearest before
+  it that turn it leave it, and BioNetGen expands them, a complex holding one of each molecule (two
+  of one binding its own kind); as in Kappa's influence map, a path runs from a reaction to each
   pattern a rule takes, up where it leaves more molecules matching it and down where fewer, and
-  from a pattern to its rule's reactions (up), from the input's row to the last row's reactions or
-  what they make. One path of a sign supports it, as INDRA's model checker holds a statement:
+  from a pattern to its rule's reactions (up), from the input's row (a binding's member, from the
+  reactions binding it) to the last row's reactions or what they make, through each row once (a
+  binding and a larger complex of it coming apart are one row). One path of a sign supports it, as INDRA's model checker holds a statement:
   "sorafenib inhibits RAF" before "RAF phosphorylates MEK" supports inhibited only; a phosphatase
   beside its kinase, two kinases of one site, or an activator and an inhibitor of one target
   support both, J's sign recorded; and a row with no path to the last (a drug binding a target the
@@ -68,7 +70,8 @@ Principles to hold onto when extending this package.
   claim the maths would drop is refused: a folded row whose effect nothing in the rate carries, a row that changes nothing, a row
   driven by what a composed step makes, a driver in a form the reaction does not have, a rate
   reading a form folded away or one nothing forms, an input the reaction takes whose read does not
-  move the rate or moves it against its sign, one molecule entering twice, a row feeding back through the
+  move the rate or moves it against its sign, one molecule entering twice or in two roles, a catalyst a row takes and gives back alike
+  (written `by` it, the chain reads it as one), steps going round a loop, a row feeding back through the
   reaction's own product, by its subject or by what it takes (read the product in the last row's
   rate instead). A joint scheme, like a joint rate, writes only the row joined last and folds every
   row before it, reading its input as an amount or binding it as a molecule (sorafenib

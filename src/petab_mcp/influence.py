@@ -11,49 +11,81 @@ makes, whichever it meets first; each path signs it by the product of its edges.
 sign is enough to support that sign, as INDRA's model checker holds a statement supported by one
 path: a phosphatase beside its kinase supports both, draining one form and feeding the other."""
 
+import json
 from copy import deepcopy
 from itertools import count
 
 import pysb
-from indra.statements import ActivityCondition, ModCondition, Statement
+from indra.assemblers.pysb.assembler import _n
+from indra.statements import ActivityCondition, Complex, Conversion, ModCondition, Statement
 from pysb.bng import generate_equations
 from pysb.pattern import match_complex_pattern
+
+from .errors import MechanismError
+from .statements import JOIN
 
 #: Steps walked per row before it is taken to have shown every sign it can.
 _STEPS = 200_000
 
-_known: dict[tuple, tuple[frozenset[int], ...]] = {}
+_known: dict[tuple, tuple] = {}
 
 
-def signs(over: tuple[Statement, ...]) -> tuple[frozenset[int], ...]:
-    """For each of ``over``'s rows, the signs of the paths from its reactions to the last row's
-    reactions or what they make; empty where none leads there. The last row drives itself up."""
-    key = tuple((type(s).__name__, s.matches_key()) for s in over)
+def signs(over: tuple[Statement, ...], rows: list[str]) -> tuple[frozenset[int], ...]:
+    """For each of ``over``'s rows, prefixed ``rows``, the signs of the paths from its reactions
+    to the last row's reactions or what they make; empty where none leads there. The last row
+    drives itself up."""
+    return _signed(over, rows)[0]
+
+
+def member_signs(over: tuple[Statement, ...], rows: list[str]) -> dict[tuple[int, str], frozenset]:
+    """:func:`signs` of each member of a binding row, ``(row, name)``, from the reactions binding
+    it alone."""
+    return _signed(over, rows)[1]
+
+
+def _signed(over: tuple[Statement, ...], rows: list[str]) -> tuple:
+    key = tuple(json.dumps({k: v for k, v in s.to_json().items() if k not in ("id", "evidence")},
+                           sort_keys=True) for s in over)
     if key not in _known:
         if len(_known) > 256:
             _known.clear()
-        _known[key] = _signs(over)
+        _known[key] = _signs(over, rows)
     return _known[key]
 
 
-def _signs(over: tuple[Statement, ...]) -> tuple[frozenset[int], ...]:
-    from .mechanisms import BASAL, INDRA_DEFAULT, MASS_ACTION, REGISTRY, _rules_alone, assemble
+def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
+    from .mechanisms import (
+        BASAL, INDRA_DEFAULT, MASS_ACTION, REGISTRY, _rules_alone, _state_unwritten, assemble)
     from .regulation import _claim, _runs
+    from .statements import name_key
 
+    binding = JOIN.join(rows)
     over = _chained(tuple(deepcopy(stmt) for stmt in over))  # rows may share an agent
-    rows = [(s, next((p for p in (MASS_ACTION, INDRA_DEFAULT, BASAL) if (type(s).__name__, p)
-                      in REGISTRY and _rules_alone(s, p, REGISTRY)), INDRA_DEFAULT), f"row{i}")
-            for i, s in enumerate(over)]
-    model, emissions = assemble(rows)
+    keys = [name_key(_state_unwritten(s)) for s in over]
+    if twins := next(((rows[keys.index(k)], rows[i]) for i, k in enumerate(keys)
+                      if keys.index(k) != i), None):
+        raise MechanismError(
+            f"binding {binding!r}: rows {twins[0]!r} and {twins[1]!r} are one statement once the "
+            "rows before them turn what they act on, as the chain reads them: merge the two "
+            "rows, or bind one apart"
+        )
+    built = []
+    for i, s in enumerate(over):
+        policy = next((p for p in (MASS_ACTION, INDRA_DEFAULT, BASAL) if (type(s).__name__, p)
+                       in REGISTRY and _rules_alone(s, p, REGISTRY)), None)
+        if policy is None:
+            made = (f" (`{s.subj.name} increases {s.obj_to[0].name}`)" if isinstance(s, Conversion)
+                    and s.subj and not s.obj_from and len(s.obj_to) == 1 else "")
+            raise MechanismError(
+                f"binding {binding!r}: row {rows[i]!r}, a {type(s).__name__}, builds no rule under "
+                "the library's own entries, so no path through it can be traced: write it as a "
+                f"statement they build{made}, or bind it apart"
+            )
+        built.append((s, policy, rows[i]))
+    model, emissions = assemble(built)
     _complete(model)
     _seed(model)
-    # Complexes as large as one of each molecule: INDRA's default binds a complex of three
-    # pairwise, which polymerises without end, and no path needs a molecule twice over.
-    try:
-        generate_equations(model, max_agg=max(2, len(model.monomers)))
-    except Exception as exc:  # BioNetGen fails as a bare Exception
-        if "no reactions were found" not in str(exc):
-            raise
+    _expand(model, binding)
     row_of = {rule: i for i, e in enumerate(emissions) for rule in e.rules}
     claims = [_claim(model, stmt) for stmt in over]
     # Each pattern a rule takes, one node however many rules take it: a path making a form and
@@ -82,15 +114,26 @@ def _signs(over: tuple[Statement, ...]) -> tuple[frozenset[int], ...]:
             return known[key, species]
         return of
 
+    def bonds(species: list[int], name: str | None = None) -> int:
+        """The bonds of ``species``' molecules (named ``name``), each end once."""
+        return sum(isinstance(_split(value)[1], int) for i in species
+                   for mp in model.species[i].monomer_patterns
+                   if name is None or mp.monomer.name == name
+                   for value in mp.site_conditions.values())
+
     edges: dict[object, list[tuple[object, int]]] = {}
     by_row: dict[int, list[int]] = {}
-    of_row: dict[int, set[int]] = {}
+    # The rows each reaction is of: a path passes a row once, as a rule of Kappa's map; a binding,
+    # then a larger complex of it coming apart, or one form of a catalyst spending what another
+    # form of it takes, reads one row as two.
+    of: dict[int, frozenset] = {}
     for k, rx in enumerate(model.reactions):
-        # A row drives by its own way forward; its way back (a complex coming apart) carries
-        # another row's paths, not its own.
+        of[k] = frozenset(("row", row_of[r]) for r in rx["rule"] if r in row_of)
+        # A row drives by its own way forward; its way back carries another row's paths.
         for i in {row_of[r] for r in rx["rule"] if r in row_of}:
-            of_row.setdefault(i, set()).add(k)
-            if _runs(rx, claims[i]) >= 0:
+            # A binding's way back is any complex coming apart, its own or a larger one.
+            if _runs(rx, claims[i]) >= 0 and not (isinstance(over[i], Complex) and bonds(
+                    rx["products"]) < bonds(rx["reactants"])):
                 by_row.setdefault(i, []).append(k)
         for taken in set().union(*(takes.get(w, set()) for w in zip(rx["rule"], rx["reverse"]))):
             edges.setdefault(taken, []).append((k, 1))
@@ -99,34 +142,71 @@ def _signs(over: tuple[Statement, ...]) -> tuple[frozenset[int], ...]:
             if net:
                 edges.setdefault(k, []).append((key, 1 if net > 0 else -1))
     targets = set(by_row.get(end, [])) | made
-    sides = {(tuple(sorted(rx["reactants"])), tuple(sorted(rx["products"]))): k
-             for k, rx in enumerate(model.reactions)}
-    back = {sides[key]: sides[key[::-1]] for key in sides if key[::-1] in sides}
-    return tuple(frozenset({1}) if i == end else _found(edges, back, by_row.get(i, []),
-                                                        of_row.get(i, set()), targets)
-                 for i in range(len(over)))
+    edges = {node: [(nxt, edge, of.get(nxt, frozenset()) if isinstance(nxt, int) else frozenset())
+                    for nxt, edge in out] for node, out in edges.items()}
+    rows_found = tuple(frozenset({1}) if i == end else _found(edges, by_row.get(i, []), i, targets)
+                       for i in range(len(over)))
+    # A binding's members each by the reactions binding it: Y of `X binds K binds Y` drives what
+    # takes K free of X no way.
+    members = {(i, member.name): _found(
+        edges, [k for k in by_row.get(i, []) if bonds(model.reactions[k]["products"], name)
+                > bonds(model.reactions[k]["reactants"], name)], i, targets)
+        for i, stmt in enumerate(over[:-1]) if isinstance(stmt, Complex)
+        for member in stmt.members if (name := _n(member.name)) in model.monomers.keys()}
+    return rows_found, members
 
 
 def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
-    """``over`` read as a chain: each later row acting on a molecule an earlier row turns acts on
-    it as turned, as a composed or folded step reads it (MEK of RAF -> MEK -> ERK phosphorylated),
-    and a control row's object in the activity it turns, as INDRA's ``MechLinker`` requires active
-    forms. Not a state the later row writes, or turns itself (EGF activating the EGFR cetuximab
-    inhibits, a phosphatase after its kinase)."""
-    from .mechanisms import _CONTROL, _facets, _turns
+    """``over`` read as a chain: each row acting on a molecule the rows before it act on takes it
+    as they leave it (:func:`_reaching`), as a composed or folded step reads it (MEK of RAF -> MEK
+    -> ERK phosphorylated), a control row's object in the activity it turns, as INDRA's
+    ``MechLinker`` requires active forms. Not a state the row writes, or turns itself (EGF
+    activating the EGFR cetuximab inhibits, a phosphatase after its kinase), nor on a molecule it
+    makes new (``X increases M``)."""
+    from .mechanisms import _facets, _turns
+    from .statements import taken_and_made
 
-    for i, stmt in enumerate(over):
-        control = isinstance(stmt, _CONTROL)
-        for name, turned in _turns(stmt).items():
-            for later in over[i + 1:]:
-                own = _turns(later).get(name, {})
-                for agent in later.real_agent_list():
-                    if agent.name != name:
-                        continue
-                    for key, value in turned.items():
-                        if key not in own and key not in _facets(agent):
-                            _write(agent, key, True if control else value)
+    for j, later in enumerate(over):
+        turns = _turns(later)
+        taken, given = taken_and_made(later)
+        new = [m for m, e in given if e > 0 and all(t.name != m.name for t in taken)]
+        for name in {a.name for a in later.real_agent_list()}:
+            own, reach = turns.get(name, {}), _reaching(over[:j], name)
+            for agent in later.real_agent_list():
+                if agent.name != name or any(agent is m for m in new):
+                    continue
+                for key, value in reach.items():
+                    # One activity a molecule holds: `K{kinase:off}` is not K's `activity`.
+                    if key not in own and key not in _facets(agent) and not (
+                            key[0] == "activity" and agent.activity is not None):
+                        _write(agent, key, value)
     return over
+
+
+def _reaching(before: tuple[Statement, ...], name: str) -> dict[tuple, object]:
+    """The states molecule ``name`` reaches the row after ``before`` in: as the rows nearest before
+    it turning it leave it, back through the rows that take it and give it on (a binding, turning
+    nothing, passes it), up to one that makes it new; none past a row that takes it and gives none
+    on (a degradation)."""
+    from .mechanisms import _CONTROL, _facets, _turns
+    from .statements import taken_and_made
+
+    out: dict[tuple, object] = {}
+    for stmt in reversed(before):
+        taken, given = taken_and_made(stmt)
+        made = [m for m, e in given if e > 0 and m.name == name]
+        took = any(t.name == name for t in taken)
+        if not made:
+            if took:
+                break
+            continue
+        if turned := _turns(stmt).get(name):
+            for key, value in ({key: True for key in turned} if isinstance(stmt, _CONTROL)
+                               else _facets(made[0])).items():
+                out.setdefault(key, value)
+        if not took:
+            break
+    return out
 
 
 def _write(agent, key: tuple, value) -> None:
@@ -139,50 +219,129 @@ def _write(agent, key: tuple, value) -> None:
         agent.location = value
 
 
-def _found(edges: dict, back: dict, starts: list, own: set, targets: set) -> frozenset[int]:
-    """The signs of the simple paths from one of ``starts`` (one row's reactions forward) to
-    ``targets``, through none of ``own`` (all of that row's), nor a reaction and its way back
-    (``back``), walked depth first."""
+def _found(edges: dict, starts: list, row: int, targets: set) -> frozenset[int]:
+    """The signs of the simple paths from one of ``starts`` (row ``row``'s reactions forward) to
+    ``targets``, through no other reaction of a row they passed (each edge's rows), the shorter
+    first: walked depth first to a depth that grows until no path is cut short (a ring of bindings
+    holds more paths than any budget walks)."""
     found: set[int] = set()
     budget = _STEPS
-    own = frozenset(own)
-    stack = [(start, 1, own | {back.get(start)}) for start in starts]
-    while stack and budget and len(found) < 2:
-        node, sign, seen = stack.pop()
-        budget -= 1
-        if node in targets:
-            found.add(sign)
-            continue
-        for nxt, edge in edges.get(node, []):
-            if nxt not in seen:
-                stack.append((nxt, sign * edge, seen | {nxt, back.get(nxt)}))
+    depth, cut = 2, True
+    while cut and budget and len(found) < 2:
+        cut = False
+        stack = [(start, 1, frozenset({("row", row)}), 0) for start in starts]
+        while stack and budget and len(found) < 2:
+            node, sign, seen, steps = stack.pop()
+            budget -= 1
+            if node in targets:
+                found.add(sign)
+            elif steps == depth:
+                cut = cut or bool(edges.get(node))
+            else:
+                for nxt, edge, rows in edges.get(node, []):
+                    if nxt not in seen and rows.isdisjoint(seen):
+                        stack.append((nxt, sign * edge, seen | {nxt, *rows}, steps + 1))
+        depth += 2
     return frozenset(found)
 
 
 def _complete(model: pysb.Model) -> None:
-    """Write in full, unstated sites as it starts, each product molecule leaving out a site the
-    reactant molecule it carries over states (``A{pS1} becomes A``; BioNetGen pairs them by type,
-    in order): BioNetGen makes it new, and refuses a new molecule short of a site."""
+    """Pair each product molecule with the reactant molecule it carries over (BioNetGen pairs them
+    by type, in order, where both state the same sites, and refuses a molecule made new short of a
+    site): a reactant leaving out a state the product writes takes it in another (``A becomes
+    A{pS1}`` takes ``A{-pS1}``), and a product leaving out a site the reactant states is written in
+    full, unstated sites as it starts (``A{pS1} becomes A``)."""
     from .mechanisms import default_state
 
     for rule in model.rules:
-        before: dict[str, list[set[str]]] = {}
-        for cp in rule.reactant_pattern.complex_patterns:
-            for mp in cp.monomer_patterns if cp is not None else ():
-                before.setdefault(mp.monomer.name, []).append(set(mp.site_conditions))
-        seen: dict[str, int] = {}
+        sides = (rule.reactant_pattern, rule.product_pattern)
+        written: list[dict[str, list[dict]]] = [{}, {}]
+        for side, out in zip(sides, written):
+            for cp in side.complex_patterns:
+                for mp in cp.monomer_patterns if cp is not None else ():
+                    out.setdefault(mp.monomer.name, []).append(mp.site_conditions)
 
-        def full(mp: pysb.MonomerPattern) -> pysb.MonomerPattern:
-            n = seen[mp.monomer.name] = seen.get(mp.monomer.name, -1) + 1
-            sites = before.get(mp.monomer.name, [])
-            if n >= len(sites) or not sites[n] - set(mp.site_conditions):
-                return mp
-            return mp.monomer(**(default_state(mp.monomer) | mp.site_conditions))
+        def full(mp: pysb.MonomerPattern, theirs: dict, product: bool) -> pysb.MonomerPattern:
+            if product:
+                return mp.monomer(**(default_state(mp.monomer) | mp.site_conditions)) \
+                    if set(theirs) - set(mp.site_conditions) else mp
+            start = default_state(mp.monomer)
+            other = {site: next(x for x in [start.get(site), *mp.monomer.site_states[site]]
+                                if x is not None and x != state)
+                     for site, value in theirs.items() if site not in mp.site_conditions
+                     and isinstance(state := _split(value)[0], str)
+                     and len(mp.monomer.site_states.get(site, ())) > 1}
+            return mp.monomer(**(mp.site_conditions | other)) if other else mp
 
-        rule.product_pattern = pysb.ReactionPattern([
-            None if cp is None else pysb.ComplexPattern(
-                [full(mp) for mp in cp.monomer_patterns], cp.compartment)
-            for cp in rule.product_pattern.complex_patterns])
+        for at, (side, theirs) in enumerate(zip(sides, written[::-1])):
+            seen: dict[str, int] = {}
+
+            def paired(mp: pysb.MonomerPattern) -> pysb.MonomerPattern:
+                n = seen[mp.monomer.name] = seen.get(mp.monomer.name, -1) + 1
+                mine = theirs.get(mp.monomer.name, [])
+                return full(mp, mine[n], bool(at)) if n < len(mine) else mp
+
+            completed = pysb.ReactionPattern([
+                None if cp is None else pysb.ComplexPattern(
+                    [paired(mp) for mp in cp.monomer_patterns], cp.compartment)
+                for cp in side.complex_patterns])
+            if at:
+                rule.product_pattern = completed
+            else:
+                rule.reactant_pattern = completed
+                written[0] = {}
+                for cp in completed.complex_patterns:
+                    for mp in cp.monomer_patterns if cp is not None else ():
+                        written[0].setdefault(mp.monomer.name, []).append(mp.site_conditions)
+
+
+def _expand(model: pysb.Model, binding: str) -> None:
+    """Expand ``model`` into reactions, a complex holding one of each molecule, two of one that
+    binds its own kind or binds such a one (a dimer of liganded receptors): INDRA's default binds a
+    complex of three pairwise, which polymerises without end, and of four into every graph of its
+    bonds. A rule nothing it takes is formed for (two kinases phosphorylating each other) is given
+    what it takes, as the rows outside the chain or a seed would, until each rule fires."""
+    pairs = {m.name for m in model.monomers if m.name.lower() in m.sites}
+    caps = _Caps({m.name: 1 + (m.name in pairs or any(p.lower() in m.sites for p in pairs))
+                  for m in model.monomers})
+    agg = max(2, sum(caps.values()))
+    seeded = [ic.pattern for ic in model.initials]
+    while True:
+        try:
+            generate_equations(model, max_agg=agg, max_stoich=caps)
+        except Exception as exc:  # BioNetGen fails as a bare Exception
+            if "no reactions were found" not in str(exc):
+                said = next((line.strip() for line in str(exc).splitlines()
+                             if "ERROR" in line), str(exc).strip().splitlines()[-1])
+                raise MechanismError(
+                    f"binding {binding!r}: BioNetGen cannot expand its rows, each built alone as "
+                    f"mass action does, so no path through them can be traced ({said}): write "
+                    "each molecule a row changes in the states it finds and leaves it in, or bind "
+                    "the rows apart"
+                ) from None
+        fired = {name for rx in model.reactions for name in rx["rule"]}
+        grown = False
+        for cp in (cp for rule in model.rules if rule.name not in fired
+                   for cp in rule.reactant_pattern.complex_patterns if cp is not None):
+            species = _concrete(model, cp, set())
+            if species is None or any(species.is_equivalent_to(s) for s in seeded):
+                continue
+            if not grown:
+                model.reset_equations()
+            grown = True
+            seeded.append(species)
+            amount = pysb.Parameter(f"seed_{len(seeded)}", 1.0, _export=False)
+            model.add_component(amount)
+            model.add_initial(pysb.Initial(species, amount, _export=False))
+        if not grown:
+            return
+
+
+class _Caps(dict):
+    """Each monomer's most molecules in one complex, as BioNetGen's ``max_stoich`` reads it."""
+
+    def __str__(self) -> str:
+        return "{" + ",".join(f"{name}=>{n}" for name, n in self.items()) + "}"
 
 
 def _matchable(cp: pysb.ComplexPattern) -> pysb.ComplexPattern:
@@ -263,11 +422,12 @@ def _concrete(model: pysb.Model, cp: pysb.ComplexPattern, made: set[tuple]
               ) -> pysb.ComplexPattern | None:
     """``cp`` as one species, writing the states and bonds no rule makes (``made``), the rest as it
     starts. A bond to any partner joins the molecule of ``cp`` INDRA names the site after, or, for
-    a lone molecule, a new one in its start state (``EGFR{!EGFR}`` a dimer). ``None`` where it
+    a lone molecule, a new one in its start state (``EGFR{!EGFR}`` a dimer, ``RAF{!KSR, !RAS}``). ``None`` where it
     writes nothing no rule makes, or is no one complex so written."""
     from .mechanisms import default_state
 
     mps = list(cp.monomer_patterns)
+    lone = len(mps) == 1
     states = [default_state(mp.monomer) for mp in mps]
     new, loose, numbers = False, [], count(100)
     for i, mp in enumerate(mps):
@@ -289,7 +449,7 @@ def _concrete(model: pysb.Model, cp: pysb.ComplexPattern, made: set[tuple]
         if (j := _named([mp.monomer for mp in mps], states, i, site)) is not None:
             _bind(states[i], site, bond := next(numbers))
             _bind(states[j], back, bond)
-        elif len(mps) == 1:
+        elif lone:
             partner = next((m for m in model.monomers if m.name.lower() == site
                             and back in m.sites), None)
             if partner is None:

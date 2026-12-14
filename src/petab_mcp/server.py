@@ -323,7 +323,7 @@ class MechanismDef(BaseModel):
         "action. Each input a joint rate implies is recorded as the kind the row's net rate shows "
         "for every value of its names (sympy, within the parameters' bounds): inhibited where it "
         "never rises, activated where it never falls, else modulated; one it does not change with "
-        "is refused, and one moving against the chain's sign too."
+        "is refused, and one moving the way no path of the rows does too."
     )
     parameters: list[str] = Field(
         default_factory=list,
@@ -1506,7 +1506,8 @@ def _make_changes_statements_doc(bound: bool = True, held: dict[str, Any] | None
         "slows it); any other row feeding what the last takes composes into its reaction (`A -> "
         "B` and `B -> C` into `A -> C`), and nothing else may need the form it folds away. Each "
         "input is recorded as the kind the rate shows within its parameters' bounds, again "
-        "whenever a row or a bound changes, and one moving against the chain's sign is refused; "
+        "whenever a row or a bound changes, and one moving the way no path of the rows does is "
+        "refused; "
         "a `scheme` folds the rows it writes no step for. "
         + (
             "The species the observables read are bound by the problem's entity map: name agents "
