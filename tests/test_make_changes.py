@@ -2745,8 +2745,9 @@ def test_a_scheme_that_reverses_its_chain_is_refused(tmp_path):
         },
     )
     assert out["applied"] is False and out["error_cause"] == "malformed_mechanism"
-    assert ("row 'conv': folding `x` into its rate implies `inhibited by C`, but its rate never "
-            "falls as C rises") in out["error"]
+    assert ("row 'conv': the rows folded into its rate (`x`) support only `inhibited by C`: every "
+            "path from C's row to this row's outcome lowers it, but its rate never falls as C "
+            "rises") in out["error"]
 
 
 def test_a_regulator_enters_through_a_row_of_its_own(tmp_path):
@@ -2781,12 +2782,12 @@ def test_a_regulator_enters_through_a_row_of_its_own(tmp_path):
     assert "x: C inhibits A\nconv: A becomes B\nbinding x+conv: inhibited; inhibited by C" in rows
 
 
-#: C phosphorylating E at one site and dephosphorylating it at another, E then phosphorylating
-#: A: folded into one rate (`r1+r2+r3`), the chain implies `modulated by C`, an input only its
-#: rate signs. `_ALSO_MODULATED` is a second such chain, through F.
-_MODULATED = ["r1: C phosphorylates E at S1", "r2: C dephosphorylates E at S2",
+#: C phosphorylating E and dephosphorylating it again, E then phosphorylating A: folded into one
+#: rate (`r1+r2+r3`), C makes the catalyst and takes it away, so the chain implies `modulated by
+#: C`, an input only its rate signs. `_ALSO_MODULATED` is a second such chain, through F.
+_MODULATED = ["r1: C phosphorylates E at S1", "r2: C dephosphorylates E at S1",
               "r3: E phosphorylates A at S3"]
-_ALSO_MODULATED = ["s1: C phosphorylates F at S1", "s2: C dephosphorylates F at S2",
+_ALSO_MODULATED = ["s1: C phosphorylates F at S1", "s2: C dephosphorylates F at S1",
                    "s3: F phosphorylates B at S3"]
 
 
@@ -2835,13 +2836,13 @@ def test_the_result_names_the_rows_whose_rate_signs_an_input(tmp_path):
          "mechanisms": [_modulated("k/(1 + enz_0/K)", "k", "K")]},
     )
     assert out["applied"] is True, out.get("error")
-    signed = [m["message"] for m in out["messages"] if "into its rate implies" in m["message"]]
+    signed = [m["message"] for m in out["messages"] if "` give `" in m["message"]]
     assert len(signed) == 1, signed
     assert signed[0].startswith(
-        "`r3`: folding `r1`, `r2` into its rate implies `modulated by C`, and its rate never rises "
-        "as C rises, so it reads as `inhibited by C`; `s3`: folding `s1`, `s2` into its rate "
-        "implies `modulated by C`, and its rate never rises as C rises, so it reads as `inhibited "
-        "by C`. Check that each mechanism does what you meant; if not, rewrite its rate."
+        "`r3`: the paths through `r1`, `r2` give `modulated by C`, and its rate never rises "
+        "as C rises, so it reads as `inhibited by C`; `s3`: the paths through `s1`, `s2` give "
+        "`modulated by C`, and its rate never rises as C rises, so it reads as `inhibited by C`. "
+        "Check that each mechanism does what you meant; if not, rewrite its rate."
     )
 
 
@@ -2862,7 +2863,7 @@ def test_a_bound_edit_signs_a_rows_regulators_again(tmp_path):
         {"parameter_id": "r1_r2_r3_a", "lower_bound": -1.0, "upper_bound": -0.01, "scale": "lin"}]})
     assert out["applied"] is True, out.get("error")
     assert _emission(tmp_path, 1)["derived"] == {"modulated_by_0": "inhibited_by"}
-    said = ("`r3`: folding `r1`, `r2` into its rate implies `modulated by C`, and its rate never "
+    said = ("`r3`: the paths through `r1`, `r2` give `modulated by C`, and its rate never "
             "rises as C rises")
     assert any(m["message"].startswith(said) for m in out["messages"])
     # In the edit's own event too, where the audit trail reads it.
@@ -2882,9 +2883,9 @@ def test_an_edit_reports_only_the_rows_it_touches(tmp_path):
     assert out["applied"] is True, out.get("error")
 
     def said(out):
-        return [m["message"] for m in out["messages"] if "into its rate implies" in m["message"]]
+        return [m["message"] for m in out["messages"] if "` give `" in m["message"]]
 
-    assert said(out)[0].startswith("`r3`: folding `r1`, `r2` into its rate implies")
+    assert said(out)[0].startswith("`r3`: the paths through `r1`, `r2` give")
     out = _call(mcp, "make_changes", {"justification": "y", "statement_edits": [
         {"op": "add_row", "row": "back: B becomes A", "binding": "mass_action"}]})
     assert out["applied"] is True, out.get("error")
@@ -2895,7 +2896,7 @@ def test_an_edit_reports_only_the_rows_it_touches(tmp_path):
         {"op": "rebind", "prefix": "s1+s2+s3", "binding": "fold"}]}))
     assert out["applied"] is True, out.get("error")
     (message,) = said(out)
-    assert message.startswith("`s3`: folding `s1`, `s2` into its rate implies")
+    assert message.startswith("`s3`: the paths through `s1`, `s2` give")
 
 
 @pytest.mark.parametrize(
@@ -3418,13 +3419,13 @@ def test_the_ops_that_tie_two_minted_initial_values_commit(tmp_path):
 
 
 def test_a_chain_reports_what_its_rate_implies_when_a_folded_row_changes(tmp_path):
-    """C phosphorylating E at one site and dephosphorylating it at another drives `E
-    phosphorylates A` both ways, "modulated by C", a reactant of its folded rate read as
-    activated; rewriting the folded rows alone, the last row as it was, reports the new input."""
+    """C phosphorylating E and dephosphorylating it again drives `E phosphorylates A` both ways,
+    "modulated by C", a reactant of its folded rate read as activated; rewriting the folded rows
+    alone, the last row as it was, reports the new input."""
     mcp = _statements_server(tmp_path)
     out = _call(mcp, "make_changes", {
         "justification": "x",
-        "statements": ["r1: C phosphorylates E at S1", "r2: C dephosphorylates E at S2",
+        "statements": ["r1: C phosphorylates E at S1", "r2: C dephosphorylates E at S1",
                        "r3: E phosphorylates A at S3"],
         "bindings": {"r1+r2+r3": "fold"},
         "mechanisms": [{"statement_type": "Phosphorylation+Dephosphorylation+Phosphorylation",
@@ -3432,16 +3433,16 @@ def test_a_chain_reports_what_its_rate_implies_when_a_folded_row_changes(tmp_pat
     })
     assert out["applied"] is True, out.get("error")
     said = " ".join(m["message"] for m in out["messages"])
-    assert ("`r3`: folding `r1`, `r2` into its rate implies `modulated by C`, and its rate never "
+    assert ("`r3`: the paths through `r1`, `r2` give `modulated by C`, and its rate never "
             "falls as C rises, so it reads as `activated by C`") in said
     out = _call(mcp, "make_changes", {
         "justification": "x",
         "statement_edits": [{"op": "replace_row", "row": "r1: D phosphorylates E at S1"},
-                            {"op": "replace_row", "row": "r2: D dephosphorylates E at S2"}],
+                            {"op": "replace_row", "row": "r2: D dephosphorylates E at S1"}],
     })
     assert out["applied"] is True, out.get("error")
     said = " ".join(m["message"] for m in out["messages"])
-    assert "implies `modulated by D`, and its rate never falls as D rises" in said
+    assert "give `modulated by D`, and its rate never falls as D rises" in said
 
 
 def test_a_chain_folded_into_a_rate_keeps_its_signs(tmp_path):
@@ -3463,8 +3464,9 @@ def test_a_chain_folded_into_a_rate_keeps_its_signs(tmp_path):
     for rate, binding in (("k*subj_0", "fold"), ("k", "fold k=k_on")):
         out = make(rate, "k", binding=binding)
         assert out["applied"] is False and out["error_cause"] == "malformed_mechanism"
-        assert ("row 'r2': folding `r1` into its rate implies `inhibited by S`, but its rate "
-                "never falls as S rises") in out["error"]
+        assert ("row 'r2': the rows folded into its rate (`r1`) support only `inhibited by S`: "
+                "every path from S's row to this row's outcome lowers it, but its rate never falls "
+                "as S rises") in out["error"]
     out = make("k/(1 + subj_0/K)", "k", "K")
     assert out["applied"] is True, out.get("error")
     assert "Row `r2` names no state of E" not in " ".join(m["message"] for m in out["messages"])

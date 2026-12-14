@@ -567,8 +567,9 @@ _PP_MEK = Agent("MEK", mods=[ModCondition("phosphorylation", "S", "218"),
          {"activated_by": ["RAF"]}, ("activated_by_0",)),
         ((_RAF_MEK, _RAF_MEK_222, Phosphorylation(_PP_MEK, _ERK, "T", "185")),
          "kcat*enz_0", "ERK(T185='u') >> ERK(T185='p')", {"activated_by": ["RAF"]}, ()),
-        # ...and where its two ways disagree, it claims no direction.
-        ((_RAF_MEK, Dephosphorylation(_RAF, _MEK, "S", "222"), _MEK_ERK),
+        # ...and where its two ways disagree, making the catalyst and taking it away, it claims
+        # no direction.
+        ((_RAF_MEK, Dephosphorylation(_RAF, _MEK, "S", "218"), _MEK_ERK),
          "kcat*enz_0", "ERK(T185='u') >> ERK(T185='p')", {"modulated_by": ["RAF"]}, ()),
         # RAF, the input, is what the end changes: read, it takes part, no regulator of it.
         ((_RAF_MEK, Phosphorylation(_MEK, _RAF, "S", "338")),
@@ -715,23 +716,21 @@ def test_a_step_given_back_by_the_last_stays_a_catalyst_of_the_composite():
         ("enz_0() >> enz_0() @ kcat", (_RAF_MEK, _MEK_ERK), {},
          r"binding 'r1\+r2': Phosphorylation\+Phosphorylation under 'joint' builds "
          r"`RAF\(\) >> RAF\(\)`, which changes nothing"),
-        # D0 inhibiting A makes the inactive A the last row takes: read by its sign, it would
-        # drive it the other way.
-        (None, (Inhibition(Agent("D0"), _A, "kinase"),
-                Conversion(None, [Agent("A", activity=ActivityCondition("kinase", False))],
-                           [_B])),
-         {"rate": "kcat/(1 + subj_0)"},
-         r"row 'r1' lowers what A drives, but row 'r2' takes `A\{kinase:off\}`, the form 'r1' "
-         r"makes, so the step feeds it the other way"),
         # A binding into what the last row takes composes into no rate...
-        (None, (Complex([_A, _B]), Conversion(None, [_A], [_C])), {"rate": "kcat"},
+        (None, (Complex([_A, _B]),
+                Conversion(None, [Agent("A", bound_conditions=[BoundCondition(_B, False)])],
+                           [_C])), {"rate": "kcat"},
          r"row 'r1' binds .* which a rate composes no binding into"),
-        # ...nor a step into a binding, or into a row taking a bound form.
+        # ...nor a step into a binding.
         (None, (Conversion(None, [_A], [_B]), Complex([_B, _C])), {"rate": "kcat"},
          r"compose into a reaction that takes or makes a complex"),
+        # A binding the last row's molecule need not be free of, or a step making what a row takes
+        # only bound to a partner nothing binds, drives nothing.
+        (None, (Complex([_A, _B]), Conversion(None, [_A], [_C])), {"rate": "kcat"},
+         r"no path leads from \['r1'\]"),
         (None, (Conversion(None, [_A], [_B]),
                 DecreaseAmount(None, Agent("B", bound_conditions=[BoundCondition(_C)]))),
-         {"rate": "kcat"}, r"compose into a reaction that takes or makes a complex"),
+         {"rate": "kcat"}, r"no path leads from \['r1'\]"),
         # Which of two A a step feeds is no rate's to guess.
         (None, (Conversion(None, [Agent("X")], [_A]), Conversion(None, [_A, _A], [_C])),
          {"rate": "kcat"}, r"row 'r1' makes `A`, which the chain's last steps take twice"),

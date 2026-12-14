@@ -1569,11 +1569,10 @@ def _statements_base(session, rebuilt: bool) -> dict | None:
 
 
 def refuse_reversed_chains(record: dict) -> None:
-    """Refuse a row whose rate moves against a regulator the rows folded into it imply
-    (:attr:`mechanisms.Emission.implied`), or whose reactions move against its chain on the
-    version's bounds (:func:`regulation.refuse_against_chain`): that sign is the folded rows'
-    statements', which the rate law keeps. A direction the rate cannot show stays ``modulated
-    by``."""
+    """Refuse a row whose rate moves the way no path of the rows folded into it does
+    (:attr:`mechanisms.Emission.implied`, :func:`influence.signs`), or whose reactions move against
+    its chain on the version's bounds (:func:`regulation.refuse_against_chain`). A direction the
+    rate cannot show stays ``modulated by``."""
     from . import regulation
     from .statements import REGULATORS
 
@@ -1600,10 +1599,12 @@ def refuse_reversed_chains(record: dict) -> None:
                 agent = emission["implied"][kind][int(i)]["name"]
                 r = role(emission, agent)
                 raise MechanismError(
-                    f"row {row['prefix']!r}: folding `{'`, `'.join(emission['folded'])}` into its "
-                    f"rate implies `{REGULATORS[kind]} {agent}`, but its rate never "
-                    f"{'falls' if kind == 'inhibited_by' else 'rises'} as {agent} rises. A "
-                    "chain's signs hold in the rate law it folds into: rewrite the rate "
+                    f"row {row['prefix']!r}: the rows folded into its rate (`"
+                    f"{'`, `'.join(emission['folded'])}`) support only `{REGULATORS[kind]} "
+                    f"{agent}`: every path from {agent}'s row to this row's outcome "
+                    f"{'lowers' if kind == 'inhibited_by' else 'raises'} it, but its rate never "
+                    f"{'falls' if kind == 'inhibited_by' else 'rises'} as {agent} rises. "
+                    "Rewrite the rate "
                     + (f"so it falls as the input rises (`k/(1 + {r}/K)`, in a scheme "
                        f"`amount({r})`); a reactant raises it"
                        if kind == "inhibited_by" else
@@ -1671,7 +1672,7 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
             and bound_before.get(JOIN.join(joint)) == bound.get(JOIN.join(joint))
         )
         was = (old.get("emission") or {}).get("derived") or {} if same else {}
-        how = f"folding `{'`, `'.join(emission.get('folded') or ())}` into its rate implies"
+        how = f"the paths through `{'`, `'.join(emission.get('folded') or ())}` give"
         unshown += [m for m in unshown_of(row) if not (same and m in unshown_of(old))]
         if not same:
             for name, steps in (rate.get("consumes") or {}).items():

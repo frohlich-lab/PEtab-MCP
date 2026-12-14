@@ -43,13 +43,8 @@ Principles to hold onto when extending this package.
   partners they are written bound or not bound to. What drives a reaction without taking part in it
   is a row of its own, joined: one binding over rows that link up (`bindings={"s+r1": ...}`) folds
   them into one rate law of the row joined last. A row that changes an activity (an activation, an
-  inhibition, a GEF, a GAP) is read as an input of that reaction, its state left off, and signed as
-  INDRA signs it along the chain ("sorafenib inhibits RAF" before "RAF phosphorylates MEK":
-  inhibited by sorafenib), whether it acts on the reaction's enzyme or on what the reaction takes;
-  on the state the reaction turns, up where it moves it the way the reaction turns it, down where
-  against ("cetuximab inhibits EGFR" before "EGF activates EGFR": inhibited by cetuximab), an
-  activity of another type (a GAP's GTP) being another site, which the reaction takes;
-  any other row is a step of the reaction it feeds: "RAF phosphorylates MEK" and "MEK
+  inhibition, a GEF, a GAP) is read as an input of that reaction, its state left off, whether it
+  acts on the reaction's enzyme or on what the reaction takes; any other row is a step of the reaction it feeds: "RAF phosphorylates MEK" and "MEK
   phosphorylates ERK" coarse-grain into ERK's phosphorylation, MEK folded away, read in the rate or
   not at all, RAF in the rate or a reactant; "A becomes B" and "B becomes C" into A becoming C; two
   phosphorylations of one molecule, or their removal, into one step. A form a chain folds away is
@@ -58,11 +53,19 @@ Principles to hold onto when extending this package.
   followed, so nothing else may make, take away, seed or read it as a species, nor change the
   states the last row writes on it, which must then be the ones it starts in (its activity, turned
   by a control row, may still be modelled elsewhere). A binding's partner (the ligand) read
-  in the rate is an input too, as is what a row with no subject converts on. A row feeds another
-  only on the reaction's way, composing into it or making the next catalyst, and only with what it
-  makes, as it makes it; two kinases of one site, or a kinase after its phosphatase, act side by
-  side. A claim the maths would drop is
-  refused: a folded row whose effect nothing in the rate carries, a row that changes nothing, a row
+  in the rate is an input too, as is what a row with no subject converts on. Each input's sign is
+  the one the rate shows, and the rows must hold a path of that sign (`influence.signs`): each
+  row is built alone by mass action, each later row acting on what an earlier one turns as turned,
+  and BioNetGen expands them; as in Kappa's influence map, a path runs from a reaction to each
+  pattern a rule takes, up where it leaves more molecules matching it and down where fewer, and
+  from a pattern to its rule's reactions (up), from the input's row to the last row's reactions or
+  what they make. One path of a sign supports it, as INDRA's model checker holds a statement:
+  "sorafenib inhibits RAF" before "RAF phosphorylates MEK" supports inhibited only; a phosphatase
+  beside its kinase, two kinases of one site, or an activator and an inhibitor of one target
+  support both, J's sign recorded; and a row with no path to the last (a drug binding a target the
+  next row takes bound or free alike) is refused. A row feeds another only on the reaction's way,
+  composing into it or making the next catalyst, and only with what it makes, as it makes it. A
+  claim the maths would drop is refused: a folded row whose effect nothing in the rate carries, a row that changes nothing, a row
   driven by what a composed step makes, a driver in a form the reaction does not have, a rate
   reading a form folded away or one nothing forms, an input the reaction takes whose read does not
   move the rate or moves it against its sign, one molecule entering twice, a row feeding back through the
@@ -79,9 +82,8 @@ Principles to hold onto when extending this package.
   reversal refused and a sign that cannot be shown said. Each input is recorded as the kind the reaction's rate
   shows for every value of its names within their bounds: inhibited where it never rises with it,
   activated where it never falls, modulated where neither can be shown, or where the reaction has
-  no one net rate; a rate shown to move against
-  the chain's sign is refused, since a reactant raises the rate and an input that lowers it is read
-  in it. That rate is the row's net rate as the model builds it, read off the reactions its rules
+  no one net rate; a rate shown to move a way no path of the rows does is refused, since a
+  reactant raises the rate and an input that lowers it is read in it. That rate is the row's net rate as the model builds it, read off the reactions its rules
   make in the whole model's expansion: the row's own agents, the states other rows give them and its
   bindings, its intermediates steady and its products absent, since where a step sits decides which
   way its own rate moves the reaction. A direction counts where sympy proves it and the rate, read
