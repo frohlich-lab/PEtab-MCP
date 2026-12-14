@@ -1583,9 +1583,9 @@ def refuse_reversed_chains(record: dict) -> None:
         """The role the joint rate reads ``agent`` by: its folded row's, by that row's place."""
         joint = emission.get("joint") or []
         for at, prefix in enumerate(joint[:-1]):
-            for found, name in (emissions.get(prefix, {}).get("roles") or {}).items():
-                if name == agent:
-                    return f"{found}_{at}"
+            for found, names in (emissions.get(prefix, {}).get("roles") or {}).items():
+                if agent in (held := names.split(",")):  # a list role by member: members_0_1
+                    return f"{found}_{held.index(agent)}_{at}" if len(held) > 1 else f"{found}_{at}"
         return "subj_0"
 
     for row in record.get("rows", []):

@@ -52,22 +52,27 @@ Principles to hold onto when extending this package.
   away, but the enzyme it acts on leaves the rule, and read nowhere its amount is no longer
   followed, so nothing else may make, take away, seed or read it as a species, nor change the
   states the last row writes on it, which must then be the ones it starts in (its activity, turned
-  by a control row, may still be modelled elsewhere). A binding's partner (the ligand) read
-  in the rate is an input too, as is what a row with no subject converts on. Each input's sign is
+  by a control row, may still be modelled elsewhere). A binding's partner read in the rate is an
+  input too (a ligand of the enzyme, or IkB holding back the NF-kB the last row moves), as is what a row with no subject converts on. Each input's sign is
   the one the rate shows, and the rows must hold a path of that sign (`influence.signs`): each
-  row is built alone by mass action, each later row acting on a molecule as the rows nearest before
-  it that turn it leave it, and BioNetGen expands them, a complex holding one of each molecule (two
+  row is built alone by mass action, in whatever order the rows are written: a row's subject (INDRA's
+  active position, an enzyme or a controller) and what the last row takes read a molecule as the
+  other rows but the last turn it, and a control row's object is read in the activity it turns (as
+  the rows making it agree, where a row takes their product; a site turned both ways, modified; not
+  from a row it drives unless that row is farther from the last, nor a form another row degrades),
+  and BioNetGen expands them, a complex holding one of each molecule (two
   of one binding its own kind); as in Kappa's influence map, a path runs from a reaction to each
   pattern a rule takes, up where it leaves more molecules matching it and down where fewer, and
   from a pattern to its rule's reactions (up), from the input's row (a binding's member, from the
   reactions binding it) to the last row's reactions or what they make, through each row once (a
   binding and a larger complex of it coming apart are one row). One path of a sign supports it, as INDRA's model checker holds a statement:
-  "sorafenib inhibits RAF" before "RAF phosphorylates MEK" supports inhibited only; a phosphatase
+  "sorafenib inhibits RAF" with "RAF phosphorylates MEK" supports inhibited only; a phosphatase
   beside its kinase, two kinases of one site, or an activator and an inhibitor of one target
   support both, J's sign recorded; and a row with no path to the last (a drug binding a target the
   next row takes bound or free alike) is refused. A row feeds another only on the reaction's way,
   composing into it or making the next catalyst, and only with what it makes, as it makes it. A
-  claim the maths would drop is refused: a folded row whose effect nothing in the rate carries, a row that changes nothing, a row
+  claim the maths would drop is refused: a folded row whose effect nothing in the rate carries, a
+  folded step taking a form no row forms and nothing seeds (alone it never fires), a row that changes nothing, a row
   driven by what a composed step makes, a driver in a form the reaction does not have, a rate
   reading a form folded away or one nothing forms, an input the reaction takes whose read does not
   move the rate or moves it against its sign, one molecule entering twice or in two roles, a catalyst a row takes and gives back alike

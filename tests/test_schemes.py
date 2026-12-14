@@ -711,17 +711,17 @@ def test_a_step_given_back_by_the_last_stays_a_catalyst_of_the_composite():
          r"binding 'r1\+r2': a rate re-rates the reaction of the row it joins last .* \['r1'\]"),
         # Rows that share no agent are two networks, not one chain.
         (None, (_RAF_MEK, Phosphorylation(Agent("X"), Agent("Y"), "S", "1")), {"rate": "kcat"},
-         r"binding 'r1\+r2': \['r2'\] share no agent with row 'r1'"),
+         r"binding 'r1\+r2': \['r1'\] share no agent with row 'r2'"),
         # A rule that changes nothing is the binding's, not its first row's.
         ("enz_0() >> enz_0() @ kcat", (_RAF_MEK, _MEK_ERK), {},
          r"binding 'r1\+r2': Phosphorylation\+Phosphorylation under 'joint' builds "
          r"`RAF\(\) >> RAF\(\)`, which changes nothing"),
-        # A binding into what the last row takes composes into no rate...
+        # A binding holding back what the last row takes, read nowhere...
         (None, (Complex([_A, _B]),
                 Conversion(None, [Agent("A", bound_conditions=[BoundCondition(_B, False)])],
                            [_C])), {"rate": "kcat"},
-         r"row 'r1' binds `A`, which the chain's last row takes, and a rate composes no binding"),
-        # ...nor a step into a binding.
+         r"row 'r1' folds into the rate of row 'r2' with nothing carrying .*`members_1_0`"),
+        # ...and a step into a binding.
         (None, (Conversion(None, [_A], [_B]), Complex([_B, _C])), {"rate": "kcat"},
          r"compose into a reaction that takes or makes a complex"),
         # A binding the last row's molecule need not be free of, or a step making what a row takes

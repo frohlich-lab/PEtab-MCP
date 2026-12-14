@@ -1496,6 +1496,11 @@ def _unseen(model, emission, stmt, reaction, policy, prefix, stated, s: str) -> 
             "takes only the free enzyme; bound to a reactant it does not, since that rate holds the "
             f"free reactant at its amount. {rewrite}"
         )
+    if not steps:  # read where nothing moves with it: `k*(1 + a*I)` at a=0
+        return (
+            f"row {prefix!r}: {policy!r} reads `{_said(s, stated)}`, and the net rate of its "
+            f"reaction, its products absent, does not change with it on any step. {rewrite}"
+        )
     shown_steps = " and ".join(f"`{_side(before)} >> {_side(after)}`" for before, after, _ in steps)
     if _product_needed(model, emission, reaction, species):
         return (

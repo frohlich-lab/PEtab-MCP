@@ -66,13 +66,21 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
                       if keys.index(k) != i), None):
         raise MechanismError(
             f"binding {binding!r}: rows {twins[0]!r} and {twins[1]!r} are one statement once the "
-            "rows before them turn what they act on, as the chain reads them: merge the two "
+            "other rows turn what they act on, as the chain reads them: merge the two "
             "rows, or bind one apart"
         )
-    built = []
+    built, named = [], {}
     for i, s in enumerate(over):
-        policy = next((p for p in (MASS_ACTION, INDRA_DEFAULT, BASAL) if (type(s).__name__, p)
-                       in REGISTRY and _rules_alone(s, p, REGISTRY)), None)
+        alone = {p: rules for p in (MASS_ACTION, INDRA_DEFAULT, BASAL)
+                 if (type(s).__name__, p) in REGISTRY and (rules := _rules_alone(s, p, REGISTRY, rows[i]))}
+        policy = next((p for p, rules in alone.items() if not set(rules) & set(named)), None)
+        if policy is None and alone:
+            twin = named[next(r for rules in alone.values() for r in rules if r in named)]
+            raise MechanismError(
+                f"binding {binding!r}: rows {twin!r} and {rows[i]!r} build an INDRA rule of one "
+                "name, which INDRA names by its agents' tags but not their `-` (`B{-pS10}` as "
+                "`B{pS10}`), so no path through both can be traced: bind one of them apart"
+            )
         if policy is None:
             made = (f" (`{s.subj.name} increases {s.obj_to[0].name}`)" if isinstance(s, Conversion)
                     and s.subj and not s.obj_from and len(s.obj_to) == 1 else "")
@@ -82,6 +90,7 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
                 f"statement they build{made}, or bind it apart"
             )
         built.append((s, policy, rows[i]))
+        named |= dict.fromkeys(alone[policy], rows[i])
     model, emissions = assemble(built)
     _complete(model)
     _seed(model)
@@ -105,12 +114,13 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
             if cp is not None and repr(cp) not in map(repr, last.reactant_pattern.complex_patterns)}
     patterns |= {key: _matchable(cp) for cp in last.product_pattern.complex_patterns
                  if cp is not None and (key := repr(_matchable(cp))) in made}
-    known: dict[tuple[str, int], bool] = {}
+    known: dict[tuple[str, int], int] = {}
 
     def matches(key: str):
-        def of(species: int) -> bool:
+        def of(species: int) -> int:  # how often: a dimer holds two of its monomer's form
             if (key, species) not in known:
-                known[key, species] = match_complex_pattern(patterns[key], model.species[species])
+                known[key, species] = match_complex_pattern(
+                    patterns[key], model.species[species], count=True)
             return known[key, species]
         return of
 
@@ -157,56 +167,68 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
 
 
 def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
-    """``over`` read as a chain: each row acting on a molecule the rows before it act on takes it
-    as they leave it (:func:`_reaching`), as a composed or folded step reads it (MEK of RAF -> MEK
-    -> ERK phosphorylated), a control row's object in the activity it turns, as INDRA's
-    ``MechLinker`` requires active forms. Not a state the row writes, or turns itself (EGF
-    activating the EGFR cetuximab inhibits, a phosphatase after its kinase), nor on a molecule it
-    makes new (``X increases M``)."""
-    from .mechanisms import _facets, _turns
+    """``over`` read as a chain, in whatever order its rows but the last come. A row's subject
+    (INDRA's active position: an enzyme, a controller), and what the last row takes, read a
+    molecule in the states the other rows but the last turn it to (MEK of RAF -> MEK -> ERK
+    phosphorylated; T185's phosphorylation under Y187's); any row a control row's object in the
+    activity it turns, as INDRA's ``MechLinker`` requires active forms. Not from a row it drives
+    (:func:`mechanisms._links`) but the last, unless that row is farther from the last
+    (:func:`mechanisms._far`: a loop feeds the way to the last row), nor a form another row
+    degrades; rows turning one state both ways give its modified or active form, two activities
+    none. A row writing a molecule in a state it
+    does not start in reads what the rows making it so make, as far as they agree (FOXO in the
+    nucleus as ``FOXO{-pT24}`` moved it there). Never a state the row writes or turns itself, a
+    molecule it makes new (``X increases M``), nor a row turning the molecule itself but the last."""
+    from .constraints import _subject
+    from .mechanisms import _CONTROL, _facets, _far, _links, _turns
     from .statements import taken_and_made
 
-    for j, later in enumerate(over):
-        turns = _turns(later)
-        taken, given = taken_and_made(later)
+    end = len(over) - 1
+    links = {(i, j): _links(over[i], over[j]) for i in range(end) for j in range(end + 1) if i != j}
+    far = _far(links, end)
+    turns = [_turns(s) for s in over]
+    made = [[(m.name, _facets(m)) for m, e in taken_and_made(s)[1] if e > 0] for s in over]
+    drained = {(t.name, key, value) for s in over if not any(
+        e > 0 for _, e in taken_and_made(s)[1]) for t in taken_and_made(s)[0]
+        for key, value in _facets(t).items()}
+    writes = []
+    for j, row in enumerate(over):
+        taken, given = taken_and_made(row)
         new = [m for m, e in given if e > 0 and all(t.name != m.name for t in taken)]
-        for name in {a.name for a in later.real_agent_list()}:
-            own, reach = turns.get(name, {}), _reaching(over[:j], name)
-            for agent in later.real_agent_list():
-                if agent.name != name or any(agent is m for m in new):
+        subject = _subject(row)
+        for agent in row.real_agent_list():
+            name, stated = agent.name, _facets(agent)
+            own = turns[j].get(name, {})
+            if any(agent is m for m in new) or j != end and own:
+                continue
+            others = [i for i in range(end) if i != j and (
+                j == end or not links[(j, i)] or far[i] > far[j])]
+            values: dict[tuple, object] = {}
+            for key, value in stated.items():
+                if value is False:
+                    continue  # the state it starts in, made by no row alone
+                if forms := [f for i in others for n, f in made[i] if n == name
+                             and f.get(key) == value]:
+                    values |= {k: v for k, v in forms[0].items() if all(f.get(k) == v for f in forms)}
+            fed = set(values)
+            for i in others:
+                control = isinstance(over[i], _CONTROL)
+                if not (control or j == end or agent is subject):
                     continue
-                for key, value in reach.items():
-                    # One activity a molecule holds: `K{kinase:off}` is not K's `activity`.
-                    if key not in own and key not in _facets(agent) and not (
-                            key[0] == "activity" and agent.activity is not None):
-                        _write(agent, key, value)
+                for key, value in turns[i].get(name, {}).items():
+                    value = True if control else value
+                    if key in fed or (name, key, value) in drained:
+                        continue
+                    values[key] = True if True in (values.get(key), value) else (
+                        value if values.get(key, value) == value else None)
+            # One activity a molecule holds: `K{kinase:off}` is not K's `activity`.
+            if agent.activity is not None or len({k for k in values if k[0] == "activity"}) > 1:
+                values = {k: v for k, v in values.items() if k[0] != "activity"}
+            writes += [(agent, key, value) for key, value in values.items()
+                       if value is not None and key not in own and key not in stated]
+    for agent, key, value in writes:
+        _write(agent, key, value)
     return over
-
-
-def _reaching(before: tuple[Statement, ...], name: str) -> dict[tuple, object]:
-    """The states molecule ``name`` reaches the row after ``before`` in: as the rows nearest before
-    it turning it leave it, back through the rows that take it and give it on (a binding, turning
-    nothing, passes it), up to one that makes it new; none past a row that takes it and gives none
-    on (a degradation)."""
-    from .mechanisms import _CONTROL, _facets, _turns
-    from .statements import taken_and_made
-
-    out: dict[tuple, object] = {}
-    for stmt in reversed(before):
-        taken, given = taken_and_made(stmt)
-        made = [m for m, e in given if e > 0 and m.name == name]
-        took = any(t.name == name for t in taken)
-        if not made:
-            if took:
-                break
-            continue
-        if turned := _turns(stmt).get(name):
-            for key, value in ({key: True for key in turned} if isinstance(stmt, _CONTROL)
-                               else _facets(made[0])).items():
-                out.setdefault(key, value)
-        if not took:
-            break
-    return out
 
 
 def _write(agent, key: tuple, value) -> None:
