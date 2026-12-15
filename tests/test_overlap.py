@@ -84,8 +84,33 @@ def test_a_molecule_made_new_reaches_but_drives_no_way_taking_it_away_again():
 
 
 def test_partners_are_the_bonds_the_patterns_state():
-    rule = pysb.Rule("bind", K(x=None) + X(k=None) >> K(x=1) % X(k=1), k, _export=False)
-    assert partners([rule]) == {("K", "x"): {("X", "k")}, ("X", "k"): {("K", "x")}}
+    model = pysb.Model(_export=False)
+    for component in (K, X, k):
+        model.add_component(component)
+    # Named after each other where no rule bonds them, as where a seed holds the complex.
+    assert partners(model) == {("K", "x"): {("X", "k")}, ("X", "k"): {("K", "x")}}
+    Y = pysb.Monomer("Y", ["b"], _export=False)
+    model.add_component(Y)
+    model.add_component(pysb.Rule("bind", K(x=None) + Y(b=None) >> K(x=1) % Y(b=1), k,
+                                  _export=False))
+    assert partners(model) == {("K", "x"): {("Y", "b")}, ("Y", "b"): {("K", "x")},
+                               ("X", "k"): {("K", "x")}}
+
+
+def test_a_complex_given_back_changed_is_not_undone():
+    """`E + S -> ES`, then `ES -> E + S{pS1}`: the second is a step on, not the first's way back."""
+    S, ES = X, A
+    bind = _way("bind", K(x=None) + S(k=None) >> ES())
+    back = _way("back", ES() >> K(m=None, x=None) + S(k=None, S1="u"))
+    on = _way("on", ES() >> K(m=None, x=None) + S(k=None, S1="p"))
+    assert back.undoes(bind) and not on.undoes(bind)
+    made = [t for t in tokens(bind) if t.sign == 1]
+    assert any(drives(t, on) for t in made) and not any(drives(t, back) for t in made)
+
+
+def test_a_way_leaves_no_less_of_what_drives_it():
+    degrade = _way("degrade", M() >> None)
+    assert tokens(degrade) and not tokens(degrade, frozenset({(0, 0)}))
 
 
 def test_a_molecule_taken_away_drives_a_way_taking_it_otherwise_not_one_taking_it_alike():

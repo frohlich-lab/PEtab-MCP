@@ -1571,7 +1571,7 @@ def _statements_base(session, rebuilt: bool) -> dict | None:
 def refuse_reversed_chains(record: dict) -> None:
     """Refuse a row whose rate moves the way no path of the rows folded into it does
     (:attr:`mechanisms.Emission.implied`, :func:`influence.signs`), or whose reactions move against
-    its chain on the version's bounds (:func:`regulation.refuse_against_chain`). A direction the
+    its chain on the version's bounds (:func:`regulation.read_coefficients`). A direction the
     rate cannot show stays ``modulated by``."""
     from . import regulation
     from .statements import REGULATORS
@@ -1638,12 +1638,15 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
         return stated, text(((row.get("emission") or {}).get("implied") or {})[stated][int(position)])
 
     def unshown_of(row: dict) -> dict[str, None]:
-        """What ``row``'s chain readings whose sign cannot be shown say, each once."""
+        """What ``row``'s chain readings whose sign cannot be shown, or whose rate can go negative,
+        say, each once."""
         return dict.fromkeys(
-            f"`{row['prefix']}`: {reading['says']}, but {regulation.rate_of(reading)} cannot "
-            f"be shown to move one way as {reading['agent']} rises, so that is not checked"
+            f"`{row['prefix']}`: {reading['says']}, but {regulation.rate_of(reading)} "
+            + (f"cannot be shown to move one way as {reading['agent']} rises, so that is not "
+               "checked" if not reading.get("way") else
+               "can go negative, or pass a pole, for values of its names within their ranges")
             for reading in ((row.get("emission") or {}).get("rate") or {}).get("coefficients") or ()
-            if not reading.get("way"))
+            if not reading.get("way") or reading.get("ill_posed"))
 
     before = {row["prefix"]: row for row in (base or {}).get("rows", [])}
     now = {row["prefix"]: row for row in record.get("rows", [])}

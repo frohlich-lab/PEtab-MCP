@@ -127,7 +127,7 @@ class Emission:
     rate: dict = field(default_factory=dict)
     #: The implied regulators a joint scheme binds as molecules of its own (:func:`_fold_schemes`),
     #: or a chain's rate takes as reactants (:func:`_enter`), by position (``inhibited_by_0``):
-    #: held at their free amounts in the net rate (:func:`regulation.net_rate`).
+    #: ligands or enzymes of the net rate (:func:`regulation.net_rate`), not amounts it reads.
     regulator_molecules: tuple[str, ...] = ()
     #: The rows one joint binding builds with this one (:data:`statements.JOIN`), its own among
     #: them, all sharing its rules and parameters; empty for a row bound alone.
@@ -970,8 +970,11 @@ def written(
         present = {mp.monomer.name for cp in [*left, *right] for mp in cp.monomer_patterns}
         takes, makes = ((composed.takes, composed.makes) if composed is not None
                         else taken_and_made(stmt))
-        if composed is not None and (only := sorted(
-                read_names & {_n(a.name) for a, e in makes if e > 0} - {_n(a.name) for a in takes})):
+        # What the steps make for the rows after them, not the last row's own product.
+        between = {_n(a.name) for i in [*steps, len(chain) - 1]
+                   for a in taken_and_made(written_rows[i])[0]}
+        if composed is not None and (only := sorted(read_names & between & {
+                _n(a.name) for a, e in makes if e > 0} - {_n(a.name) for a in takes})):
             raise MechanismError(
                 f"binding {prefix!r}: its rate reads {only[0]}, which its steps compose away: the "
                 f"reaction makes {only[0]} and takes "
@@ -990,9 +993,8 @@ def written(
         _refuse_fed_back(prefix, [a for _, a, _ in drivers] + [
             x for s_ in chain[:-1] for x in _feeding(s_, chain)], takes, makes, own)
         # An input the reaction takes leaves a trace where its read moves the rate (its sign is
-        # read on the reactions, :func:`regulation.refuse_against_chain`).
-        moving = {_form(a) for _, a, _ in drivers if _n(a.name) in present and not (
-            own is not None and _form(own) == _form(a)) and (reads_a := sorted(
+        # read on the reactions, :func:`regulation.read_coefficients`).
+        moving = {_form(a) for _, a, _ in drivers if _n(a.name) in present and (reads_a := sorted(
                 s.name for s in value.free_symbols
                 if s.name in agents and _form(agents[s.name]) == _form(a)))
             and _direction(*_as_one(value, reads_a)) != 0}
@@ -1022,13 +1024,8 @@ def written(
         # Each input of a folded row (:func:`_inputs`) is read or enters; one the reaction has, read
         # where its read moves the rate.
         live = {_form(a) for given in stated.values() for a in given} | read_by
-        def mine(c: Agent) -> bool:
-            """Whether ``c`` is the last row's own catalyst as the chain reads it (its folded
-            states stripped, :func:`_as_read`): read as that alone, it carries nothing."""
-            return (w := _subject(chain[-1])) is not None and _form(c) == _form(w) and any(
-                (s := _subject(x)) is not None and _form(s) == _form(c) for x in chain[:-1])
-
-        _refuse_drains(prefix, written_rows, rows, set(range(len(chain) - 1)) - steps, present,
+        mine = partial(_own_catalyst, chain)
+        _refuse_drains(prefix, written_rows, rows, set(range(len(chain) - 1)) - steps,
                        _net(takes, makes))
         for k, x in _inputs(written_rows, chain, set(range(len(chain) - 1)) - steps, rows):
             inside = x is not None and _n(x.name) in present
@@ -1049,9 +1046,10 @@ def written(
                        f"(`{role(x)}`), or bind the row apart")
                 )
         _refuse_two_roles(prefix, written_rows, chain, rows, set(range(len(chain) - 1)) - steps)
-        # What a folded step uses up, read, keeps the amount the rate follows.
-        forms = [f for f in forms
-                 if not (f.get("amount") and _n(Agent._from_json(f["agent"]).name) in read_names)]
+        # What a folded step uses up, read, keeps the amount the rate follows: one no other row
+        # may make, its loss folded away.
+        forms = [{**f, "read": True} if f.get("amount") and _n(
+            Agent._from_json(f["agent"]).name) in read_names else f for f in forms]
         # What folded rows change that the rule neither holds nor reads (MEK of RAF -> MEK -> ERK
         # read nowhere, a GEF two hops up) is no longer followed: nothing else may make or take it
         # away, and the form the last row asks of it, which no rule asks for now, is its start one.
@@ -1347,6 +1345,8 @@ def _turns(stmt: Statement) -> dict[str, dict]:
     it to."""
     from .statements import taken_and_made
 
+    if isinstance(stmt, Complex):  # `P{pS1} binds P` makes neither the other's state
+        return {}
     taken, given = taken_and_made(stmt)
     return {a.name: {k: _facets(a).get(k) for k in keys} for a, e in given if e > 0
             for b in taken if b.name == a.name and (keys := _changed(b, a))}
@@ -1431,9 +1431,17 @@ def _far(links: dict, end: int) -> list[int]:
 
 
 def _causal(links: dict, end: int) -> list[int]:
-    """The rows of a chain the nearer to its last row the later (:func:`_far`)."""
+    """The rows of a chain the nearer to its last row the later (:func:`_far`), of two as near
+    the one feeding the other first."""
     far = _far(links, end)
-    return sorted(range(end + 1), key=lambda i: -far[i])
+
+    def behind(i: int, seen: frozenset[int]) -> int:
+        """How many rows as near the last ``i`` feeds one after another, not fed back."""
+        return max((1 + behind(j, seen | {j}) for j in range(end) if j not in seen
+                    and far[j] == far[i] and links[(i, j)] and not links[(j, i)]), default=0)
+
+    return sorted(range(end + 1), key=lambda i: (-far[i], -behind(i, frozenset({i})) if i != end
+                                                 else 0))
 
 
 def _after(links: dict, i: int) -> list[int]:
@@ -1580,7 +1588,7 @@ def _coarse_grained(
         )
     _refuse_one_molecule(over, rows)
     out = [_as_read(stmt, over[:-1]) for stmt in over]
-    composed, forms, steps = _compose(over, out, links, rows, model)
+    composed, forms, steps = _compose(over, out, links, rows, model, signs)
     if composed is not None and (c := _subject(over[-1])) is not None and not isinstance(
             over[-1], SelfModification) and any(t.name == c.name for t in composed.takes):
         raise MechanismError(
@@ -1595,19 +1603,46 @@ def _coarse_grained(
         if (c := _subject(stmt)) is not None:
             if not (i in steps and any(x.name == c.name for x in _changes(stmt))):  # its own
                 ways.setdefault(_form(c), (set(), c))[0].update(signs[i])
-        elif i != end and i not in steps and not isinstance(stmt, _CONTROL) and (
-                isinstance(stmt, Complex) or not fed(over, rows)[i]):
-            # No subject and composing nothing: what it binds, or, no row feeding it, what it
-            # converts on is the input (:func:`_inputs`).
-            for m in _converts_on(stmt, over):
+        elif i != end and i not in steps and not isinstance(stmt, _CONTROL):
+            # No subject and composing nothing: what it binds or converts on is the input
+            # (:func:`_inputs`).
+            for m in _converts_on(stmt, over, fed(over, rows)[i]):
                 if not (isinstance(stmt, Complex) and _target(over, i, m)):
                     ways.setdefault(_form(m), (set(), m))[0].update(
                         _input_signs(over, rows, i, m, signs))
+    for form, (found, x) in _fed_on(
+            over, tuple(out), set(range(end)) - steps, signs, composed).items():
+        ways.setdefault(form, (found, x))
     drivers = [
         (RECORDED[found.pop() if len(found) == 1 else None], c, _n(c.name) not in folded)
         for found, c in ways.values()
     ]
     return tuple(out), drivers, folded, composed, forms, steps, links
+
+
+def _fed_on(over: tuple[Statement, ...], read: tuple[Statement, ...], folded: set[int],
+            signs: tuple[frozenset[int], ...], composed: Composed | None = None
+            ) -> dict[tuple, tuple[set[int], Agent]]:
+    """What the rows of ``folded`` (positions) take of a chain ``over``, as ``read``
+    (:func:`_as_read`), that the last row's reaction (or ``composed``) does not change: no input to
+    be read (A of ``A -> B by U`` is absorbed), but signed, where the rate reads it, as the rows
+    taking it are (``signs``); what a binding acts on (:func:`_target`), as the rows it drives."""
+    from .constraints import _subject
+    from .statements import taken_and_made
+
+    takes, makes = taken_and_made(composed or read[-1])
+    has = {a.name for a in [*takes, *(x for x, _ in makes)]}
+    subjects = [getattr(_subject(s), "name", None) for s in read]
+    out: dict[tuple, tuple[set[int], Agent]] = {}
+    for j in (j for j in sorted(folded) if not isinstance(read[j], _CONTROL)):
+        for x in (x for x in taken_and_made(read[j])[0] if x.name not in has):
+            if not isinstance(read[j], Complex):
+                if x.name != subjects[-1]:
+                    out.setdefault(_form(x), (set(), x))[0].update(signs[j])
+            elif _target(over, j, x) and (by := [signs[h] for h, name in enumerate(subjects)
+                                                 if name == x.name]):
+                out.setdefault(_form(x), (set(), x))[0].update(*by)
+    return out
 
 
 def _input_signs(over: tuple[Statement, ...], rows: list[str], i: int, c: Agent,
@@ -1628,41 +1663,24 @@ def _input_signs(over: tuple[Statement, ...], rows: list[str], i: int, c: Agent,
     return set(found)
 
 
-def _link_way(over: tuple[Statement, ...], i: int, j: int, link: str) -> int | None:
-    """The way row ``i`` drives row ``j`` through ``link``, ``"takes"`` or ``"catalyst"``
-    (:func:`_links`): a binding feeds a partner ``j`` takes bound, uses up one it takes free (IkB
-    holding NF-kB from its import), and drives one written neither way no way (0); a step feeds
-    what ``j`` takes, and moves its catalyst by the form ``j`` writes it in, else as INDRA signs it
-    (:func:`_polarity`)."""
-    from .constraints import _subject
-    from .statements import taken_and_made
-
-    control, starts = isinstance(over[i], _CONTROL), _start_locations(over)
-    if isinstance(over[i], Complex):
-        return _way(over[i], taken_and_made(over[j])[0] if link == "takes" else [_subject(over[j])],
-                    starts)
-    return (1 if link == "takes" and not control
-            else (not control and _way(over[i], [_subject(over[j])], starts)) or _polarity(over[i]))
-
-
-def _converts_on(stmt: Statement, over: tuple[Statement, ...]) -> list[Agent]:
-    """What a row with no subject drives the chain ``over`` by, as it writes them, the subject a row
-    of ``over`` acts as apart: the members a binding binds (the ligand of ``EGF binds EGFR``, EGFR
-    acting on), else the agents it converts into something (the TF a move moves to act in the
+def _converts_on(stmt: Statement, over: tuple[Statement, ...], fed: frozenset[str]) -> list[Agent]:
+    """What a row with no subject drives the chain ``over`` by, as it writes them: the members a
+    binding binds, else the agents it converts into something (the TF a move moves to act in the
     nucleus, the X of ``X becomes K``; not the M of ``M is degraded``, which drives the chain only by
-    M's loss, nor an agent acting as it is, as written or as taken: ``M moves from cytoplasm`` takes
-    ``M{@cytoplasm}``)."""
+    M's loss, one other rows feed it (``fed``, :func:`influence.fed`), nor an agent acting as it
+    is, as written or as taken: ``M moves from cytoplasm`` takes ``M{@cytoplasm}``)."""
     from .constraints import _subject
     from .statements import taken_and_made
 
     subjects = [c for s in over if (c := _subject(s)) is not None]
     if isinstance(stmt, Complex):
-        return [m for m in stmt.members if all(m.name != c.name for c in subjects)]
+        return list(stmt.members)
     taken, made = taken_and_made(stmt)
     if not any(e > 0 for _, e in made):
         return []
-    return [a for a in named_agents(stmt) if any(t.name == a.name for t in taken) and all(
-        _form(x) != _form(c) for c in subjects for x in [a, *(t for t in taken if t.name == a.name)])]
+    return [a for a in named_agents(stmt) if any(t.name == a.name for t in taken) and _n(
+        a.name) not in fed and all(_form(x) != _form(c) for c in subjects
+                                   for x in [a, *(t for t in taken if t.name == a.name)])]
 
 
 def _inputs(written: tuple[Statement, ...], read: tuple[Statement, ...], folded: set[int],
@@ -1711,16 +1729,17 @@ def _inputs(written: tuple[Statement, ...], read: tuple[Statement, ...], folded:
     def carried(k: int, c: Agent) -> bool:
         """Whether ``c``, as row ``k`` writes it, is its own intermediate (see above)."""
         return any(k in makers(a, j) for j, s in enumerate(written) if j != k
-                   for a in causes(s) or [] if a.name == c.name) or isinstance(
+                   for a in named_agents(s) if a.name == c.name) or isinstance(
             written[k], Complex) and _target(written, k, c)
 
     def of(k: int, seen: frozenset[int]) -> list[Agent | None]:
         if (as_read := causes(read[k])) is not None:
             pairs = list(zip(causes(written[k]), as_read))
-        elif isinstance(read[k], _CONTROL) or fed_by[k]:
+        elif isinstance(read[k], _CONTROL):
             pairs = []
         else:
-            pairs = [(c, c) for c in _converts_on(read[k], written) or [None]]
+            pairs = [(c, c) for c in _converts_on(read[k], written, fed_by[k])] or (
+                [] if fed_by[k] else [(None, None)])
         out, absorbed = [], []
         for w, c in pairs:
             if w is not None and (by := makers(w, k)):
@@ -1729,22 +1748,56 @@ def _inputs(written: tuple[Statement, ...], read: tuple[Statement, ...], folded:
                 absorbed.append(c)
             else:
                 out.append(c)
-        return out or absorbed
+        return absorbed if len(absorbed) == len(pairs) else out
 
     return [(k, x) for k in sorted(folded) for x in of(k, frozenset({k}))]
+
+
+def _own_catalyst(read: tuple[Statement, ...], c: Agent) -> bool:
+    """Whether input ``c`` of a chain, as ``read`` (:func:`_as_read`), is a folded row's subject
+    and the last row's own catalyst, its folded states stripped: read as that alone, it carries
+    nothing."""
+    from .constraints import _subject
+
+    return all(any((s := _subject(x)) is not None and _form(s) == _form(c) for x in some)
+               for some in (read[-1:], read[:-1]))
+
+
+def _standing(over: tuple[Statement, ...], rows: list[str]) -> set[str]:
+    """The molecules standing for the last row's catalyst, folded away: the inputs of the rows
+    making it (RAF of RAF -> MEK -> ERK; none where no row of ``over`` makes it)."""
+    from .constraints import _subject
+
+    if (own := _subject(over[-1])) is None:
+        return set()
+    found = [c for _, c in _inputs(over, tuple(_as_read(s, over[:-1]) for s in over),
+                                   {len(over) - 1}, rows) if c is not None]
+    return {c.name for c in found if _form(c) != _form(own)}
+
+
+def _acted_on(over: tuple[Statement, ...]) -> set[str]:
+    """The molecules the rows of ``over`` but the last act on: the object of a control row, what a
+    row takes or makes, what a binding acts on (:func:`_target`)."""
+    return {_n(x.name) for k, s in enumerate(over[:-1]) for x in (
+        [_object(s)] if isinstance(s, _CONTROL) else
+        [m for m in s.members if _target(over, k, m)] if isinstance(s, Complex) else _changes(s))}
 
 
 def _target(over: tuple[Statement, ...], k: int, member: Agent) -> bool:
     """Whether another row of ``over`` reads ``member`` of row ``k``'s binding free of the rest of
     it (RAF of `sorafenib binds RAF`, read as ``RAF{~sorafenib}``): what the binding acts on, while
-    it has another member to act by (not S of `S binds S`)."""
+    it has another molecule to act by (not S of `S binds S`). Of two read free of each other, the
+    one the last row names."""
     def asked(m: Agent) -> bool:
         others = [x.name for x in over[k].members]
         others.remove(m.name)
         return any(not b.is_bound and b.agent.name in others for j, s in enumerate(over) if j != k
                    for a in named_agents(s) if a.name == m.name for b in a.bound_conditions)
 
-    return asked(member) and not all(asked(m) for m in over[k].members)
+    last = {a.name for a in over[-1].real_agent_list()}
+    return asked(member) and any(
+        not asked(m) or member.name in last and m.name not in last
+        for m in over[k].members if m.name != member.name)
 
 
 def _form(agent: Agent) -> tuple:
@@ -1879,10 +1932,16 @@ def _off_default(model: pysb.Model, agent: Agent, bonds: set[frozenset[str]]) ->
 
 def _made_new(model: pysb.Model, agent: Agent) -> dict[tuple, object]:
     """The states ``agent``, made new or seeded, is in (:func:`_facets`): as written, else at its
-    default location; unmodified and inactive, which no facet writes."""
+    default location; unmodified and inactive, which no facet writes. Its location as the model
+    names it (`plasma_membrane`, :func:`_modelled`)."""
     name = _n(agent.name)
     loc = default_state(model.monomers[name]).get("loc") if name in model.monomers.keys() else None
-    return {**({("location",): loc} if loc else {}), **_facets(agent)}
+    return {**({("location",): loc} if loc else {}), **_modelled(agent)}
+
+
+def _modelled(agent: Agent) -> dict[tuple, object]:
+    """:func:`_facets`, the location as the model names it."""
+    return {k: _n(v) if k == ("location",) else v for k, v in _facets(agent).items()}
 
 
 def _forming(stmt: Statement) -> set[tuple]:
@@ -1917,8 +1976,9 @@ def _wanted(stmt: Statement, model: pysb.Model) -> list[tuple[Agent, set[tuple]]
     for x in [*taken_and_made(stmt)[0], *([_object(stmt)] if control else []),
               *([c] if (c := _subject(stmt)) is not None else [])]:
         start = _made_new(model, Agent(x.name))
+        here = _modelled(x)
         keys = {(x.name, k, v) for k, v in _facets(x).items() if k not in own
-                and v != start.get(k, False if k[0] in ("mod", "activity") else None)}
+                and here[k] != start.get(k, False if k[0] in ("mod", "activity") else None)}
         keys |= {(x.name, ("bond", bc.agent.name), True) for bc in x.bound_conditions
                  if bc.is_bound}
         if keys:
@@ -1929,20 +1989,21 @@ def _wanted(stmt: Statement, model: pysb.Model) -> list[tuple[Agent, set[tuple]]
 def _needs(over: tuple[Statement, ...], i: int, rows: list[str], model: pysb.Model) -> list[dict]:
     """What row ``i`` of a chain, folded, takes in a state it does not start in, or bound to a
     partner (:func:`_wanted`), that no other row forms (:func:`_forming`)
-    (:attr:`Emission.folded_forms`): unless formed or seeded it would never fire, which folded no
-    rule shows. Rows forming what each other take, which nothing starts, are
+    (:attr:`Emission.folded_forms`), each state and bond on its own, as rows of their own may
+    make them (AKT{pT308, pS473} by two kinases): unless formed or seeded it would never fire,
+    which folded no rule shows. Rows forming what each other take, which nothing starts, are
     :func:`refuse_unfolded`'s."""
     forming = set().union(*(_forming(s) for j, s in enumerate(over) if j != i))
-    out, said = [], set()
-    for x, keys in _wanted(over[i], model):
-        keys = {key for key in keys if key not in forming}
-        if keys and (form := (x.name, frozenset(keys))) not in said:
-            said.add(form)
-            agent = _with_facets(Agent(x.name), x, {k for _, k, _ in keys if k[0] != "bond"})
-            agent.bound_conditions = deepcopy([bc for bc in x.bound_conditions if bc.is_bound and (
-                x.name, ("bond", bc.agent.name), True) in keys])
-            out.append({"agent": agent.to_json(), "any": False, "need": rows[i]})
-    return out
+    wanted = {key: x for x, keys in _wanted(over[i], model) for key in sorted(keys, key=repr)
+              if key not in forming}
+    return [{"agent": _in_state(x, key).to_json(), "any": False, "need": rows[i]}
+            for key, x in wanted.items()]
+
+
+def _in_state(x: Agent, key: tuple) -> Agent:
+    """``x`` in the one state, or bound to the one partner, ``key`` (:func:`_forming`) names."""
+    return Agent(x.name, bound_conditions=[BoundCondition(Agent(key[1][1]))]) if key[1][
+        0] == "bond" else _with_facets(Agent(x.name), x, {key[1]})
 
 
 def _unstarted(over: tuple[Statement, ...], met, model: pysb.Model
@@ -1950,35 +2011,32 @@ def _unstarted(over: tuple[Statement, ...], met, model: pysb.Model
     """A row of a chain ``over`` that never fires: what it takes or is driven by (:func:`_wanted`)
     formed only by rows that never fire in turn (rows feeding each other's catalysts), not ``met``
     (a seed, a rule outside) either: the row, that form, and the rows forming it. A form no row
-    forms is :func:`_needs`'s, or read in the rate."""
+    forms is :func:`_needs`'s."""
     forming = [_forming(s) for s in over]
     wants = [[(x, key) for x, keys in _wanted(s, model) for key in keys] for s in over]
 
     def formers(key: tuple, j: int) -> list[int]:
         return [h for h in range(len(over)) if h != j and key in forming[h]]
 
-    def agent(x: Agent, key: tuple) -> Agent:  # ``x`` in that state, or bound to that partner
-        return Agent(x.name, bound_conditions=[BoundCondition(Agent(key[1][1]))]) if key[1][
-            0] == "bond" else _with_facets(Agent(x.name), x, {key[1]})
-
     def fed(j: int, x: Agent, key: tuple, fires: set[int]) -> bool:
-        return not (by := formers(key, j)) or bool(set(by) & fires) or met(agent(x, key))
+        return not (by := formers(key, j)) or bool(set(by) & fires) or met(_in_state(x, key))
 
     fires: set[int] = set()
     while grew := {j for j in set(range(len(over))) - fires
                    if all(fed(j, x, key, fires) for x, key in wants[j])}:
         fires |= grew
-    return next(((j, agent(x, key), formers(key, j)) for j in range(len(over) - 1)
+    return next(((j, _in_state(x, key), formers(key, j)) for j in range(len(over) - 1)
                  if j not in fires for x, key in wants[j] if not fed(j, x, key, fires)), None)
 
 
 def _compose(
     over: tuple[Statement, ...], out: tuple[Statement, ...], links: dict, rows: list[str],
-    model: pysb.Model,
+    model: pysb.Model, signs: tuple[frozenset[int], ...],
 ) -> tuple[Composed | None, list[dict], set[int]]:
     """The one reaction the last statement composes into with the conversions feeding what it
     takes (``A -> B`` and ``B -> C`` into ``A -> C``; T185 then Y187 into one double
-    phosphorylation), ``None`` where none feeds it; the forms folded away
+    phosphorylation), ``None`` where none feeds it, as one driving it only down (``signs``: LATS1's
+    phosphorylation of the YAP1 14-3-3 keeps from moving) does not; the forms folded away
     (:attr:`Emission.folded_forms`); and the rows composed. Refused: a row feeding the reaction
     twice, two rows making what it takes once, a complex, and steps that undo each other."""
     from .constraints import _subject
@@ -2025,7 +2083,8 @@ def _compose(
                 f"binding {key!r}: row {rows[i]!r} binds `{said(bound[0])}`, which the chain's last "
                 "row takes, and a rate composes no binding: bind the row apart"
             )
-        into = [] if isinstance(over[i], Complex) else [
+        into = [] if isinstance(over[i], Complex) or (
+                signs[i] == {-1} and not _undoes(over[end], over[i])) else [
             a for a in made if feeds and any(x.name == a.name for x in takes)]
         if twice := [a.name for a in made if feeds and not into and a.name in fed
                      and not names]:
@@ -2067,16 +2126,17 @@ def _compose(
             )
         before = next((x for x in taken if x.name == after.name), None)
         if before is None:
-            if again := next((t for t in taken for x in passed
+            driver = [c] if (c := _subject(over[i])) is not None else []
+            if again := next((t for t in [*taken, *driver] for x in passed
                               if t.name == x.name and _compatible(t, x, set())), None):
                 raise MechanismError(
-                    f"binding {key!r}: row {rows[i]!r} takes `{said(again)}`, which the steps after "
-                    f"it make again on the way to row {rows[-1]!r}: they go round a loop, which "
+                    f"binding {key!r}: row {rows[i]!r} needs `{said(again)}`, which the steps "
+                    f"after it make again on the way to row {rows[-1]!r}: they go round a loop, which "
                     "composes to nothing a rate carries: bind the rows apart"
                 )
             passed.append(takes[k])
             new = made_new(after)
-            if unmade := {f: v for f, v in _facets(takes[k]).items()
+            if unmade := {f: v for f, v in _modelled(takes[k]).items()
                           if new.get(f, False if f[0] in ("mod", "activity") else None) != v}:
                 raise MechanismError(
                     f"binding {key!r}: row {rows[i]!r} makes `{said(after)}`, but the chain's last "
@@ -2158,31 +2218,30 @@ def _in_complex(agent: Agent) -> list[str]:
 
 
 def _net(takes: list[Agent], makes: list[tuple[Agent, int]]) -> dict[str, int]:
-    """A reaction's net change by name: 1 for a molecule it makes, -1 for one it takes away; one it
-    only changes is in neither."""
-    took, gave = {_n(a.name) for a in takes}, {}
-    for a, e in makes:  # a complex made: each molecule in it
-        for name in _in_complex(a) if e > 0 else [a.name]:
-            gave[_n(name)] = gave.get(_n(name), 0) + e
-    return {n: 1 if e > 0 else -1 for n, e in gave.items() if e and not (e > 0 and n in took)} | {
-        n: -1 for n in took - gave.keys()}
+    """A reaction's net change by name, every molecule of a complex in it: how many it makes, or,
+    negative, takes away; one it only changes is not in it."""
+    net = Counter(_n(name) for a, e in makes if e > 0 for name in _in_complex(a))
+    net.subtract(_n(name) for a in takes for name in _in_complex(a))
+    return {n: e for n, e in net.items() if e}
 
 
-def _refuse_drains(key: str, over, rows: list[str], folded, has: set[str],
-                   change: dict[str, int]) -> None:
-    """Refused: a folded row taking away a molecule the reaction ``has`` (net ``change``), not as
-    the reaction does (a second source): folded, the molecule would no longer be lost, and nothing
+def _refuse_drains(key: str, over, rows: list[str], folded, change: dict[str, int]) -> None:
+    """Refused: a row of ``folded`` (positions) taking away a molecule the other rows' reaction
+    (net ``change``) takes, makes or goes through, unless it changes what the reaction has as the
+    reaction does (a second source): folded, the molecule would no longer be lost so, and nothing
     in the rate stands for its loss (`S{-pS1} is degraded` beside `K phosphorylates S`)."""
     from .statements import taken_and_made
 
+    has = {_n(name) for i, s in enumerate(over) if i not in folded
+           for takes, makes in [taken_and_made(s)]
+           for a in [*takes, *(x for x, _ in makes)] for name in _in_complex(a)}
     for j in sorted(folded):
-        net = _net(*taken_and_made(over[j]))
-        if (lost := sorted(n for n, e in net.items() if e < 0 and n in has)) and not (
-                net.items() <= change.items()):
+        net = {n: e for n, e in _net(*taken_and_made(over[j])).items() if n in has}
+        if (lost := sorted(n for n, e in net.items() if e < 0)) and net != change:
             raise MechanismError(
                 f"binding {key!r}: row {rows[j]!r} takes {lost[0]} away, which the reaction of row "
-                f"{rows[-1]!r} still has: folded, {lost[0]} would no longer be lost, and nothing "
-                "in the rate stands for its loss. Bind the row apart"
+                f"{rows[-1]!r} has, but not as that reaction does: folded, {lost[0]} would no "
+                "longer be lost so, and nothing in the rate stands for its loss. Bind the row apart"
             )
 
 
@@ -2274,7 +2333,7 @@ def _fresh(model: pysb.Model, x: Agent, form: dict) -> bool:
     bound = {_n(bc.agent.name) for bc in x.bound_conditions if bc.is_bound}
     return _n(x.name) == _n(agent.name) and (form["any"] or all(
         have.get(k, False if k[0] in ("mod", "activity") else None if k[0] == "mut" else v) == v
-        for k, v in _facets(agent).items()) and all(
+        for k, v in _modelled(agent).items()) and all(
         _n(bc.agent.name) in bound for bc in agent.bound_conditions if bc.is_bound))
 
 
@@ -2287,7 +2346,8 @@ def refuse_unfolded(
     form any more. A form counts as made where something makes, or takes and changes, the agent in
     states the form may be in, and as read only where a pattern writes every state of it. A
     molecule folded out and read nowhere (``amount``) counts where anything makes, takes or seeds
-    it. Another binding is read as it is built."""
+    it; one read that a folded row takes away (``read``), where anything makes it. Another binding
+    is read as it is built."""
     from .constraints import _subject
     from .notation import agent_text
     from .statements import taken_and_made
@@ -2358,22 +2418,19 @@ def refuse_unfolded(
     built: list[tuple[Statement | Composed, list[Agent], str, tuple[str, ...], set[str]]] = []
     for (stmt, _, prefix, *_), emission in zip(rows, emissions):
         joint = emission.joint or (prefix,)
-        end = ends.get(joint[-1], emission)
         if prefix != joint[-1]:
-            if not end.reaction and prefix not in end.folded:  # a scheme's step
-                built.append((stmt, named_agents(stmt), prefix, joint, set()))
             continue
         c, changes = _subject(stmt), {_n(x.name) for x in _changes(stmt)}
-        out = {_n(c.name)} & {_n(x.name) for p in end.folded for x in _changes(stmts[p])} - (
+        out = {_n(c.name)} & {_n(x.name) for p in emission.folded for x in _changes(stmts[p])} - (
             changes) if c is not None else set()
         # A composite reads what it keeps of the last row: its catalysts; a chain, its inputs and
         # what it folds out unread, which it takes as present.
-        named = [x for x in named_agents(stmt) if not (end.reaction and _n(x.name) in changes)
+        named = [x for x in named_agents(stmt) if not (emission.reaction and _n(x.name) in changes)
                  and _n(x.name) not in out]
-        named += [Agent._from_json(a) for given in end.implied.values() for a in given]
-        named += [Agent._from_json(f["agent"]) for f in end.folded_forms if f.get("amount")]
-        built.append((Composed.from_json(end.reaction) if end.reaction else stmt, named, prefix,
-                      joint, out))
+        named += [Agent._from_json(a) for given in emission.implied.values() for a in given]
+        named += [Agent._from_json(f["agent"]) for f in emission.folded_forms if f.get("amount")]
+        built.append((Composed.from_json(emission.reaction) if emission.reaction else stmt, named,
+                      prefix, joint, out))
     for emission in emissions:
         for form in emission.folded_forms:
             if form.get("need"):
@@ -2390,13 +2447,14 @@ def refuse_unfolded(
                 continue
             rows_ = []
             for reaction, named, prefix, joint, out in built:
-                if prefix in emission.joint:
+                if prefix in emission.joint or form.get("read"):  # read: what a rule makes alone
                     continue
                 taken, given = taken_and_made(reaction)
                 taken = [x for x in taken if _n(x.name) not in out]
                 given = [(a, e) for a, e in given if _n(a.name) not in out]
                 if form.get("amount"):  # a binding changes each member's free amount alike
-                    hit = amount(taken, given, form) or isinstance(reaction, Complex) and any(
+                    hit = amount(taken, given, form) or isinstance(
+                        reaction, Complex) and any(
                         _n(m.name) == _n(Agent._from_json(form["agent"]).name)
                         for m in reaction.members) or not form["any"] and any(
                         touches(x, form, True) for x in [*taken, *(a for a, _ in given)])
@@ -2409,7 +2467,7 @@ def refuse_unfolded(
                 label = f"row {prefix!r}" if len(joint) == 1 else f"binding {JOIN.join(joint)!r}"
                 if hit and label not in rows_:
                     rows_.append(label)
-            if form.get("amount"):  # another binding's folded rows, as written
+            if form.get("amount") and not form.get("read"):  # folded elsewhere, as written
                 for (reaction, _, prefix, *_), other in zip(rows, emissions):
                     joint = other.joint
                     if not joint or set(joint) & set(emission.joint) or prefix not in ends[
@@ -2428,9 +2486,12 @@ def refuse_unfolded(
                 label = f"row {joint[0]!r}" if len(joint) == 1 else f"binding {JOIN.join(joint)!r}"
                 if label not in rows_ and not set(joint) & set(emission.joint) and any(
                         _makes(model, model.rules[r], Agent._from_json(form["agent"]), e)
-                        for r in other.rules if r in model.rules.keys() for e in (1, -1)):
+                        for r in other.rules if r in model.rules.keys()
+                        for e in ((1,) if form.get("read") else (1, -1))):
                     rows_.append(label)
-            if form.get("amount"):
+            if form.get("read"):
+                seeds = species = []
+            elif form.get("amount"):
                 name = _n(Agent._from_json(form["agent"]).name)
                 seeds = [n for n, x in made.items() if any(_n(y.name) == name for y in sides(x))]
                 species = [n for n, x in read.items() if _n(x.name) == name]
@@ -2466,6 +2527,13 @@ def refuse_unfolded(
                     "the rows forming what they need in a binding of their own"]
                    if rows_ else []) + (
                 ["seed or read what the reaction takes or makes"] if seeds or species else [])
+            if form.get("read"):
+                raise MechanismError(
+                    f"binding {key!r} folds a row taking {agent} away into a rate that reads it, so "
+                    f"{agent} is no longer lost, but {', '.join(rows_)} "
+                    f"{'make' if len(rows_) > 1 else 'makes'} it: it would only build up. Join "
+                    "those rows into the binding, or bind the row taking it away apart"
+                )
             if form.get("amount"):
                 raise MechanismError(
                     f"binding {key!r} folds `{agent}` out of its reaction, read nowhere, so the "
@@ -2547,20 +2615,6 @@ def _enter(rule: pysb.Rule, entering) -> None:
                            *(as_complex_pattern(e()) for e in entering)])
     rule.reactant_pattern, rule.product_pattern = lhs, rhs
     rule.rule_expression = RuleExpression(lhs, rhs, False)
-
-
-def _polarity(stmt: Statement) -> int | None:
-    """Which way ``stmt``'s subject moves what it changes, as INDRA signs it: up for an
-    activation, an increase, a modification it adds (a phosphorylation activates), a conversion or
-    move making what it makes, down for their inverses; ``None`` for a binding."""
-    if isinstance(stmt, RegulateActivity):
-        return 1 if stmt.is_activation else -1
-    if isinstance(stmt, (AddModification, SelfModification, IncreaseAmount, Gef, Conversion,
-                         PopulationTransition, Translocation)):
-        return 1
-    if isinstance(stmt, (RemoveModification, DecreaseAmount, Gap)):
-        return -1
-    return None
 
 
 def _as_read(stmt: Statement, made) -> Statement:
@@ -2840,6 +2894,7 @@ def _fold_schemes(
                     "the row the chain ends in last, or bind the row apart"
                 )
         last_names = {a.name for a in named_agents(over[-1])}
+        standing = _standing(over, list(key))
 
         def around(j: int) -> set[str]:
             """The molecules row ``j`` names and those of the rows it drives."""
@@ -2886,9 +2941,12 @@ def _fold_schemes(
         def holds(c: Agent, j: int) -> bool:
             """Whether the rules hold ``c`` as a molecule that carries its row: what the reaction
             takes only bound in a complex no rule making its claim takes (a substrate sequestering
-            its enzyme); else bound to what row ``j`` acts on, or, but for a control row's subject,
-            a catalyst of the reaction."""
-            return bool(bonds(c, j) - runs_on) if c.name in taken_last else bonded(c, j) or not (
+            its enzyme); else bound to what row ``j`` acts on, standing for the enzyme in a rule
+            making the claim (:func:`_standing`), or, but for a control row's subject, a catalyst
+            of the reaction."""
+            return bool(bonds(c, j) - runs_on) if c.name in taken_last else bonded(c, j) or (
+                c.name in standing and any(_n(c.name) in _molecules(rule.reactant_pattern)
+                                           for rule in last)) or not (
                 isinstance(over[j], _CONTROL)) and c.name not in last_names and any(
                 alone(rule, _n(c.name)) for rule in last)
 
@@ -2901,25 +2959,20 @@ def _fold_schemes(
         taking |= {a.name for a, _ in last_made}
         # Each input of a folded row (:func:`_inputs`) is read or held in a rule; one the reaction
         # takes, read where its read moves a rate, or bound where the reaction cannot run.
-        def stepped(c: Agent | None) -> bool:  # the last row's catalyst, in a form it may be
-            return c is not None and (x := _subject(over[end])) is not None and (
-                x.name == c.name and _compatible(x, c, set()))
+        as_read = tuple(_as_read(s, over[:-1]) for s in over)
 
         def carries(c: Agent, j: int) -> bool:
-            if c.name in taken_last:
-                return bool(names := reads(c)) and any(
-                    _direction(*_as_one(_inlined(rule.rate_forward), names)) != 0 for rule in last
-                ) or holds(c, j)
-            return bool(reads(c)) or holds(c, j)
+            return bool(names := reads(c)) and any(
+                _direction(*_as_one(_inlined(way), names)) != 0 for rule in rules
+                for way in (rule.rate_forward, rule.rate_reverse) if way is not None
+            ) or holds(c, j)
 
-        takes, makes = taken_and_made(over[-1])
-        _refuse_drains(JOIN.join(key), over, list(key), set(folded), {
-            _n(name) for a in [*takes, *(x for x, _ in makes)] for name in _in_complex(a)},
-            _net(takes, makes))
-        _refuse_two_roles(JOIN.join(key), over, [_as_read(s, over[:-1]) for s in over], list(key),
-                     folded)
-        for j, c in _inputs(over, tuple(_as_read(s, over[:-1]) for s in over), folded, list(key)):
-            if c is not None and not stepped(c) and carries(c, j):
+        _refuse_drains(JOIN.join(key), over, list(key), set(folded),
+                       _net(*taken_and_made(over[-1])))
+        _refuse_two_roles(JOIN.join(key), over, as_read, list(key), folded)
+        for j, c in _inputs(over, as_read, folded, list(key)):
+            mine = c is not None and _own_catalyst(as_read, c)
+            if c is not None and not mine and carries(c, j):
                 continue
             own = c is not None and getattr(_subject(over[j]), "name", None) == c.name
             taken = c is not None and c.name in taken_last
@@ -2930,7 +2983,7 @@ def _fold_schemes(
                    "scheme reads nothing it takes: bind the row apart" if c is None else
                    f"but {'its subject' if own else 'its input'} {c.name} is that row's "
                    "catalyst, so its reads cannot be told from the catalyst's: bind the row apart"
-                   if stepped(c) else
+                   if mine else
                    (f"its subject {c.name} " + ("taking part in it" if taken else "an input of it")
                     if own else f"its input {c.name}" + (" taking part in it" if taken else ""))
                    + f", but the scheme reads {c.name} nowhere"
@@ -2944,8 +2997,8 @@ def _fold_schemes(
         ways: dict[tuple, tuple[set[int | None], Agent, int]] = {}
         for j in folded:
             inputs = [c] if (c := _subject(over[j])) is not None else [] if isinstance(
-                over[j], _CONTROL) or not isinstance(over[j], Complex) and fed(over, list(key))[
-                j] else _converts_on(_as_read(over[j], over[:-1]), over)
+                over[j], _CONTROL) else _converts_on(
+                _as_read(over[j], over[:-1]), over, fed(over, list(key))[j])
             for c in inputs:
                 if isinstance(over[j], Complex) and _target(over, j, c):
                     continue
@@ -2956,12 +3009,20 @@ def _fold_schemes(
                         _subject(over[end])):
                     ways.setdefault(_form(c), (set(), c, j))[0].update(
                         _input_signs(over, list(key), j, c, signs))
+        # What the rows feed on, and the last row's catalyst folded out of every rule (MEK of
+        # RAF -> MEK -> ERK), signed where read, as in a rate.
+        read_only = _fed_on(over, as_read, set(folded), signs)
+        if (c := _subject(as_read[end])) is not None and _n(c.name) not in names:
+            read_only[_form(c)] = (set(signs[end]), c)
+        for form, (found, c) in read_only.items():
+            if form not in ways and reads(c):
+                ways[form] = (found, c, end)
         amounts, molecules = dict(emission.amounts), []
         stated: dict[str, list[tuple[Agent, list[str], bool]]] = {}
-        claimed: set[str] = set()  # each amount read as one input
+        once: set[str] = set()  # each amount read as one input
         for found, c, j in ways.values():
-            read = [name for name in reads(c) if name not in claimed]
-            claimed |= set(read)
+            read = [name for name in reads(c) if name not in once]
+            once |= set(read)
             if read or holds(c, j):
                 stated.setdefault(RECORDED[found.pop() if len(found) == 1 else None], []).append(
                     (c, read, not read))
@@ -2987,11 +3048,14 @@ def _fold_schemes(
                     f"its input {mp.monomer.name} that no row names, an effect no row claims: read "
                     "the input as its row writes it, or write a row for that form"
                 )
-        # What a folded row makes for a later row is formed nowhere (not what a row undoing another
-        # puts back, which links to none).
+        # What a folded row makes is formed nowhere, as in a rate (not what a row undoing another
+        # puts back, which links to none, nor a complex made of what a row takes or acts as free:
+        # RAF a drug holds, which the rules may form).
+        starts = _start_locations(over)
         made_by = [(j, after) for j in folded if not isinstance(over[j], _CONTROL)
-                   and any(links[(j, m)] and _link_way(over, j, m, "takes" if "takes" in links[
-                       (j, m)] else "catalyst") == 1 for m in _after(links, j))
+                   and any(how and (not isinstance(over[j], Complex) or _way(
+                       over[j], taken_and_made(over[m])[0] if "takes" in how else [_subject(over[m])],
+                       starts) == 1) for m in _after(links, j) for how in [links[(j, m)]])
                    for after, effect in taken_and_made(over[j])[1] if effect > 0]
         forms = [{"agent": after.to_json(),
                   "any": not any(x.name == after.name for x in taken_and_made(over[j])[0])}

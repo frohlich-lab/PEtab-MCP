@@ -433,7 +433,8 @@ class Composed:
 _REACTIONS: dict[type, Callable[[Statement], tuple[list[Agent], list[tuple[Agent, int]]]]] = {
     IncreaseAmount: lambda s: ([], [(s.obj, 1)]),
     DecreaseAmount: lambda s: ([s.obj], [(s.obj, -1)]),
-    Conversion: lambda s: (list(s.obj_from or []), [(a, 1) for a in s.obj_to or []]),
+    Conversion: lambda s: (list(s.obj_from or []), [(a, 1) for a in s.obj_to or []]
+                           or [(a, -1) for a in s.obj_from or []]),
     PopulationTransition: lambda s: ([s.source], [(s.target, 1)]),
     Modification: _modification,
     SelfModification: _self_modification,

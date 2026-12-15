@@ -7,7 +7,8 @@ last row changes drives it by direct effect: up turning the site as the last row
 the molecule new as it does, down putting it back. Any other row drives it along paths through the
 rows, each once: what a way leaves drives a way that reads it in a state it refutes, or is carried
 through one taking it unread, until the path meets the last row or a row of direct effect; each
-signs the row by the product of its steps. What a way leaves is no way into one putting it back.
+signs the row by the product of its steps. What a way leaves is no way into one putting it back as
+it was, and a way leaves no less of a molecule whose supply drives it.
 One path of a sign supports that sign, as INDRA's model checker holds a statement supported by one
 path; a row with paths of both is unsigned."""
 
@@ -19,7 +20,9 @@ from itertools import count, product
 
 import pysb
 from indra.assemblers.pysb.assembler import _n
-from indra.statements import ActivityCondition, Complex, Conversion, ModCondition, Statement
+from indra.statements import (
+    ActivityCondition, Complex, Conversion, ModCondition, SelfModification, Statement,
+)
 
 from .errors import MechanismError
 from .overlap import (
@@ -42,10 +45,11 @@ def member_signs(over: tuple[Statement, ...], rows: list[str]) -> dict[tuple[int
     return _signed(over, rows)[1]
 
 
-def fed(over: tuple[Statement, ...], rows: list[str]) -> tuple[bool, ...]:
-    """Whether another row but the last changes what each of ``over``'s rows takes, or carries
-    it there: a step on the way (a move of what a kinase phosphorylated, the degradation of what a
-    synthesis makes), not a source."""
+def fed(over: tuple[Statement, ...], rows: list[str]) -> tuple[frozenset[str], ...]:
+    """The molecules each of ``over``'s rows takes that another row but the last makes or changes
+    into what it takes, or that it carries on to the last row so changed (a move of what a kinase
+    phosphorylated): steps on the way, not sources. Only from a row with a source of its own, a
+    subject, a binding or a molecule not fed (``A becomes B``, ``B becomes A``: neither)."""
     return _signed(over, rows)[2]
 
 
@@ -60,12 +64,12 @@ def _signed(over: tuple[Statement, ...], rows: list[str]) -> tuple:
 
 
 def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
+    from .constraints import _subject
     from .mechanisms import BASAL, INDRA_DEFAULT, MASS_ACTION, REGISTRY, _state_unwritten, assemble
-    from .statements import name_key
 
     binding = JOIN.join(rows)
     over = _chained(tuple(deepcopy(stmt) for stmt in over))  # rows may share an agent
-    keys = [name_key(_state_unwritten(s)) for s in over]
+    keys = [_claimed(_state_unwritten(s)) for s in over]
     if twins := next(((rows[keys.index(k)], rows[i]) for i, k in enumerate(keys)
                       if keys.index(k) != i), None):
         raise MechanismError(
@@ -114,9 +118,11 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
         found = set()
         for j in set(range(len(over))) - seen:
             for way, t in product(forward[j], frontier):
-                if drives(t, way):
+                if read := drives(t, way):
+                    entered = frozenset(at for at, whole in read.items() if whole)
                     after = {1} if j == end else direct[j] | walk(
-                        [x for w in forward[j] for x in tokens(w)], seen | {j})
+                        [x for w in forward[j] for x in tokens(
+                            w, entered if w is way else frozenset())], seen | {j})
                     found |= {t.sign * y for y in after}
                 elif j != end:
                     for carried in carry(t, way):
@@ -133,10 +139,31 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
                                      for (c, m, _), (_, new) in w.changes.items())
         for t in tokens(w)], frozenset({i})))
         for i, stmt in enumerate(over[:-1]) if isinstance(stmt, Complex) for member in stmt.members}
-    fed = tuple(any(reaches(t, w) or carry(t, w) for j in range(end) if j != k for t in (
-        x for v in forward[j] for x in tokens(v) if x.sign > 0) for w in forward[k])
-        for k in range(len(over)))
+    feeds = {(j, k): frozenset(name for v, w in product(forward[j], forward[k])
+                               for t in tokens(v) if t.sign > 0 for name in reaches(t, w) or {
+        t.complex[p][0] for p, _ in t.marks if walk(carry(t, w), frozenset({j, k}))})
+             for j in range(end) for k in range(len(over)) if j != k}
+    sources = {k for k, s in enumerate(over) if isinstance(s, Complex) or _subject(s) is not None}
+    while grew := {k for k in set(range(end)) - sources if any(
+            (j, k) in feeds and feeds[(j, k)] for j in sources) or {
+            m[0] for w in forward[k] for cp in w.takes for m in cp} - set().union(
+            *(feeds[(j, k)] for j in range(end) if j != k))}:
+        sources |= grew
+    fed = tuple(frozenset().union(*(feeds[(j, k)] for j in sources if j != k and j != end))
+                for k in range(len(over)))
     return rows_found, members, fed
+
+
+def _claimed(stmt: Statement) -> tuple:
+    """What ``stmt`` claims, whatever type writes it (`A -> B` and `A becomes B`): what it takes
+    and makes, and by what; a self-modification's type, which says whose the enzyme is."""
+    from .constraints import _subject
+    from .statements import name_key, taken_and_made
+
+    taken, made = taken_and_made(stmt)
+    return (name_key(c) if (c := _subject(stmt)) is not None else None,
+            type(stmt).__name__ if isinstance(stmt, SelfModification) or not made else None,
+            tuple(sorted(map(name_key, taken))), tuple(sorted((name_key(a), e) for a, e in made)))
 
 
 def _forward(ways: list[Action]) -> list[Action]:
@@ -203,7 +230,8 @@ def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
     does not start in reads what the rows making it so make, as far as they agree (FOXO in the
     nucleus as ``FOXO{-pT24}`` moved it there), a row making it so turning it there or making it
     new, not carrying it (a move of ``M{pS1}``). Never a state the row writes or turns itself, a
-    molecule it makes new (``X increases M``), nor a row turning the molecule itself but the last."""
+    molecule it makes new (``X increases M``), nor a row turning the molecule itself but the last.
+    A molecule made new that control rows only turn off is made active (``XIAP inhibits CASP3``)."""
     from .constraints import _subject
     from .mechanisms import _CONTROL, _facets, _far, _links, _start_locations, _turns
     from .statements import taken_and_made
@@ -227,7 +255,13 @@ def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
         for agent in row.real_agent_list():
             name, stated = agent.name, _facets(agent)
             own = turns[j].get(name, {})
-            if any(agent is m for m in new) or j != end and own:
+            if any(agent is m for m in new):  # active, where control rows only turn it off
+                given = {(k, v) for i, s in enumerate(over) if isinstance(s, _CONTROL)
+                         for k, v in turns[i].get(name, {}).items() if k not in stated}
+                writes += [(agent, k, True) for k, v in given if v is False and (
+                    k, True) not in given]
+                continue
+            if j != end and own:
                 continue
             others = [i for i in range(end) if i != j and (
                 j == end or not links[(j, i)] or far[i] > far[j])]
@@ -333,7 +367,7 @@ def _whole(model: pysb.Model) -> None:
     to, where they bond it to one alone (`K{!X} is degraded` takes K:X)."""
     from collections import Counter
 
-    bonds = partners(model.rules)
+    bonds = partners(model)
     for rule in (r for r in model.rules if not r.delete_molecules):
         left = Counter(mp.monomer.name for cp in rule.product_pattern.complex_patterns
                        if cp is not None for mp in cp.monomer_patterns)
