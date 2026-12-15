@@ -109,8 +109,7 @@
  "netrate/t21/2reg": {
   "derived": {
    "p": {
-    "modulated_by_0": "inhibited_by",
-    "modulated_by_1": "activated_by"
+    "modulated_by_0": "inhibited_by"
    }
   },
   "verdict": "accepted"

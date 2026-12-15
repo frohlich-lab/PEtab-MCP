@@ -44,11 +44,13 @@ Principles to hold onto when extending this package.
   is a row of its own, joined: one binding over rows that link up (`bindings={"s+r1": ...}`) folds
   them into one rate law of the row joined last. A row that changes an activity (an activation, an
   inhibition, a GEF, a GAP) is read as an input of that reaction, its state left off, whether it
-  acts on the reaction's enzyme or on what the reaction takes; any other row is a step of the reaction it feeds: "RAF phosphorylates MEK" and "MEK
+  acts on the reaction's enzyme or on what the reaction takes (activated as its activators write it:
+  `X activates K{pS5}` leaves `K{pS5}`); any other row is a step of the reaction it feeds: "RAF phosphorylates MEK" and "MEK
   phosphorylates ERK" coarse-grain into ERK's phosphorylation, MEK folded away, read in the rate or
   not at all, RAF in the rate or a reactant; "A becomes B" and "B becomes C" into A becoming C; two
   phosphorylations of one molecule, or their removal, into one step. A form a chain folds away is
-  formed nowhere, so nothing else in the model may make or need it; a control row folds no form
+  formed nowhere, so nothing else in the model may make or need it, nor a seed bind the members of a
+  folded binding, from any side or in part; a control row folds no form
   away, but the enzyme it acts on leaves the rule, and read nowhere its amount is no longer
   followed, so nothing else may make, take away, seed or read it as a species, nor change the
   states the last row writes on it, which must then be the ones it starts in (its activity, turned
@@ -58,24 +60,27 @@ Principles to hold onto when extending this package.
   row is built alone by mass action, in whatever order the rows are written: a row's subject (INDRA's
   active position, an enzyme or a controller) and what the last row takes read a molecule as the
   other rows but the last turn it, and a control row's object is read in the activity it turns (as
-  the rows making it agree, where a row takes their product; a site turned both ways, modified; not
+  the rows turning it there or making it new agree, where a row takes their product; a site turned both ways, modified; not
   from a row it drives unless that row is farther from the last, nor a form another row degrades),
   and BioNetGen expands them, a complex holding one of each molecule (two
   of one binding its own kind); as in Kappa's influence map, a path runs from a reaction to each
   pattern a rule takes, up where it leaves more molecules matching it and down where fewer, and
   from a pattern to its rule's reactions (up), from the input's row (a binding's member, from the
   reactions binding it) to the last row's reactions or what they make, through each row once (a
-  binding and a larger complex of it coming apart are one row). One path of a sign supports it, as INDRA's model checker holds a statement:
-  "sorafenib inhibits RAF" with "RAF phosphorylates MEK" supports inhibited only; a phosphatase
-  beside its kinase, two kinases of one site, or an activator and an inhibitor of one target
-  support both, J's sign recorded; and a row with no path to the last (a drug binding a target the
+  binding and a larger complex of it coming apart are one row), never down onto a pattern a row of
+  the path raises by a reaction spending what the path made (a kinase's product its phosphatase
+  takes back, matched by another pattern). One path of a sign supports it, as INDRA's model
+  checker holds a statement: "sorafenib inhibits RAF" with "RAF phosphorylates MEK" supports
+  inhibited only; a phosphatase beside its kinase, two kinases of one site, or an inhibitor beside
+  an activator of one target support both, J's sign recorded, the kinase and the activator up only; and a row with no path to the last (a drug binding a target the
   next row takes bound or free alike) is refused. A row feeds another only on the reaction's way,
   composing into it or making the next catalyst, and only with what it makes, as it makes it. A
   claim the maths would drop is refused: a folded row whose effect nothing in the rate carries, a
-  folded step taking a form no row forms and nothing seeds (alone it never fires), a row that changes nothing, a row
+  folded row taking a form, or a partner bound, that no row forms and nothing seeds (alone it never fires), a row that changes nothing, a row
   driven by what a composed step makes, a driver in a form the reaction does not have, a rate
   reading a form folded away or one nothing forms, an input the reaction takes whose read does not
-  move the rate or moves it against its sign, one molecule entering twice or in two roles, a catalyst a row takes and gives back alike
+  move the rate or moves it against its sign, one molecule entering twice or in two roles (a
+  feedback row acting as the form the last row's catalyst folds from), a catalyst a row takes and gives back alike
   (written `by` it, the chain reads it as one), steps going round a loop, a row feeding back through the
   reaction's own product, by its subject or by what it takes (read the product in the last row's
   rate instead). A joint scheme, like a joint rate, writes only the row joined last and folds every

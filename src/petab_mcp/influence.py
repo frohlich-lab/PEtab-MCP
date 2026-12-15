@@ -12,6 +12,7 @@ sign is enough to support that sign, as INDRA's model checker holds a statement 
 path: a phosphatase beside its kinase supports both, draining one form and feeding the other."""
 
 import json
+from collections import Counter
 from copy import deepcopy
 from itertools import count
 
@@ -54,8 +55,7 @@ def _signed(over: tuple[Statement, ...], rows: list[str]) -> tuple:
 
 
 def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
-    from .mechanisms import (
-        BASAL, INDRA_DEFAULT, MASS_ACTION, REGISTRY, _rules_alone, _state_unwritten, assemble)
+    from .mechanisms import BASAL, INDRA_DEFAULT, MASS_ACTION, REGISTRY, _state_unwritten, assemble
     from .regulation import _claim, _runs
     from .statements import name_key
 
@@ -72,14 +72,16 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
     built, named = [], {}
     for i, s in enumerate(over):
         alone = {p: rules for p in (MASS_ACTION, INDRA_DEFAULT, BASAL)
-                 if (type(s).__name__, p) in REGISTRY and (rules := _rules_alone(s, p, REGISTRY, rows[i]))}
-        policy = next((p for p, rules in alone.items() if not set(rules) & set(named)), None)
+                 if (type(s).__name__, p) in REGISTRY and (rules := _alone(s, p, rows[i]))}
+        policy = next((p for p, rules in alone.items()
+                       if all(named.get(r, (None, e))[1] == e for r, e in rules.items())), None)
         if policy is None and alone:
-            twin = named[next(r for rules in alone.values() for r in rules if r in named)]
+            twin = next(named[r][0] for rules in alone.values() for r in rules if r in named)
             raise MechanismError(
-                f"binding {binding!r}: rows {twin!r} and {rows[i]!r} build an INDRA rule of one "
+                f"binding {binding!r}: rows {twin!r} and {rows[i]!r} build two INDRA rules of one "
                 "name, which INDRA names by its agents' tags but not their `-` (`B{-pS10}` as "
-                "`B{pS10}`), so no path through both can be traced: bind one of them apart"
+                "`B{pS10}`), so no path through both can be traced: merge them into one row that "
+                "leaves that state unwritten (`B`)"
             )
         if policy is None:
             made = (f" (`{s.subj.name} increases {s.obj_to[0].name}`)" if isinstance(s, Conversion)
@@ -90,7 +92,7 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
                 f"statement they build{made}, or bind it apart"
             )
         built.append((s, policy, rows[i]))
-        named |= dict.fromkeys(alone[policy], rows[i])
+        named |= {r: (rows[i], e) for r, e in alone[policy].items() if r not in named}
     model, emissions = assemble(built)
     _complete(model)
     _seed(model)
@@ -147,23 +149,48 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
                 by_row.setdefault(i, []).append(k)
         for taken in set().union(*(takes.get(w, set()) for w in zip(rx["rule"], rx["reverse"]))):
             edges.setdefault(taken, []).append((k, 1))
+        spent = list((Counter(rx["reactants"]) - Counter(rx["products"])).elements())
         for key in patterns:
             net = sum(map(matches(key), rx["products"])) - sum(map(matches(key), rx["reactants"]))
             if net:
-                edges.setdefault(k, []).append((key, 1 if net > 0 else -1))
+                # The patterns whose molecules it spends lowering this one: reached through one of
+                # them, it takes back what the path made, where the path raised this one too.
+                via = frozenset() if net > 0 else frozenset(
+                    other for other in patterns
+                    if any(matches(key)(i) and matches(other)(i) for i in spent))
+                edges.setdefault(k, []).append((key, 1 if net > 0 else -1, via))
     targets = set(by_row.get(end, [])) | made
-    edges = {node: [(nxt, edge, of.get(nxt, frozenset()) if isinstance(nxt, int) else frozenset())
-                    for nxt, edge in out] for node, out in edges.items()}
-    rows_found = tuple(frozenset({1}) if i == end else _found(edges, by_row.get(i, []), i, targets)
+    # What each row raises by its own way forward.
+    ups = {("row", i): {key for k in ks for key, edge, _ in edges.get(k, []) if edge > 0}
+           for i, ks in by_row.items()}
+    raises = {k: frozenset().union(*(ups.get(row, ()) for row in rows)) for k, rows in of.items()}
+    edges = {node: [(nxt, edge, of.get(nxt, frozenset()) if isinstance(nxt, int) else frozenset(),
+                     via[0] if via else frozenset()) for nxt, edge, *via in out]
+             for node, out in edges.items()}
+    rows_found = tuple(frozenset({1}) if i == end
+                       else _found(edges, by_row.get(i, []), i, targets, raises)
                        for i in range(len(over)))
     # A binding's members each by the reactions binding it: Y of `X binds K binds Y` drives what
     # takes K free of X no way.
     members = {(i, member.name): _found(
         edges, [k for k in by_row.get(i, []) if bonds(model.reactions[k]["products"], name)
-                > bonds(model.reactions[k]["reactants"], name)], i, targets)
+                > bonds(model.reactions[k]["reactants"], name)], i, targets, raises)
         for i, stmt in enumerate(over[:-1]) if isinstance(stmt, Complex)
         for member in stmt.members if (name := _n(member.name)) in model.monomers.keys()}
     return rows_found, members
+
+
+def _alone(stmt: Statement, policy: str, prefix: str) -> dict[str, str]:
+    """The rules entry ``policy`` builds for ``stmt`` alone, as row ``prefix``, each by name to
+    what it writes; none where it refuses it. Two rows' rules of one name and alike are one rule
+    (the dissociation of `GRB2 binds EGFR{pY1068}` and of `GRB2 binds EGFR{pY1173}`)."""
+    from .mechanisms import REGISTRY, _emit
+
+    try:
+        model, (emission,), *_ = _emit([(stmt, policy, prefix, None, None)], {}, REGISTRY)
+    except MechanismError:
+        return {}
+    return {r: str(model.rules[r].rule_expression) for r in emission.rules}
 
 
 def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
@@ -177,17 +204,21 @@ def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
     degrades; rows turning one state both ways give its modified or active form, two activities
     none. A row writing a molecule in a state it
     does not start in reads what the rows making it so make, as far as they agree (FOXO in the
-    nucleus as ``FOXO{-pT24}`` moved it there). Never a state the row writes or turns itself, a
+    nucleus as ``FOXO{-pT24}`` moved it there), a row making it so turning it there or making it
+    new, not carrying it (a move of ``M{pS1}``). Never a state the row writes or turns itself, a
     molecule it makes new (``X increases M``), nor a row turning the molecule itself but the last."""
     from .constraints import _subject
-    from .mechanisms import _CONTROL, _facets, _far, _links, _turns
+    from .mechanisms import _CONTROL, _facets, _far, _links, _start_locations, _turns
     from .statements import taken_and_made
 
-    end = len(over) - 1
-    links = {(i, j): _links(over[i], over[j]) for i in range(end) for j in range(end + 1) if i != j}
+    end, starts = len(over) - 1, _start_locations(over)
+    links = {(i, j): _links(over[i], over[j], starts) for i in range(end) for j in range(end + 1)
+             if i != j}
     far = _far(links, end)
     turns = [_turns(s) for s in over]
-    made = [[(m.name, _facets(m)) for m, e in taken_and_made(s)[1] if e > 0] for s in over]
+    made = [[(m.name, _facets(m)) for m, e in given if e > 0 and (
+        m.name in turns[i] or all(t.name != m.name for t in taken))]
+        for i, (taken, given) in enumerate(map(taken_and_made, over))]
     drained = {(t.name, key, value) for s in over if not any(
         e > 0 for _, e in taken_and_made(s)[1]) for t in taken_and_made(s)[0]
         for key, value in _facets(t).items()}
@@ -205,10 +236,11 @@ def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
                 j == end or not links[(j, i)] or far[i] > far[j])]
             values: dict[tuple, object] = {}
             for key, value in stated.items():
-                if value is False:
+                if value is False or key == ("location",) and value == starts.get(name):
                     continue  # the state it starts in, made by no row alone
                 if forms := [f for i in others for n, f in made[i] if n == name
-                             and f.get(key) == value]:
+                             and f.get(key) == value and (n not in turns[i] or turns[i][n].get(
+                                 key) == value)]:
                     values |= {k: v for k, v in forms[0].items() if all(f.get(k) == v for f in forms)}
             fed = set(values)
             for i in others:
@@ -241,28 +273,34 @@ def _write(agent, key: tuple, value) -> None:
         agent.location = value
 
 
-def _found(edges: dict, starts: list, row: int, targets: set) -> frozenset[int]:
+def _found(edges: dict, starts: list, row: int, targets: set,
+           raises: dict | None = None) -> frozenset[int]:
     """The signs of the simple paths from one of ``starts`` (row ``row``'s reactions forward) to
-    ``targets``, through no other reaction of a row they passed (each edge's rows), the shorter
-    first: walked depth first to a depth that grows until no path is cut short (a ring of bindings
-    holds more paths than any budget walks)."""
+    ``targets``, through no other reaction of a row they passed (each edge's rows), nor down out of
+    a reaction onto a pattern a row of the path ``raises``, spending molecules of the pattern it
+    was reached through (each edge's ``via``: a kinase's product its phosphatase takes back), the
+    shorter first: walked depth first to a depth that grows until no path is cut short (a ring of
+    bindings holds more paths than any budget walks)."""
+    raises = raises or {}
     found: set[int] = set()
     budget = _STEPS
     depth, cut = 2, True
     while cut and budget and len(found) < 2:
         cut = False
-        stack = [(start, 1, frozenset({("row", row)}), 0) for start in starts]
+        stack = [(start, 1, frozenset({("row", row)}), 0, None, frozenset()) for start in starts]
         while stack and budget and len(found) < 2:
-            node, sign, seen, steps = stack.pop()
+            node, sign, seen, steps, came, raised = stack.pop()
             budget -= 1
             if node in targets:
                 found.add(sign)
             elif steps == depth:
                 cut = cut or bool(edges.get(node))
             else:
-                for nxt, edge, rows in edges.get(node, []):
-                    if nxt not in seen and rows.isdisjoint(seen):
-                        stack.append((nxt, sign * edge, seen | {nxt, *rows}, steps + 1))
+                for nxt, edge, rows, via in edges.get(node, []):
+                    if nxt not in seen and rows.isdisjoint(seen) and not (
+                            came in via and nxt in raised):
+                        stack.append((nxt, sign * edge, seen | {nxt, *rows}, steps + 1, node,
+                                      raised | raises.get(node, frozenset())))
         depth += 2
     return frozenset(found)
 
