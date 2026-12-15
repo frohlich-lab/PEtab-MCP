@@ -11,16 +11,20 @@ signs the row by the product of its steps. What a way leaves is no way into one 
 One path of a sign supports that sign, as INDRA's model checker holds a statement supported by one
 path; a row with paths of both is unsigned."""
 
+from __future__ import annotations
+
 import json
 from copy import deepcopy
-from itertools import product
+from itertools import count, product
 
 import pysb
 from indra.assemblers.pysb.assembler import _n
 from indra.statements import ActivityCondition, Complex, Conversion, ModCondition, Statement
 
 from .errors import MechanismError
-from .overlap import Action, Token, actions, agree, carry, drives, glue, reaches, tokens
+from .overlap import (
+    Action, Token, actions, agree, carry, drives, glue, partners, reaches, tokens,
+)
 from .statements import JOIN
 
 _known: dict[tuple, tuple] = {}
@@ -95,6 +99,7 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
         named |= {r: (rows[i], e) for r, e in alone[policy].items() if r not in named}
     model, emissions = assemble(built)
     _complete(model)
+    _whole(model)
     end = len(over) - 1
     forward = [_forward([w for rule in e.rules for w in actions(model.rules[rule])])
                for e in emissions]
@@ -110,26 +115,27 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
         for j in set(range(len(over))) - seen:
             for way, t in product(forward[j], frontier):
                 if drives(t, way):
-                    after = {1} if j == end else direct[j] or walk(
+                    after = {1} if j == end else direct[j] | walk(
                         [x for w in forward[j] for x in tokens(w)], seen | {j})
                     found |= {t.sign * y for y in after}
-                elif j != end and not direct[j]:
+                elif j != end:
                     for carried in carry(t, way):
                         found |= walk([carried], seen | {j})
         return found
 
-    rows_found = tuple(frozenset({1}) if i == end else direct[i] or frozenset(
+    rows_found = tuple(frozenset({1}) if i == end else direct[i] | frozenset(
         walk([t for w in forward[i] for t in tokens(w)], frozenset({i})))
         for i in range(len(over)))
     # A binding's members each by the ways binding it: Y of `X binds K binds Y` drives what takes
     # K free of X no way.
-    members = {(i, member.name): direct[i] or frozenset(walk([
+    members = {(i, member.name): direct[i] | frozenset(walk([
         t for w in forward[i] if any(w.makes[c][m][0] == _n(member.name) and new[1] is not None
                                      for (c, m, _), (_, new) in w.changes.items())
         for t in tokens(w)], frozenset({i})))
         for i, stmt in enumerate(over[:-1]) if isinstance(stmt, Complex) for member in stmt.members}
     fed = tuple(any(reaches(t, w) or carry(t, w) for j in range(end) if j != k for t in (
-        x for v in forward[j] for x in tokens(v)) for w in forward[k]) for k in range(len(over)))
+        x for v in forward[j] for x in tokens(v) if x.sign > 0) for w in forward[k])
+        for k in range(len(over)))
     return rows_found, members, fed
 
 
@@ -140,10 +146,15 @@ def _forward(ways: list[Action]) -> list[Action]:
 
 def _direct(mine: list[Action], last: list[Action]) -> frozenset[int]:
     """The ways a row whose ``mine`` change what the last row's ``last`` change drives that
-    change: ``1`` changing a site as they do or making the molecule new as they make it, a second
-    source; ``-1`` putting it back."""
+    change: ``1`` changing a site as they do, making the molecule new as they make it, or, they
+    making nothing new, taking it away as they do, a second source; ``-1`` putting it back."""
     out = set()
     for w, o in product(mine, last):
+        if any(glue(w.makes[c], o.makes[e], m, n) is not None
+               for (c, m), (e, n) in product(w.new, o.new)) or not o.new and any(
+                glue(w.takes[c], o.takes[d], m, n) is not None
+                for (c, m), (d, n) in product(w.gone, o.gone)):
+            out.add(1)
         made = {was: now for now, was in o.kept.items()}
         for (c, m), (e, cp) in product(w.new, enumerate(o.makes)):
             for n in range(len(cp)):
@@ -314,6 +325,39 @@ def _complete(model: pysb.Model) -> None:
                 for cp in completed.complex_patterns:
                     for mp in cp.monomer_patterns if cp is not None else ():
                         written[0].setdefault(mp.monomer.name, []).append(mp.site_conditions)
+
+
+def _whole(model: pysb.Model) -> None:
+    """A molecule a rule takes away takes what it is bound to with it, as BioNetGen deletes the
+    whole species: each bond to any partner of it written as the partner the rules bond that site
+    to, where they bond it to one alone (`K{!X} is degraded` takes K:X)."""
+    from collections import Counter
+
+    bonds = partners(model.rules)
+    for rule in (r for r in model.rules if not r.delete_molecules):
+        left = Counter(mp.monomer.name for cp in rule.product_pattern.complex_patterns
+                       if cp is not None for mp in cp.monomer_patterns)
+        sides = []
+        for cp in rule.reactant_pattern.complex_patterns:
+            if cp is None:
+                sides.append(cp)
+                continue
+            mps, numbers = list(cp.monomer_patterns), count(100)
+            for i, mp in enumerate(list(mps)):
+                if left[mp.monomer.name] > 0:
+                    left[mp.monomer.name] -= 1
+                    continue
+                for site, value in mp.site_conditions.items():
+                    state, bond = _split(value)
+                    if bond is not pysb.ANY or len(ends := bonds.get((mp.monomer.name, site),
+                                                                     set())) != 1:
+                        continue
+                    (name, theirs), n = next(iter(ends)), next(numbers)
+                    mps[i] = mps[i].monomer(**(mps[i].site_conditions | {
+                        site: n if state is None else (state, n)}))
+                    mps.append(model.monomers[name](**{theirs: n}))
+            sides.append(pysb.ComplexPattern(mps, cp.compartment))
+        rule.reactant_pattern = pysb.ReactionPattern(sides)
 
 
 def _split(value) -> tuple:

@@ -20,7 +20,8 @@ or what the reactions use and never make; a regulator's species, and a partner's
 role's agent, are held at their amounts, and read by its pattern as an amount of its own, a
 product's too, or, where a scheme binds it as a molecule (``E + I <-> EI``), wherever it holds no
 role's agent, free; every other species of the reactions is an intermediate (the enzyme and its
-forms, ``EI`` among them). A
+forms, ``EI`` among them, and, the statement's enzyme folded away, those of the molecule standing for
+it). A
 pattern matching every form of the enzyme reads its conserved total, held as well; one matching only
 some reads an amount the steady state solves for, not one held apart from the reaction, so there is
 no J. With the intermediates linear in each rate (one intermediate per step, as in every enzyme
@@ -149,6 +150,18 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None) -> N
     used = {i for rx in reactions for i in rx["reactants"]}
     observed = {i for rate in _all_observables(model, rules) for i in lumped(rate.species)}
     roles = {_n(agent.name) for agent in stmt.real_agent_list()}
+    # With the statement's own enzyme folded away (MEK of RAF -> MEK -> ERK), a molecule a step holds
+    # by itself as its catalyst (RAF phosphorylating ERK) is the enzyme, free or bound, its total
+    # conserved: no ligand.
+    there = {i for rx in reactions for side in ("reactants", "products") for i in rx[side]}
+    inside = {i: {mp.monomer.name for mp in model.species[i].monomer_patterns} for i in there}
+    catalysts = {name for rx in reactions for i in set(rx["reactants"]) & set(rx["products"])
+                 for name in inside[i] if len(inside[i]) == 1}
+    enzyme = roles - {_n(a.name) for a in [*_reactants(stmt), *(x for x, _ in _products(stmt))]}
+    folded_away = not any(names & enzyme for names in inside.values())
+    acting = {s for s, agent in (molecules or {}).items()
+              if folded_away and _n(agent.name) in catalysts - roles}
+    roles |= {_n(molecules[s].name) for s in acting}
 
     def apart(i: int, names: set[str] = roles) -> bool:
         """Whether species ``i`` holds none of the statement's agents (of ``names``)."""
@@ -270,6 +283,10 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None) -> N
         regulated[s] = tuple(dict.fromkeys(
             regulated.get(s, ()) + tuple(regulator_amounts[i] for i in sorted(found))
         ))
+    for s in acting:
+        regulated[s] = tuple(total for vector, total in zip(conserved, totals) if any(
+            c and _n(molecules[s].name) in {mp.monomer.name for mp in model.species[
+                intermediates[k]].monomer_patterns} for k, c in enumerate(vector)))
     absent = [set(found) for found in regulated.values()]  # each regulator, every form of it
     if any(_meets(rx, rate.xreplace(fixed), {amounts[i]: i for i in intermediates
                                               if amounts[i] not in fixed})
@@ -1007,9 +1024,11 @@ def binding_model(model: pysb.Model, rules) -> pysb.Model:
     """``model``'s ``rules`` alone, expanded from one molecule of each pattern they take and of
     each amount their rates read (:func:`_concrete`): the species the binding forms itself, no
     form another row makes (K bound to X by a row `X binds K` beside it)."""
+    from .overlap import partners
     from .problem_sbml import _expand
 
     source = copied(model)
+    bonds = partners(source.rules)
     own = pysb.Model(_export=False)
     for component in source.components:
         if not isinstance(component, pysb.Rule) or component.name in rules:
@@ -1019,7 +1038,7 @@ def binding_model(model: pysb.Model, rules) -> pysb.Model:
     for cp in [*(cp for rule in own.rules for cp in rule.reactant_pattern.complex_patterns),
                *(cp for o in _all_observables(own, rules)
                  for cp in o.reaction_pattern.complex_patterns)]:
-        if cp is None or (species := _concrete(own, cp)) is None or any(
+        if cp is None or (species := _concrete(own, cp, bonds)) is None or any(
                 species.is_equivalent_to(x) for x in seeded):
             continue
         seeded.append(species)
@@ -1037,11 +1056,13 @@ def _model_of(model: pysb.Model, emission, models: dict) -> pysb.Model:
     return models[emission.prefix]
 
 
-def _concrete(model: pysb.Model, cp: pysb.ComplexPattern) -> pysb.ComplexPattern | None:
+def _concrete(model: pysb.Model, cp: pysb.ComplexPattern, bonds: dict
+              ) -> pysb.ComplexPattern | None:
     """``cp`` as one species: each site as written, every other as it starts
-    (:func:`mechanisms.default_state`), a bond to any partner joined to the molecule of ``cp``
-    INDRA names the site after, or, ``cp`` one molecule, to a new one of that partner as it starts
-    (``EGFR{!EGFR}``, a dimer). ``None`` where that is no one species."""
+    (:func:`mechanisms.default_state`), a bond to any partner joined to a molecule of ``cp`` the
+    rules bond that site to (``bonds``, :func:`overlap.partners`), or, ``cp`` one molecule, to a
+    new one as it starts, the one partner they bond it to (``EGFR{!EGFR}``, a dimer). ``None``
+    where that is no one species."""
     from .mechanisms import default_state
     from .overlap import _split
 
@@ -1061,19 +1082,19 @@ def _concrete(model: pysb.Model, cp: pysb.ComplexPattern) -> pysb.ComplexPattern
             elif bond is pysb.ANY:
                 loose.append((i, site))
     for i, site in loose:
-        back = mps[i].monomer.name.lower()
-        j = next((j for j, mp in enumerate(mps) if j != i and mp.monomer.name.lower() == site
-                  and back in mp.monomer.sites and _split(states[j].get(back))[1] is None), None)
+        ends = bonds.get((mps[i].monomer.name, site), set())
+        j, theirs = next(((j, s) for j, mp in enumerate(mps) for name, s in ends
+                          if j != i and mp.monomer.name == name
+                          and _split(states[j].get(s))[1] is None), (None, None))
         if j is None:
-            partner = next((m for m in model.monomers if m.name.lower() == site
-                            and back in m.sites), None)
-            if partner is None or len(cp.monomer_patterns) > 1:
+            if len(ends) != 1 or len(cp.monomer_patterns) > 1:
                 return None
-            mps.append(pysb.MonomerPattern(partner, {}, None))
-            states.append(default_state(partner))
+            (name, theirs), = ends
+            mps.append(pysb.MonomerPattern(model.monomers[name], {}, None))
+            states.append(default_state(model.monomers[name]))
             j = len(mps) - 1
         bind(states[i], site, bond := next(numbers))
-        bind(states[j], back, bond)
+        bind(states[j], theirs, bond)
     species = pysb.ComplexPattern([mp.monomer(**state) for mp, state in zip(mps, states)],
                                   cp.compartment)
     return species if species.is_concrete() else None
@@ -1089,8 +1110,10 @@ def refuse_against_chain(model: pysb.Model, rows: list[tuple], emissions, times=
     joined last, for :func:`resign` to sign again."""
     from collections import Counter
 
+    from indra.statements import Complex
+
     from .constraints import _subject
-    from .mechanisms import _chain_links, _fits
+    from .mechanisms import _chain_links, _converts_on, _fits, _input_signs, _target
 
     stmts = {row[2]: row[0] for row in rows}
     readings: dict[str, list[dict]] = {}
@@ -1103,9 +1126,15 @@ def refuse_against_chain(model: pysb.Model, rows: list[tuple], emissions, times=
         signs = _chain_links(over, list(key))[2]
         claim = _reaction_of(over[-1], emission, stmts)
         effects = _claim(own, claim)
-        drivers = [(j, c, next(iter(signs[j])) if len(signs[j]) == 1 else None,
+        # Each folded row's subject, and a binding's members but what it acts on (S of `S binds S`
+        # too, its only cause).
+        causes = [(j, c, signs[j]) for j in range(len(key) - 1) if (c := _subject(over[j]))] + [
+            (j, m, _input_signs(over, list(key), j, m, signs)) for j in range(len(key) - 1)
+            if isinstance(over[j], Complex) for m in _converts_on(over[j], over)
+            if not _target(over, j, m)]
+        drivers = [(j, c, next(iter(found)) if len(found) == 1 else None,
                     _containing(own, [c], alone=True), _containing(own, [c]))
-                   for j in range(len(key) - 1) if (c := _subject(over[j])) is not None]
+                   for j, c, found in causes]
         for rx in (rx for rx in own.reactions if set(rx["rule"]) & set(emission.rules)):
             uses, gives = (Counter(mp.monomer.name for i in rx[side]
                                    for mp in own.species[i].monomer_patterns)

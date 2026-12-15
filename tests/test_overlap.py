@@ -5,7 +5,7 @@ from __future__ import annotations
 import pysb
 import pytest
 
-from petab_mcp.overlap import actions, carry, drives, glue, molecules, reaches, tokens
+from petab_mcp.overlap import actions, carry, drives, glue, molecules, partners, reaches, tokens
 
 _U_P = ["u", "p"]
 M = pysb.Monomer("M", ["S1", "S5", "loc", "k"], {"S1": _U_P, "S5": _U_P,
@@ -81,3 +81,14 @@ def test_a_molecule_made_new_reaches_but_drives_no_way_taking_it_away_again():
     assert any(reaches(t, degraded) for t in made) and not any(drives(t, degraded) for t in made)
     assert not any(reaches(t, phosphorylated) for t in made)  # made unphosphorylated
     assert any(drives(t, _way("kinase", K() + M(S1="u") >> K() + M(S1="p"))) for t in made)
+
+
+def test_partners_are_the_bonds_the_patterns_state():
+    rule = pysb.Rule("bind", K(x=None) + X(k=None) >> K(x=1) % X(k=1), k, _export=False)
+    assert partners([rule]) == {("K", "x"): {("X", "k")}, ("X", "k"): {("K", "x")}}
+
+
+def test_a_molecule_taken_away_drives_a_way_taking_it_otherwise_not_one_taking_it_alike():
+    taken = [t for t in tokens(_way("degrade", M() >> None)) if t.sign == -1]
+    assert any(drives(t, _way("convert", M() >> A())) for t in taken)  # competing for M
+    assert not any(drives(t, _way("degrade_too", M() >> None)) for t in taken)

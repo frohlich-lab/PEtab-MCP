@@ -52,16 +52,21 @@ Principles to hold onto when extending this package.
   formed nowhere, so nothing else in the model may make or need it, nor a seed bind the members of a
   folded binding, from any side or in part; a control row folds no form
   away, but the enzyme it acts on leaves the rule, and read nowhere its amount is no longer
-  followed, so nothing else may make, take away, seed or read it as a species, nor change the
+  followed, so nothing else may make, take away (a row folded into another binding too), seed or
+  read it as a species, nor change the
   states the last row writes on it, which must then be the ones it starts in (its activity, turned
   by a control row, may still be modelled elsewhere). Each input is read in the rate (by its role) or the scheme (an amount, or a bond), or, the subject
   of a row folding no form away, enters the reaction by mass action: an input is what a folded row
   names as its cause, its subject or a binding's members (a ligand of the enzyme, IkB holding back
-  the NF-kB the last row moves), or what a row with no subject and nothing driving it converts on.
+  the NF-kB the last row moves), or what a row with no subject and nothing driving it converts into
+  something (a degradation, acting only by its target's loss, has none and is bound apart).
   A cause another row makes in the state the row names stands for that row's inputs (MEK of
-  `MEK{pS218}`, EGFR of `EGFR{!EGF}`), and one a row names so of another's making is an
-  intermediate the rate may read or absorb: `X binds K` then `K{!X} phosphorylates M` reads X, K
-  absorbed; RAF -> MEK -> ERK reads RAF. Each input's sign is the one the rate shows, and its row's
+  `MEK{pS218}`, EGFR of `EGFR{!EGF}`). A row's own intermediate, which the rate may read or absorb,
+  is no cause of it while it has another: what it makes into a form another row names (`X binds K`
+  then `K{!X} phosphorylates M` reads X, K absorbed), or the member of a binding another row reads
+  free of the rest (`sorafenib binds RAF` then `RAF{~sorafenib}` reads sorafenib; S of `S binds S`
+  is its only cause, signed as holding S back); RAF -> MEK ->
+  ERK reads RAF, and `M moves` then `M{@nucleus}` reads M, the move's only cause. Each input's sign is the one the rate shows, and its row's
   claim must support it (`influence.signs`), read off the rows' own rules with no network expanded
   ([`overlap`](../src/petab_mcp/overlap.py)): each
   row is built alone by mass action, in whatever order the rows are written: a row's subject (INDRA's
@@ -70,14 +75,16 @@ Principles to hold onto when extending this package.
   the rows turning it there or making it new agree, where a row takes their product; a site turned both ways, modified; not
   from a row it drives unless that row is farther from the last, nor a form another row degrades
   or binds away from a partner the reader is free of, as 14-3-3 holds YAP1{pS127}).
-  A row changing a site the last row changes drives it by direct effect: up turning it the same way
-  or making the molecule new as it does (a second source: `J phosphorylates S at S1` beside
-  `K phosphorylates S at S1`, `X inhibits EGFR` beside `EGF inhibits EGFR`), down putting it back
-  (a phosphatase beside its kinase, a GEF beside a GAP, an inhibitor beside an activator of one
-  target). Any other row drives it along paths through the rows, each once: what a rule leaves (a
-  form it makes or takes, a molecule made new or taken away) drives a rule reading it in a state it
-  refutes, or is carried through a rule taking it unread (a move of what a kinase primed), never
-  into one putting it back (T's new M drives no degradation of it), each path signed by the product
+  A row changing what the last row changes drives it by direct effect: up turning a site the same
+  way, making new what it makes new, or, the last row making nothing new, taking away what it takes
+  away (a second source: `J phosphorylates S at S1` beside `K phosphorylates S at S1`, `X inhibits
+  EGFR` beside `EGF inhibits EGFR`, `T increases B` beside `U increases B`, two degradations of M),
+  down putting it back (a phosphatase beside its kinase, a GEF beside a GAP, an inhibitor beside an
+  activator of one target). Every row drives it along paths through the rows too, each once: what a
+  rule leaves (a form it makes or takes, a molecule made new or taken away, a bound partner with
+  it) drives a rule reading it in a state it refutes, or is carried through a rule taking it unread
+  (a move of what a kinase primed), never into one putting it back (T's new M drives no degradation
+  of it), nor a molecule taken away into a rule taking it away too, each path signed by the product
   of its steps; a binding's member by the rules binding it. One path of a sign supports it, as
   INDRA's model checker holds a statement: "sorafenib inhibits RAF" with "RAF phosphorylates MEK"
   supports inhibited only; a row with paths of both signs is unsigned, and one with no path to the
@@ -85,12 +92,15 @@ Principles to hold onto when extending this package.
   on the product) is refused. A row feeds another only on the reaction's way,
   composing into it or making the next catalyst, and only with what it makes, as it makes it. A
   claim the maths would drop is refused: a folded row whose effect nothing in the rate carries, a
-  folded row taking a form, or a partner bound, that no row that fires forms and nothing seeds
+  folded row taking or acting in a form, or a partner bound, that no row that fires forms and nothing seeds
   (alone it never fires; a row carrying a bond forms none, and rows feeding each other's catalysts
   fire only once a seed starts them; a seed of a complex counts from either side), a row that changes nothing, a row
   driven by what a composed step makes, a driver in a form the reaction does not have, a rate
   reading a form folded away or one nothing forms, an input the reaction takes whose read does not
-  move the rate or moves it against its sign, one molecule entering twice or in two roles (a
+  move the rate or moves it against its sign, a composite's rate reading what it only makes, a
+  folded row taking away a molecule the reaction takes or makes, not as the reaction does (folded,
+  it would no longer be lost: `S{-pS1} is degraded` beside `K phosphorylates S`), one
+  molecule entering twice or in two roles (a
   feedback row acting as the form the last row's catalyst folds from), a catalyst a row takes and gives back alike
   (written `by` it, the chain reads it as one), steps going round a loop, a row feeding back through the
   reaction's own product, by its subject or by what it takes (read the product in the last row's
@@ -104,7 +114,8 @@ Principles to hold onto when extending this package.
   sequestering RAF); a rule making the claim of a row before the last is refused, each written row
   being a binding of its own. A scheme composes nothing, so no rule makes what a folded row makes,
   and a rule taking it never fires. Each input is signed on the net rate of the last row's
-  reaction; where that reaction has no such rate (a Michaelis–Menten step, a dimer, nothing left
+  reaction, one standing for the folded enzyme at its conserved total, as an enzyme is (MEK folded
+  away, BRAF a drug binds, only free BRAF phosphorylating ERK); where that reaction has no such rate (a Michaelis–Menten step, a dimer, nothing left
   at steady state), nothing is claimed: each input is unsigned, and the warning says why. Every sign is read
   on the expanded reactions, as the net rate is: mass action and the way each runs are BioNetGen's;
   each such reading is kept and signed again on every version's bounds, as the net rate is, a

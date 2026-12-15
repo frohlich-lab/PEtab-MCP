@@ -53,6 +53,21 @@ def molecules(cp: pysb.ComplexPattern) -> list[Molecule]:
     return out
 
 
+def partners(rules) -> dict[tuple[str, str], set[tuple[str, str]]]:
+    """Each ``(monomer, site)`` a pattern of ``rules`` bonds, to each ``(monomer, site)`` it bonds
+    it to: whom a bond to any partner may join."""
+    out: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    for rule in rules:
+        for side in (rule.reactant_pattern, rule.product_pattern):
+            for cp in (cp for cp in side.complex_patterns if cp is not None):
+                found = molecules(cp)
+                for name, _, sites in found:
+                    for site, (_, bond) in sites.items():
+                        if isinstance(bond, tuple):
+                            out.setdefault((name, site), set()).add((found[bond[0]][0], bond[1]))
+    return out
+
+
 def _split(value) -> Site:
     """A site condition as ``(state, bond)``: a state alone is free, as BioNetGen reads it."""
     if isinstance(value, tuple):
@@ -194,7 +209,7 @@ def drives(t: Token, way: Action) -> bool:
     molecule of its ``whole``, or a marked site ``way`` reads in a value its mark refutes, unless
     ``way`` turns it to the mark itself: putting back what made it, or making it alike. A molecule
     made new is no way into a way undoing the one that made it (``T increases M``, then ``M is
-    degraded``)."""
+    degraded``), nor one taken away into a way taking it away alike (two degradations of it)."""
     return any(_reads(t, way, d, pairs) for d, pairs in _glueings(t.complex, way))
 
 
@@ -229,10 +244,13 @@ def reaches(t: Token, way: Action) -> bool:
 
 def _reads(t: Token, way: Action, d: int, pairs: dict[int, int]) -> bool:
     taken = way.takes[d]
-    return any(p in t.whole and not ((d, q) in way.gone and way.undoes(t.origin)) or any(
-        at == p and s in taken[q][2] and not agree(mark, taken[q][2][s]) and not (
+    return any(
+        p in t.whole and not ((d, q) in way.gone and (
+            way.undoes(t.origin) if t.sign > 0 else way.turns == t.origin.turns))
+        or any(at == p and s in taken[q][2] and not agree(mark, taken[q][2][s]) and not (
             (d, q, s) in way.changed and agree(way.changed[(d, q, s)][1], mark))
-        for (at, s), mark in t.marks.items()) for p, q in pairs.items())
+            for (at, s), mark in t.marks.items())
+        for p, q in pairs.items())
 
 
 def _rewrite(t: Token, way: Action, d: int, pairs: dict[int, int]) -> list[Token]:
