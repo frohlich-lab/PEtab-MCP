@@ -224,22 +224,13 @@ def to_antimony(
     # What the experiment sets stays whole (:mod:`reduction`): a form the conditions or a protocol
     # set.
     whole = set(set_keys.values())
-    # A row's regulators are checked on its reactions as BioNetGen expands the rules as written
-    # (:mod:`regulation`): reduced, a catalyst is out of its rule and a monomer is blocks, no
-    # longer the statement's agents.
-    # `time` kept itself: BioNetGen's export knows it by identity, and sympy's cache, once full,
-    # copies it.
+    # A row's regulators are checked on its binding's rules as written (:mod:`regulation`):
+    # reduced, a catalyst is out of its rule and a monomer is blocks, no longer the statement's
+    # agents.
     as_written = (
-        deepcopy(model, {id(time): time})
-        if reduce and any(e.implied or e.joint for e in emissions) else None
+        regulation.copied(model) if reduce and any(e.implied or e.joint for e in emissions)
+        else None
     )
-    if as_written is not None:
-        # The copy builds each expression again, evaluated, over parameters sympy takes as
-        # positive from their seeded values: a gate's `ko > 0` became True. Each is the original
-        # over the copy's components, every comparison as written.
-        components = {c.name: c for c in as_written.components}
-        for expression in as_written.expressions:
-            expression.expr = M.over(model.expressions[expression.name].expr, components)
     reduced = reduction.reduce(model, whole) if reduce else reduction.Reduction()
     # A readout over blocks of a split monomer is their product, so it is made after the split.
     amounts = {
@@ -388,11 +379,6 @@ def to_antimony(
             )
     if network is not None:
         network.update(reduction.sizes(model, reduced, present))
-    if as_written is not None:
-        if unreached:
-            _seed(as_written, [as_written.monomers[m.name] for m in unreached
-                               if m.name in as_written.monomers.keys()])
-        _expand(as_written)
     emissions = regulation.record(as_written or model, rows, emissions, times)
     sbml = export(model, "sbml")  # from the expansion above; BioNetGen does not run again
     base_names = {

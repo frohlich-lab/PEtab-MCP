@@ -105,8 +105,7 @@ def _rows(entry) -> tuple[pysb.Model, list[tuple], list]:
 
 def _alone(entry) -> tuple[pysb.Model, list[tuple], list]:
     """``entry``'s mechanism on a statement of agents named by role (row ``r``), joined to its
-    ``inputs`` before it, built with its ``companions``, with every complex its rules start from
-    present."""
+    ``inputs`` before it, built with its ``companions`` and expanded as the model is."""
     definition = entry["mechanism"]
     library = _library([definition])
     inputs = [notation.parse(row) for row in entry.get("inputs", [])]
@@ -119,23 +118,6 @@ def _alone(entry) -> tuple[pysb.Model, list[tuple], list]:
         rows += _parsed(companions["rows"], companions["bindings"], library)
     model, emissions = M.assemble(rows, {}, library)
     problem_sbml._seed(model, list(model.monomers))
-    present = {str(i.pattern) for i in model.initials}
-    for rule in model.rules:
-        for cp in rule.reactant_pattern.complex_patterns:
-            if cp is None:
-                continue
-            full = pysb.ComplexPattern([
-                mp.monomer(**{
-                    site: mp.monomer.site_states[site][0] if site in mp.monomer.site_states else None
-                    for site in mp.monomer.sites
-                } | mp.site_conditions)
-                for mp in cp.monomer_patterns
-            ], None)
-            if full.is_concrete() and str(full) not in present:
-                present.add(str(full))
-                amount = pysb.Parameter(f"__given{len(present)}", 1.0, _export=False)
-                model.add_component(amount)
-                model.add_initial(pysb.Initial(full, amount, _export=False))
     problem_sbml._expand(model)
     return model, rows, regulation.record(model, rows, emissions)
 
@@ -243,8 +225,8 @@ def test_the_corpus_entry_keeps_its_verdict(entry):
             continue
         assert "none" not in emission.rate, "a row with no net rate records a sign"
         reaction = regulation._reaction_of(stmt, emission, {r[2]: r[0] for r in rows})
-        rate = regulation.net_rate(model, emission.rules, reaction,
-                                   regulation.bound(emission, implied))
+        rate = regulation.net_rate(regulation.binding_model(model, emission.rules), emission.rules,
+                                   reaction, regulation.bound(emission, implied))
         if entry.get("problem"):
             rate = regulation.bounded(rate, _Problem(entry["problem"]))[0]
         for s, claim in claims.items():

@@ -3,12 +3,12 @@
 A regulator a chain implies ("sorafenib inhibits RAF" folded into "RAF phosphorylates MEK":
 inhibited by sorafenib, :attr:`mechanisms.Emission.implied`) is a claim about the reaction of its
 last row: which way the rate at which it makes its products moves as the regulator rises. That rate
-is the row's net rate J (:func:`net_rate`), read off the model the rows build, BioNetGen's expansion
-of every row's rules from the seeds (:func:`problem_sbml.to_antimony`), on the reactions the row's
-own rules make. So it is the rate of the row as built: its own agents in the states the model gives
-them, its bindings, and every species a regulator's pattern reads, however the mechanism spells
-it. Two names for one agent, an agent that is also a role: each reads the same species, so each is
-one amount in J.
+is the row's net rate J (:func:`net_rate`), read off its binding's own rules as the model writes
+them, expanded alone (:func:`binding_model`): the species the binding forms from one molecule of
+each pattern its rules take and each amount its rates read, none another row makes. So it is the
+rate of the binding as built: its own agents, its bindings, and every species a regulator's pattern
+reads, however the mechanism spells it. Two names for one agent, an agent that is also a role:
+each reads the same species, so each is one amount in J.
 
 J is the reaction's initial rate, the way an enzymologist measures inhibition: the row's
 intermediates at steady state, its products absent. Which species are which is the statement's to
@@ -40,6 +40,7 @@ import random
 import re
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+from itertools import count
 from time import monotonic
 
 import numpy as np
@@ -920,8 +921,10 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
     ``modulated_by``, the reason kept. A rate that can go negative or pass a pole
     (:func:`_well_posed`) claims no direction: ``modulated_by``. A ``modulated_by`` that also acts
     on a step taking the product away (:func:`_consuming`) is not signed. ``rows`` are
-    :func:`mechanisms.assemble`'s, ``model`` expanded, ``time`` over ``times`` (:func:`times`)."""
-    readings = refuse_against_chain(model, rows, emissions, times)
+    :func:`mechanisms.assemble`'s, ``model`` the rows' rules as written, each binding's read on a
+    model of its own (:func:`binding_model`), ``time`` over ``times`` (:func:`times`)."""
+    models: dict[str, pysb.Model] = {}
+    readings = refuse_against_chain(model, rows, emissions, times, models)
     stmts = {row[2]: row[0] for row in rows}
     out = []
     for (stmt, policy, prefix, *_), emission in zip(rows, emissions):
@@ -937,7 +940,8 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
         rate = none = None
         failed = False
         try:
-            rate = net_rate(model, emission.rules, reaction, bound(emission, stated))
+            model_ = _model_of(model, emission, models)
+            rate = net_rate(model_, emission.rules, reaction, bound(emission, stated))
         except MechanismError as exc:
             none = str(exc)
         except Exception:  # noqa: BLE001 - a check that breaks claims nothing; never a crash
@@ -947,14 +951,15 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
             out.append(replace(emission, derived=_unsigned(positions),
                                rate={"none": none} | ({"failed": True} if failed else {})))
             continue
-        consumes = _consuming(model, emission, reaction, stated)
+        consumes = _consuming(model_, emission, reaction, stated)
         signed, domain = _timed(rate, times)
         ill = not _well_posed(signed.value)
         deadline = monotonic() + ROW_SECONDS
         found = {s: None if ill else _shown_safely(signed, s, prefix, domain)
                  if monotonic() < deadline else None for s in positions}
         for s in (s for s, way in found.items() if way == 0):
-            raise MechanismError(_unseen(model, emission, stmt, reaction, policy, prefix, stated, s))
+            raise MechanismError(_unseen(model_, emission, stmt, reaction, policy, prefix, stated,
+                                         s))
         kept = stored(rate) | ({"consumes": consumes} if consumes else {}) | (
             {"ill_posed": True} if ill else {})
         out.append(replace(emission, derived=_derived(_unupgraded(found, consumes)), rate=kept))
@@ -984,13 +989,104 @@ def _reading(model: pysb.Model, rx: dict, inputs: dict[str, set[int]]
     return over(rate, species | _named(model.parameters, [rate]) | {time.name: TIME}), amounts
 
 
-def refuse_against_chain(model: pysb.Model, rows: list[tuple], emissions, times=None
-                         ) -> dict[str, list[dict]]:
+def copied(model: pysb.Model) -> pysb.Model:
+    """A copy of ``model``, ``time`` itself (BioNetGen's export knows it by identity, and sympy's
+    cache, once full, copies it), each expression over the copy's components as written: the copy
+    builds each again, evaluated, over parameters sympy takes as positive from their seeded values,
+    so a gate's `ko > 0` became True."""
+    from .mechanisms import over
+
+    out = deepcopy(model, {id(time): time})
+    components = {c.name: c for c in out.components}
+    for expression in out.expressions:
+        expression.expr = over(model.expressions[expression.name].expr, components)
+    return out
+
+
+def binding_model(model: pysb.Model, rules) -> pysb.Model:
+    """``model``'s ``rules`` alone, expanded from one molecule of each pattern they take and of
+    each amount their rates read (:func:`_concrete`): the species the binding forms itself, no
+    form another row makes (K bound to X by a row `X binds K` beside it)."""
+    from .problem_sbml import _expand
+
+    source = copied(model)
+    own = pysb.Model(_export=False)
+    for component in source.components:
+        if not isinstance(component, pysb.Rule) or component.name in rules:
+            own.add_component(component)
+    own.reset_equations()  # the observables' species, were ``model`` expanded
+    seeded: list[pysb.ComplexPattern] = []
+    for cp in [*(cp for rule in own.rules for cp in rule.reactant_pattern.complex_patterns),
+               *(cp for o in _all_observables(own, rules)
+                 for cp in o.reaction_pattern.complex_patterns)]:
+        if cp is None or (species := _concrete(own, cp)) is None or any(
+                species.is_equivalent_to(x) for x in seeded):
+            continue
+        seeded.append(species)
+        name = next(n for k in count(len(seeded)) if (n := f"seed_{k}") not in own.components.keys())
+        own.add_component(amount := pysb.Parameter(name, 1.0, _export=False))
+        own.add_initial(pysb.Initial(species, amount, _export=False))
+    _expand(own)
+    return own
+
+
+def _model_of(model: pysb.Model, emission, models: dict) -> pysb.Model:
+    """The model of ``emission``'s binding (:func:`binding_model`), built once into ``models``."""
+    if emission.prefix not in models:
+        models[emission.prefix] = binding_model(model, emission.rules)
+    return models[emission.prefix]
+
+
+def _concrete(model: pysb.Model, cp: pysb.ComplexPattern) -> pysb.ComplexPattern | None:
+    """``cp`` as one species: each site as written, every other as it starts
+    (:func:`mechanisms.default_state`), a bond to any partner joined to the molecule of ``cp``
+    INDRA names the site after, or, ``cp`` one molecule, to a new one of that partner as it starts
+    (``EGFR{!EGFR}``, a dimer). ``None`` where that is no one species."""
+    from .mechanisms import default_state
+    from .overlap import _split
+
+    def bind(state: dict, site: str, bond: int) -> None:
+        state[site] = bond if (written := _split(state.get(site))[0]) is None else (written, bond)
+
+    mps = list(cp.monomer_patterns)
+    states = [default_state(mp.monomer) for mp in mps]
+    loose, numbers = [], count(100)
+    for i, mp in enumerate(mps):
+        for site, value in mp.site_conditions.items():
+            state, bond = _split(value)
+            if isinstance(state, str):
+                states[i][site] = state
+            if isinstance(bond, int):
+                bind(states[i], site, bond)
+            elif bond is pysb.ANY:
+                loose.append((i, site))
+    for i, site in loose:
+        back = mps[i].monomer.name.lower()
+        j = next((j for j, mp in enumerate(mps) if j != i and mp.monomer.name.lower() == site
+                  and back in mp.monomer.sites and _split(states[j].get(back))[1] is None), None)
+        if j is None:
+            partner = next((m for m in model.monomers if m.name.lower() == site
+                            and back in m.sites), None)
+            if partner is None or len(cp.monomer_patterns) > 1:
+                return None
+            mps.append(pysb.MonomerPattern(partner, {}, None))
+            states.append(default_state(partner))
+            j = len(mps) - 1
+        bind(states[i], site, bond := next(numbers))
+        bind(states[j], back, bond)
+    species = pysb.ComplexPattern([mp.monomer(**state) for mp, state in zip(mps, states)],
+                                  cp.compartment)
+    return species if species.is_concrete() else None
+
+
+def refuse_against_chain(model: pysb.Model, rows: list[tuple], emissions, times=None,
+                         models: dict | None = None) -> dict[str, list[dict]]:
     """Refuse a joint binding whose last row's reaction takes a chain subject and moves against
     the chain with it, beside what mass action does: its coefficient alone is read
-    (:func:`_reading`), signed as J is (:func:`_coefficient`), ``time`` over ``times``. The net rate
-    signs every other input (:func:`record`). Returns each binding's readings, by the prefix of
-    its row joined last, for :func:`resign` to sign again."""
+    (:func:`_reading`) on the binding's own model (:func:`binding_model`, kept in ``models`` by
+    prefix), signed as J is (:func:`_coefficient`), ``time`` over ``times``. The net rate signs
+    every other input (:func:`record`). Returns each binding's readings, by the prefix of its row
+    joined last, for :func:`resign` to sign again."""
     from collections import Counter
 
     from .constraints import _subject
@@ -1003,15 +1099,16 @@ def refuse_against_chain(model: pysb.Model, rows: list[tuple], emissions, times=
             continue
         key, binding = emission.joint, JOIN.join(emission.joint)
         over = tuple(stmts[p] for p in key)
+        own = _model_of(model, emission, {} if models is None else models)
         signs = _chain_links(over, list(key))[2]
         claim = _reaction_of(over[-1], emission, stmts)
-        effects = _claim(model, claim)
+        effects = _claim(own, claim)
         drivers = [(j, c, next(iter(signs[j])) if len(signs[j]) == 1 else None,
-                    _containing(model, [c], alone=True), _containing(model, [c]))
+                    _containing(own, [c], alone=True), _containing(own, [c]))
                    for j in range(len(key) - 1) if (c := _subject(over[j])) is not None]
-        for rx in (rx for rx in model.reactions if set(rx["rule"]) & set(emission.rules)):
+        for rx in (rx for rx in own.reactions if set(rx["rule"]) & set(emission.rules)):
             uses, gives = (Counter(mp.monomer.name for i in rx[side]
-                                   for mp in model.species[i].monomer_patterns)
+                                   for mp in own.species[i].monomer_patterns)
                            for side in ("reactants", "products"))
             if _runs(rx, effects) != 1 or not _fits(claim, uses, gives):
                 continue
@@ -1019,11 +1116,11 @@ def refuse_against_chain(model: pysb.Model, rows: list[tuple], emissions, times=
                 if not want or not any(rx["reactants"].count(i) > rx["products"].count(i)
                                        for i in holding):
                     continue
-                value, amounts = _reading(model, rx, {"c": species})
+                value, amounts = _reading(own, rx, {"c": species})
                 if amounts["c"] not in value.free_symbols:
                     continue
                 rate = NetRate(value, {"c": (amounts["c"],)},
-                               parameters={p.name: p.name for p in model.parameters})
+                               parameters={p.name: p.name for p in own.parameters})
                 reading = {
                     "rate": stored(rate), "want": want, "binding": binding,
                     "says": f"by row {key[j]!r}, {agent.name} {'raises' if want > 0 else 'lowers'} "

@@ -28,12 +28,6 @@
   "verdict": "accepted"
  },
  "issue140/one_bound_one_read": {
-  "derived": {
-   "p": {
-    "modulated_by_0": "inhibited_by",
-    "modulated_by_1": "inhibited_by"
-   }
-  },
   "verdict": "accepted"
  },
  "issue140/stated_state": {
@@ -83,15 +77,6 @@
   "verdict": "refused"
  },
  "netrate/t14/hill": {
-  "derived": {
-   "p": {
-    "modulated_by_0": "inhibited_by",
-    "modulated_by_1": "inhibited_by",
-    "modulated_by_2": "inhibited_by",
-    "modulated_by_3": "inhibited_by",
-    "modulated_by_4": "inhibited_by"
-   }
-  },
   "verdict": "accepted"
  },
  "netrate/t17/enzyme_degraded": {
@@ -107,11 +92,6 @@
   "verdict": "refused"
  },
  "netrate/t21/2reg": {
-  "derived": {
-   "p": {
-    "modulated_by_0": "inhibited_by"
-   }
-  },
   "verdict": "accepted"
  },
  "netrate/t22/activated_by": {
@@ -199,6 +179,11 @@
   "verdict": "accepted"
  },
  "prover/c1/27": {
+  "derived": {
+   "conv": {
+    "inhibited_by_0": "modulated_by"
+   }
+  },
   "verdict": "accepted"
  },
  "prover/c1/29": {
@@ -214,7 +199,8 @@
  "prover/constant/exp": {
   "derived": {
    "conv": {
-    "activated_by_0": "modulated_by"
+    "activated_by_0": "modulated_by",
+    "inhibited_by_0": "modulated_by"
    }
   },
   "verdict": "accepted"

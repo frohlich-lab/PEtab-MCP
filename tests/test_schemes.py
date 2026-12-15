@@ -757,9 +757,9 @@ def test_a_step_given_back_by_the_last_stays_a_catalyst_of_the_composite():
         (None, (Conversion(None, [_A], [_C]), Conversion(None, [Agent("D")], [_C]),
                 Conversion(None, [_C], [_B])), {"rate": "kcat"},
          r"rows 'r1' and 'r2' both make `C`, which the chain's last steps take once"),
-        # Steps that undo each other through new molecules compose into nothing.
+        # Steps that undo each other through new molecules drive nothing.
         (None, (Conversion(None, [_A], [_B]), Conversion(None, [_B], [_A])), {"rate": "kcat"},
-         r"its rows undo each other"),
+         r"no path leads from \['r1'\]"),
     ],
 )
 def test_a_chain_is_refused_where_its_rows_do_not_drive_its_end(scheme, stmts, written, match):

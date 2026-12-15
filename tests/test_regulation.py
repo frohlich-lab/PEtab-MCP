@@ -499,17 +499,21 @@ def test_a_joint_scheme_folds_a_row_it_writes_no_step_for(scheme, parameters, mo
     assert end.rate["regulators"]["inhibited_by_0"]
 
 
-def test_a_joint_scheme_reads_no_input_that_takes_part_or_that_a_folded_row_changes():
+def test_a_joint_scheme_reads_no_input_that_takes_part_and_each_a_folded_row_only_takes():
     """ERK, which MEK phosphorylates, takes part in the reaction, so it is no input; RAF, which a
-    folded row changes, is one only where the scheme reads it."""
+    folded row inhibits but makes in no state another row asks of it, is one."""
     erk = _scheme_chain(["x: ERK inhibits MEK", "p: MEK phosphorylates ERK at T202"],
                         "enz() + sub(mod_1='off') >> enz() + sub(mod_1='on') @ kc/(1 + amount(subj))",
                         "kc")
     assert (erk.implied, erk.regulator_molecules) == ({}, ())
-    raf = _scheme_chain(
-        ["x: D inhibits RAF", "r: RAF phosphorylates MEK at S218", "p: MEK phosphorylates ERK at T202"],
-        "sub_1() + sub_2(mod_2='off') >> sub_1() + sub_2(mod_2='on') @ kc/(1 + amount(subj))", "kc")
-    assert {k: [a["name"] for a in v] for k, v in raf.implied.items()} == {"inhibited_by": ["D"]}
+    rows = ["x: D inhibits RAF", "r: RAF phosphorylates MEK at S218", "p: MEK phosphorylates ERK at T202"]
+    scheme = "sub_1() + sub_2(mod_2='off') >> sub_1() + sub_2(mod_2='on') @ kc{}/(1 + amount(subj))"
+    with pytest.raises(MechanismError, match=r"its subject RAF an input of it, but the scheme reads "
+                                             r"RAF nowhere"):
+        _scheme_chain(rows, scheme.format(""), "kc")
+    raf = _scheme_chain(rows, scheme.format("*amount(enz_1)"), "kc")
+    assert {k: [a["name"] for a in v] for k, v in raf.implied.items()} == {
+        "inhibited_by": ["D"], "activated_by": ["RAF"]}
 
 
 def test_a_joint_scheme_reads_its_input_only_as_its_row_writes_it():
@@ -531,7 +535,7 @@ def test_a_binding_reads_no_name_the_model_builds():
 
 def test_a_joint_scheme_refuses_a_row_it_drops_without_effect():
     with pytest.raises(MechanismError, match=r"row 'r1' is folded into the reaction of the row joined "
-                                             r"last, .* it has no subject to read"):
+                                             r"last, its input C, but the scheme reads C nowhere"):
         _scheme_chain(["r1: C -> D + E", "r2: D -> X"], "obj_from_1() >> obj_to_1() @ k", "k")
     with pytest.raises(MechanismError, match=r"row 'r1' is folded into the reaction of the row joined "
                                              r"last, .* it has no subject to read"):
@@ -1232,8 +1236,8 @@ def test_one_agent_is_one_amount_however_it_is_named(regulators, rate, implied, 
 
 def test_overlapping_patterns_of_one_agent_claim_no_direction():
     """review of #128, b_overlap: D phosphorylated and D in all its forms share a species, so
-    neither moves J alone, whatever either rate does on its own. D inhibiting A feeds the A that D
-    phosphorylated activates: both ways."""
+    neither moves J alone, whatever either rate does on its own. D inhibiting the A that D
+    phosphorylated activates lowers it."""
     *_, emission = _build(
         [("k: K phosphorylates D at S10", "indra_default"),
          _regulated("r: A becomes B", "two", "A", ("activated", "D{pS10}"), ("inhibited", "D"))],
@@ -1241,22 +1245,22 @@ def test_overlapping_patterns_of_one_agent_claim_no_direction():
               based_on="mass_action") | {"policy": "two"},
     )
     assert {k: [x["name"] for x in v] for k, v in emission.implied.items()} == {
-        "activated_by": ["D"], "modulated_by": ["D"]}
-    assert emission.derived == {"activated_by_0": "modulated_by"}
+        "activated_by": ["D"], "inhibited_by": ["D"]}
+    assert emission.derived == {"activated_by_0": "modulated_by", "inhibited_by_0": "modulated_by"}
 
 
 def test_a_large_rate_signs_each_input_in_bounded_time():
     """gexpr13's four inputs each get their sign, factor by factor, in bounded time; one the rate
-    does not provably move one way is unsigned. Each control row of TF feeds the form another
-    turns back: every input is implied both ways."""
+    does not provably move one way is unsigned."""
+    signed = {"activated_by_0": "modulated_by", "activated_by_1": "modulated_by"}
     for inhibition, derived in [
         # 1 - rho2*X/(H2 + X) turns negative for rho2 > 1, and J with it: no input of it is given a
         # direction.
-        ("*(1 - rho2*amount(subj_0)/(H2 + amount(subj_0)))", {}),
+        ("*(1 - rho2*amount(subj_0)/(H2 + amount(subj_0)))",
+         signed | {"inhibited_by_0": "modulated_by", "inhibited_by_1": "modulated_by"}),
         # Kept positive, J falls with S2 and S5, each only in the denominator; S3 and S4, in the
         # numerator and the denominator both, are unsigned.
-        ("/(1 + rho2*amount(subj_0)/(H2 + amount(subj_0)))",
-         {"modulated_by_0": "inhibited_by", "modulated_by_3": "inhibited_by"}),
+        ("/(1 + rho2*amount(subj_0)/(H2 + amount(subj_0)))", signed),
     ]:
         start = time.monotonic()
         *_, emission = _build([_SKI], _gexpr13(inhibition))
@@ -1483,15 +1487,14 @@ def test_a_product_that_makes_itself_is_refused_alike_alone_or_beside_a_basal_st
 def test_a_rate_of_several_steps_is_signed_through_their_coefficients():
     """review of #128, netrate #8: three saturating regulators on the catalytic step of two made J
     too large to sign whole, though the one-step twin signs all three. Signed by the chain rule
-    through each step's coefficient, on J over the coefficients (King and Altman's form). I's row
-    feeds the ERK A turns back: I implied both ways, J's sign recorded; A, whose product I takes
-    back, up only."""
+    through each step's coefficient, on J over the coefficients (King and Altman's form): A up, I
+    down."""
     factor = ("*(1 + a*amount(subj_0)/(Ha + amount(subj_0)))"
               "/(1 + r*amount(subj_1)/(Hi + amount(subj_1)))")
     *_, emission = _build([_phospho(("activated", "A"), ("inhibited", "I"))], _scheme(
         "Phosphorylation", _at(_TWO_STEPS.format(kf="kf", kr="kr", kc="kc" + factor), 2),
         "kf", "kr", "kc", "a", "r", "Ha", "Hi"))
-    assert emission.derived == {"modulated_by_0": "inhibited_by"}
+    assert emission.derived == {}
 
 
 @pytest.mark.parametrize("row, on", [("c: A + E -> B + E", "A"), ("c: L + R -> L + R{pS10}", "R")])
@@ -2215,7 +2218,8 @@ def _joint(rows, scheme, parameters) -> tuple:
              r"row 'y' folds into the rate of row 'r' with nothing carrying its effect"),
             # The last row's own catalyst carries no row changing something else.
             ([(("c1: E phosphorylates X at S1", "c2: X{pS1} activates S", "c3: E phosphorylates S at T2"),
-               "fold")], _PHOS, r"rows 'c1', 'c2' fold into the rate of row 'c3' with nothing"),
+               "fold")], _PHOS, r"row 'c1' folds into the rate of row 'c3' with nothing carrying "
+                                r"its effect: its subject E is the last row's own catalyst"),
         ]],
     # a_chain_is_refused_where_round_six_found_it_unfaithful
     *[(rows, [definition], MechanismError, match) for rows,definition,match in [
@@ -2275,7 +2279,7 @@ def _joint(rows, scheme, parameters) -> tuple:
             # A row on the last row's own catalyst, read as that catalyst, carries nothing.
             ([(("r1: E activates E", "r2: E phosphorylates A at T1"), "fold")],
              _rate_of("Phosphorylation", "k*subj_0", "k"),
-             r"Its subject E is the last row's own catalyst"),
+             r"its subject E is the last row's own catalyst"),
         ]],
     # round twenty-three: the complex a binding makes, fed back to its own formation.
     ([(("x: E{!S} inhibits E", "b: E binds S"), "fold")],
@@ -2405,19 +2409,24 @@ def _joint(rows, scheme, parameters) -> tuple:
     ([(("b: IKB binds NFKB binds P", "m: NFKB{~IKB, !P} moves from cytoplasm to nucleus"), "fold")],
      [_rate_of("Translocation", "k*members_2_0/(1+members_0_0)", "k")], MechanismError,
      r"row 'b' binds `NFKB`, which the chain's last row takes"),
-    # round twenty-six: a second source of the last row's product, as its removal is, by rate or
-    # by scheme.
-    *[([((row, "p: K phosphorylates S at S1"), policy)], [definition], MechanismError,
-       rf"row '{row[0]}' makes `S\{{pS1\}}`, which row 'p' makes too")
-      for row in ("c: U increases S{pS1}", "c: A -> S{pS1}", "j: J phosphorylates S at S1")
-      for policy, definition in [
-          ("fold", _rate_of("Phosphorylation", "k*enz_1", "k")),
-          ("joint", _scheme("Phosphorylation", "enz_1() + sub_1(mod_1='off') >> enz_1() + "
-                                               "sub_1(mod_1='on') @ kc", "kc", policy="joint"))]],
-    # round twenty-six: a complex's members alike in either order.
+    # round twenty-six: a second source of the last row's product its scheme reads nowhere, or a
+    # rate where it is no subject to enter the reaction.
+    *[([((row, "p: K phosphorylates S at S1"), policy)], [definition], MechanismError, match)
+      for row, policy, definition, match in [
+          (row, "joint", _scheme("Phosphorylation", "enz_1() + sub_1(mod_1='off') >> enz_1() + "
+                                                    "sub_1(mod_1='on') @ kc", "kc", policy="joint"),
+           rf"row '{row[0]}' is folded into the reaction of the row joined last, {what}, but the "
+           rf"scheme reads {name} nowhere")
+          for row, what, name in [("c: U increases S{pS1}", "its subject U an input of it", "U"),
+                                  ("c: A -> S{pS1}", "its input A", "A"),
+                                  ("j: J phosphorylates S at S1", "its subject J an input of it", "J")]
+      ] + [("c: A -> S{pS1}", "fold", _rate_of("Phosphorylation", "k*enz_1", "k"),
+            r"row 'c' folds into the rate of row 'p' with nothing carrying its effect: A, an input "
+            r"of it, is read nowhere")]],
+    # round twenty-six: a complex's members alike in either order, each read.
     *[([(("b: A binds B binds C", "p: A{!B, !C} phosphorylates S at S1"), "fold"), (w, "indra_default")],
        [_rate_of("Phosphorylation", "k*members_1_0", "k")], MechanismError,
-       r"folds `C` out of its reaction, read nowhere, .* row 'w'")
+       r"C, an input of it, is read nowhere: read it by its role \(`members_2_0`\)")
       for w in ("w: B binds C", "w: C binds B")],
     # round twenty-seven: a move of the last row's catalyst in the form it starts in; a need
     # written as the object's other activity, or carried by the rows that need it; rows feeding
@@ -2441,28 +2450,19 @@ def _joint(rows, scheme, parameters) -> tuple:
        "joint")], [_scheme("Phosphorylation", "sub_2(mod_2='off') >> sub_2(mod_2='on') @ "
                                               "kc*amount(enz_0)", "kc", policy="joint")],
      MechanismError, r"row 'b' acts as `M\{pS1\}`"),
-    # round twenty-seven: a control row as a second source of the last row's product, or acting on
-    # that product; a step putting back another's site only on the product.
-    *[([(rows, "fold")], [_rate_of(stype, rate, *("k", "K")[:1 + ("K" in rate)])], MechanismError,
-        match) for rows, stype, rate, match in [
-        (("x: X inhibits EGFR", "a: EGF inhibits EGFR"), "Inhibition", "k*subj_1*(1+subj_0/K)",
-         r"row 'x' makes `EGFR\{activity:off\}`, which row 'a' makes too"),
-        (("y: Y activates S", "x: X activates S"), "Activation", "k*subj_1*subj_0",
-         r"row 'y' makes `S\{activity:on\}`, which row 'x' makes too"),
-        (("h: H is a GEF for RAS", "s: SOS is a GEF for RAS"), "Gef", "k*gef_1*gef_0",
-         r"row 'h' makes `RAS\{gtpbound:on\}`, which row 's' makes too"),
+    # round twenty-seven: a control row acting on the last row's product, or a step putting back
+    # another's site only on the product, drives nothing.
+    *[([(rows, "fold")], [_rate_of(stype, rate, *("k", "K")[:1 + ("K" in rate)], **more)],
+        MechanismError, rf"no path leads from \['{loose}'\]")
+      for rows, stype, rate, more, loose in [
         (("x: X activates S{pS1}", "p: K phosphorylates S at S1"), "Phosphorylation",
-         "k*enz_1*subj_0", r"S\{pS1, activity:off\}, which row 'p' makes, drives its reaction"),
-        (("x: X activates C", "p: A -> C"), "Conversion", "k/(1+subj_0/K)",
-         r"C\{activity:off\}, which row 'p' makes, drives its reaction"),
+         "k*enz_1*subj_0", {}, "x"),
+        (("x: X activates C", "p: A -> C"), "Conversion", "k/(1+subj_0/K)", {}, "x"),
         (("j: J phosphorylates S at S2", "d: P dephosphorylates S{pS1} at S2",
-          "p: K phosphorylates S at S1"), "Phosphorylation", "k*enz_2*enz_0/(1+enz_1/K)",
-         r"S\{pS1\}, which row 'p' makes, drives its reaction"),
-        (("x: X activates G", "s: T increases G"), "IncreaseAmount", "k/(1+subj_0/K)",
-         r"G\{activity:off\}, which row 's' makes, drives its reaction")]],
-    ([(("r0: U inhibits M", "r1: Q -> M by X"), "fold")],
-     [_rate_of("Conversion", "k*subj_1*subj_0", "k", based_on="mass_action")], MechanismError,
-     r"row 'r0' makes `M\{activity:off\}`, which row 'r1' makes too"),
+          "p: K phosphorylates S at S1"), "Phosphorylation", "k*enz_2*enz_0/(1+enz_1/K)", {}, "d"),
+        (("x: X activates G", "s: T increases G"), "IncreaseAmount", "k/(1+subj_0/K)", {}, "x"),
+        (("r0: U inhibits M", "r1: Q -> M by X"), "Conversion", "k*subj_1*subj_0",
+         {"based_on": "mass_action"}, "r0")]],
 ])
 def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definitions, error, match):
     with pytest.raises(error, match=match):
@@ -2514,19 +2514,16 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
         ]],
     # a_chain_builds_and_signs_where_round_four_found_it_wrong
     *[(rows, [definition], {"implied": implied, "derived": derived}) for rows,definition,implied,derived in [
-            # A phosphatase undoing what the kinase makes drives it both ways: it drains the
-            # catalyst and feeds the kinase its substrate. J's sign is the one recorded.
+            # A phosphatase undoing what the kinase makes lowers it.
             ([(("r: RAF phosphorylates MEK at S218", "d: PP2A dephosphorylates MEK at S218",
                 "p: MEK{pS218} phosphorylates ERK at T185"), "fold")],
              _rate_of("Phosphorylation", "k*enz_0/(1 + enz_1)", "k"),
-             {"activated_by": ["RAF"], "modulated_by": ["PP2A"]},
-             {"modulated_by_0": "inhibited_by"}),
+             {"activated_by": ["RAF"], "inhibited_by": ["PP2A"]}, {}),
             # A control row feeds no phosphatase it does not turn: C stays an inhibitor, reversed.
             ([(("x: C inhibits E", "k: K phosphorylates E at S5", "d: P dephosphorylates E at S5",
                 "p: E{pS5} phosphorylates S at S1"), "fold")],
              _rate_of("Phosphorylation", "k*subj_0*enz_1/(1 + enz_2/K)", "k", "K"),
-             {"inhibited_by": ["C"], "activated_by": ["K"], "modulated_by": ["P"]},
-             {"inhibited_by_0": "activated_by", "modulated_by_0": "inhibited_by"}),
+             {"inhibited_by": ["C", "P"], "activated_by": ["K"]}, {"inhibited_by_0": "activated_by"}),
             # A step feeding a control row that ends the chain composes into its activation.
             ([(("p: CDK7 phosphorylates CDK1 at T161", "a: CycB activates CDK1{pT161}"), "fold")],
              _rate_of("Activation", "k*enz_0", "k"), {"activated_by": ["CDK7"]}, {}),
@@ -2536,21 +2533,21 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
         ]],
     # a_chain_builds_and_signs_where_round_five_found_it_wrong
     *[(rows, [definition], {"implied": implied, "derived": derived}) for rows,definition,implied,derived in [
-            # A GAP starves RAF's binding of RAS: no path through the binding's own undoing (fewer
-            # bound, fewer coming apart) reads it the other way.
+            # A GAP starves RAF's binding of RAS, the RAS it binds read.
             ([(("r0: NF1 is a GAP for RAS", "r1: RAS{gtpbound:on} binds RAF",
                 "r2: RAF{!RAS} phosphorylates MEK at S218"), "fold"),
               ("r3: SOS is a GEF for RAS", "indra_default")],
-             _rate_of("Phosphorylation", "k/(1+gap_0/K)", "k", "K"), {"inhibited_by": ["NF1"]}, {}),
+             _rate_of("Phosphorylation", "k*ras/(1+gap_0/K)", "k", "K"),
+             {"inhibited_by": ["NF1"], "activated_by": ["RAS"]}, {}),
             # The trace carried through a move and a binding of what moved.
             ([(("r0: K phosphorylates A at S1", "r1: A{pS1} moves from cytoplasm to nucleus",
                 "r2: A{pS1, @nucleus} binds B", "r3: B{!A} phosphorylates S at T1"), "fold")],
              _rate_of("Phosphorylation", "k*enz_0", "k"), {"activated_by": ["K"]}, {}),
-            # A phosphatase before its kinase drives it both ways, as after it.
+            # A phosphatase before its kinase lowers it, as after it.
             ([(("k: P dephosphorylates M at S1", "j: K phosphorylates M at S1",
                 "r: M{pS1} phosphorylates A at S2"), "fold")],
              _rate_of("Phosphorylation", "kc*enz_1*enz_0", "kc"),
-             {"modulated_by": ["P"], "activated_by": ["K"]}, {"modulated_by_0": "activated_by"}),
+             {"inhibited_by": ["P"], "activated_by": ["K"]}, {"inhibited_by_0": "activated_by"}),
             # What a row with no subject converts on is its input, signed along the chain.
             ([(("j: X becomes K", "k: R phosphorylates K at S1", "r: K{pS1} phosphorylates A at S2"),
                "fold")], _rate_of("Phosphorylation", "kc*enz_1/(1+source_0)", "kc"),
@@ -2565,11 +2562,11 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
         ]],
     # a_chain_builds_where_round_six_found_it_refused
     *[(rows, [definition], {"implied": implied}) for rows,definition,implied in [
-            # Two kinases of one site, each an input both ways: each spends the other's substrate.
+            # Two kinases of one site each raise it.
             ([(("a: RAF phosphorylates MEK at S218", "b: BRAF phosphorylates MEK at S218",
                 "p: MEK{pS218} phosphorylates ERK at T185"), "fold")],
              _rate_of("Phosphorylation", "k*enz_0+k2*enz_1", "k", "k2"),
-             {"modulated_by": ["RAF", "BRAF"]}),
+             {"activated_by": ["RAF", "BRAF"]}),
             # A control subject the reaction takes in a sub-form: signed by its coefficient.
             ([(("x: S{pS1} inhibits K", "r: K phosphorylates S at S2"), "fold"),
               ("l: Q phosphorylates S at S1", "indra_default")],
@@ -2612,19 +2609,17 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
              {"activated_by_0": "modulated_by"}, {}),
             # Cetuximab blocking EGF's activation of EGFR: an input of that activation.
             ([(("x: CETUXIMAB inhibits EGFR", "a: EGF activates EGFR"), "fold")],
-             _rate_of("Activation", "k*subj_1/(1+subj_0/K)", "k", "K"),
-             {"modulated_by_0": "inhibited_by"}, {}),
+             _rate_of("Activation", "k*subj_1/(1+subj_0/K)", "k", "K"), {}, {}),
             ([(("x: CETUXIMAB inhibits EGFR", "a: EGF activates EGFR"), "fold")],
-             _rate_of("Activation", "k*subj_1*subj_0", "k"),
-             {"modulated_by_0": "activated_by"}, {}),
+             _rate_of("Activation", "k*subj_1*subj_0", "k"), {"inhibited_by_0": "activated_by"}, {}),
         ]],
     # round fourteen
     *[(rows, [definition], {"implied": implied, "derived": derived, "ways": ways})
       for rows, definition, implied, derived, ways in [
-            # A GEF before a GAP drives the GAP's turn both ways: it feeds it and undoes it.
+            # A GEF before a GAP undoes the GAP's turn: it lowers it.
             ([(("x: SOS1 is a GEF for KRAS", "g: NF1 is a GAP for KRAS"), "fold"),
               ("z: SOS2 is a GEF for KRAS", "indra_default")], _rate_of("Gap", "k*gap_1*gef_0", "k"),
-             {"modulated_by": ["SOS1"]}, {"modulated_by_0": "activated_by"}, {}),
+             {"inhibited_by": ["SOS1"]}, {"inhibited_by_0": "activated_by"}, {}),
         ]],
     # round fifteen
     *[(rows, [definition], {"implied": implied, "derived": derived, "ways": ways})
@@ -2638,7 +2633,7 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
             # An input of a conversion turning the state keeps that turn.
             ([(("x: X inhibits EGFR", "a: EGFR{activity:off} becomes EGFR{activity:on}"), "fold")],
              _rate_of("PopulationTransition", "k/(1+subj_0)", "k", based_on="mass_action"),
-             {"modulated_by": ["X"]}, {"modulated_by_0": "inhibited_by"}, {}),
+             {"inhibited_by": ["X"]}, {}, {}),
         ]],
     # round sixteen
     *[(rows, [definition], {"implied": implied, "derived": derived})
@@ -2659,36 +2654,37 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
                 "DecreaseAmount", "obj_1(ub='n') >> obj_1(ub='y') @ ku*amount(subj_1)/(1+amount("
                 "subj_0))\nobj_1(ub='y') >> None @ kd\nNone >> obj_1() @ ks", "ku", "kd", "ks"),
              {"inhibited_by": ["NUTLIN"]}, {}),
-            # An input of a row turning two molecules, one spent on the other, drives it both ways.
+            # A row turning two molecules, one spent on the other, lowered by one putting back the
+            # one it spends.
             ([(("x: X activates K", "r: K{activity:on} + C{activity:off} -> K{activity:off} + "
                 "C{activity:on}"), "fold"), ("z: L activates K", "indra_default")],
              _rate_of("Conversion", "k*(1+subj_0)", "k", based_on="mass_action"),
-             {"modulated_by": ["X"]}, {"modulated_by_0": "activated_by"}),
+             {"inhibited_by": ["X"]}, {"inhibited_by_0": "activated_by"}),
         ]],
     # round eighteen: a `|` line making the last row's claim product-first is turned round: D
     # read on the claim's own half.
     ([(("x: D inhibits K", "p: K phosphorylates S at S1"), "joint")], [_joint_scheme(
         "Phosphorylation", "enz_1() + sub_1(mod_1='on') | enz_1() + sub_1(mod_1='off') @ kq, "
         "kc/(1+amount(subj_0))", "kq", "kc")], {"implied": {"inhibited_by": ["D"]}, "derived": {}}),
-    # round twenty-one: a phosphatase undoing a removal chain's step drives it both ways.
+    # round twenty-one: a phosphatase undoing a removal chain's step lowers it.
     ([(("k: K phosphorylates S at S1", "p: P dephosphorylates S at S1", "d: S{pS1} is degraded"),
        "fold")], [_rate_of("DecreaseAmount", "k/(1+enz_1)", "k")],
-     {"implied": {"activated_by": ["K"], "modulated_by": ["P"]}}),
+     {"implied": {"activated_by": ["K"], "inhibited_by": ["P"]}}),
     # round twenty-three: a folded phosphatase is a way back on the scheme path too.
     ([(("d: DUSP6 dephosphorylates ERK at T185", "m: MEK phosphorylates ERK at T185"), "joint")],
      [_joint_scheme("Phosphorylation", "enz_1() + sub_1(mod_1='off') >> enz_1() + sub_1(mod_1='on')"
                     " @ kc/(1+amount(enz_0)/K)", "kc", "K")],
-     {"implied": {"modulated_by": ["DUSP6"]}}),
+     {"implied": {"inhibited_by": ["DUSP6"]}}),
     # round twenty-two: a phosphatase undoing the last row is no product feedback on a rate.
     ([(("d: DUSP6 dephosphorylates ERK at T185", "m: MEK phosphorylates ERK at T185"), "fold")],
      [_rate_of("Phosphorylation", "k*enz_1/(1+enz_0/K)", "k", "K")],
-     {"implied": {"modulated_by": ["DUSP6"]}}),
+     {"implied": {"inhibited_by": ["DUSP6"]}}),
     # round twenty-two: a folded row undoing another folds nothing away: USP7 read on MDM2's
     # step beside P53's synthesis, on the scheme path and the rate path.
     ([(("u: MDM2 ubiquitinates P53 at K48", "b: USP7 deubiquitinates P53 at K48",
         "d: P53{ubK48} is degraded"), "fold"), ("l: P53 is produced", "indra_default")],
      [_rate_of("DecreaseAmount", "k*enz_0/(1+enz_1)", "k")],
-     {"implied": {"activated_by": ["MDM2"], "modulated_by": ["USP7"]}}),
+     {"implied": {"activated_by": ["MDM2"], "inhibited_by": ["USP7"]}}),
     # round seventeen: P53 held as it is made new, though a deubiquitinase makes it too.
     ([(("x: NUTLIN inhibits MDM2", "d: MDM2 decreases P53"), "joint")], [_joint_scheme(
         "DecreaseAmount", "obj_1(ub='n') | obj_1(ub='y') @ ku*amount(subj_1)/(1+amount(subj_0)), "
@@ -2698,12 +2694,13 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
     ([(("x: X inhibits C", "r: C{activity:off} -> C{activity:on} by K{activity:on}"), "fold"),
       ("z: L activates K", "indra_default")],
      [_rate_of("Conversion", "k/(1+subj_0)", "k", based_on="mass_action")],
-     {"implied": {"modulated_by": ["X"]}, "derived": {"modulated_by_0": "inhibited_by"}}),
+     {"implied": {"inhibited_by": ["X"]}, "derived": {}}),
     # round seventeen: a binding's catalyst link written both ways is both ways, not no way.
     ([(("b: X binds K binds Y", "q: K{!X, !Y} phosphorylates S at S1",
         "p: K{!X, ~Y} phosphorylates S{pS1} at S2"), "fold")],
-     [_rate_of("Phosphorylation", "k*members_2_0", "k")],
-     {"implied": {"modulated_by": ["Y"]}, "derived": {"modulated_by_0": "activated_by"}}),
+     [_rate_of("Phosphorylation", "k*members_0_0*members_2_0", "k")],
+     {"implied": {"activated_by": ["X"], "modulated_by": ["Y"]},
+      "derived": {"modulated_by_0": "activated_by"}}),
     # round twenty-four: a dimer of liganded receptors, expanded with two of the receptor.
     *[(rows, [definition], {"implied": implied}) for rows, definition, implied in [
         ([(("l: EGF binds EGFR", "t: EGFR{!EGF, !EGFR} autophosphorylates at Y1068"), "fold"),
@@ -2715,9 +2712,10 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
         ([(("j: JAK phosphorylates STAT at Y701", "d: STAT{pY701} binds STAT{pY701}",
             "t: STAT{!STAT} increases IRF1"), "fold")],
          _rate_of("IncreaseAmount", "k*enz_0", "k"), {"activated_by": ["JAK"]}),
-        # A folded four-member binding, expanded with one of each.
+        # A folded four-member binding, each partner read.
         ([(("b: A binds B binds C binds D", "p: A{!B, !C, !D} phosphorylates S at S1"), "fold")],
-         _rate_of("Phosphorylation", "k*members_1_0", "k"), {"activated_by": ["B"]}),
+         _rate_of("Phosphorylation", "k*members_1_0*members_2_0*members_3_0", "k"),
+         {"activated_by": ["B", "C", "D"]}),
         # A molecule bound to two.
         ([(("x: D inhibits K", "p: K{!X, !Y} phosphorylates S at S1"), "fold"),
           ("bx: K binds X", "indra_default"), ("by: K binds Y", "indra_default")],
@@ -2727,7 +2725,7 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
         ([(("c: A -> A{pS1}", "k: K phosphorylates A at S2",
             "p: A{pS1, pS2} phosphorylates T at Y1"), "fold")],
          _rate_of("Conversion+Phosphorylation+Phosphorylation", "k*obj_from_0_0", "k"),
-         {"activated_by": ["A", "K"]}),
+         {"activated_by": ["K", "A"]}),
         # A binding cascade: no path through a binding and its own undoing.
         ([(("a: EGF binds EGFR", "b: GRB2 binds EGFR{!EGF}",
             "p: GRB2{!EGFR} phosphorylates S at S1"), "fold")],
@@ -2751,19 +2749,20 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
             (("k: RAF phosphorylates MEK at S218", "x: D inhibits RAF",
               "p: MEK{pS218} phosphorylates ERK at T185"), "k*enz_0/(1+subj_1)")]],
     ]],
-    # round twenty-four: both ways where the rows hold both; a site turned both ways read modified.
+    # round twenty-four: a phosphatase beside its kinase lowers it; a site turned both ways read
+    # modified.
     *[([(rows, "fold"), *apart], [_rate_of("Phosphorylation", rate, "k")],
        {"implied": implied, "derived": derived}) for rows, apart, rate, implied, derived in [
         (("r: RAF phosphorylates MEK at S218", "d: PP2A dephosphorylates MEK at S218",
           "p: MEK{pS218} phosphorylates ERK at T185"), [("y: MEK{-pS218} binds KSR", "indra_default")],
-         "k*enz_0*sub_0/(1 + enz_1)", {"activated_by": ["RAF", "MEK"], "modulated_by": ["PP2A"]},
-         {"modulated_by_0": "inhibited_by"}),
+         "k*enz_0*sub_0/(1 + enz_1)", {"activated_by": ["RAF", "MEK"], "inhibited_by": ["PP2A"]},
+         {}),
         (("a: K phosphorylates S at S1", "b: K{-pT5} dephosphorylates S at S1",
           "c: S{pS1} phosphorylates T at T1"), [], "k*enz_0/(1+enz_1)",
-         {"activated_by": ["K"], "modulated_by": ["K"]}, {"modulated_by_0": "activated_by"}),
+         {"activated_by": ["K"], "inhibited_by": ["K"]}, {"inhibited_by_0": "activated_by"}),
         (("p: P dephosphorylates M at S1", "k: K phosphorylates M at S1",
           "r: M phosphorylates A at S2"), [], "k*enz_1*enz_0",
-         {"modulated_by": ["P"], "activated_by": ["K"]}, {"modulated_by_0": "activated_by"}),
+         {"inhibited_by": ["P"], "activated_by": ["K"]}, {"inhibited_by_0": "activated_by"}),
     ]],
     # round twenty-five: written in another order, as in the first: a cascade, a feedback loop, a
     # move a binding holds back, a binding of what a step takes free; a homodimer keeps both its
@@ -2823,7 +2822,7 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
         (("j: J phosphorylates M at S5", "k: K phosphorylates M at S1",
           "p: P dephosphorylates M at S1", "r: M{pS1, pS5} phosphorylates E at S2"), [],
          "Phosphorylation", "k*enz_0*enz_1/(1+enz_2)",
-         {"activated_by": ["J", "K"], "modulated_by": ["P"]}),
+         {"activated_by": ["J", "K"], "inhibited_by": ["P"]}),
         (("x: TRAMETINIB inhibits MEK{pS218}", "p: MEK{pS218} phosphorylates ERK at T185"),
          [("r: RAF phosphorylates MEK at S218", "indra_default")], "Phosphorylation",
          "k*enz_1/(1+subj_0/K)", {"inhibited_by": ["TRAMETINIB"], "activated_by": ["MEK"]}),
@@ -2849,6 +2848,20 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
         (("a: LATS1 phosphorylates YAP1 at S127", "y: YWHAB binds YAP1{pS127}",
           "m: YAP1{~YWHAB} moves from cytoplasm to nucleus"), "Translocation",
          "k/(1+enz_0/K)/(1+members_0_1/K)", {}, {"inhibited_by": ["LATS1", "YWHAB"]}),
+    ]],
+    # rounds twenty-six and twenty-seven: a second source of the last row's product raises it, read
+    # or, a subject the rate reads nowhere, entering the reaction.
+    *[([(rows, "fold"), *apart], [_rate_of(stype, rate, *("k", "K")[:1 + ("K" in rate)])],
+       {"implied": implied}) for rows, apart, stype, rate, implied in [
+        *[((row, "p: K phosphorylates S at S1"), [], "Phosphorylation", "k*enz_1",
+           {"activated_by": [row[3]]})
+          for row in ("c: U increases S{pS1}", "j: J phosphorylates S at S1")],
+        (("x: X inhibits EGFR", "a: EGF inhibits EGFR"), [("l: L activates EGFR", "indra_default")],
+         "Inhibition", "k*subj_1*(1+subj_0/K)", {"activated_by": ["X"]}),
+        (("y: Y activates S", "x: X activates S"), [], "Activation", "k*subj_1*subj_0",
+         {"activated_by": ["Y"]}),
+        (("h: H is a GEF for RAS", "s: SOS is a GEF for RAS"), [], "Gef", "k*gef_1*gef_0",
+         {"activated_by": ["H"]}),
     ]],
 ])
 def test_a_chain_builds_as_a_fuzz_round_found_it_should(rows, definitions, expect):
@@ -2964,7 +2977,7 @@ def test_a_chain_takes_its_seeds_as_its_rows_need_them():
     held = statements("b: A binds B binds C", "p: A{!B, !C} phosphorylates S at S1")
     for name, *members in (("ABC_C", "C", "A", "B"), ("BC", "B", "C"), ("CA", "C", "A")):
         with pytest.raises(MechanismError, match=rf"seed '{name}' starts it"):
-            _chain(held, "k*members_1_0", seeds=[seed(name, *members)])
+            _chain(held, "k*members_1_0*members_2_0", seeds=[seed(name, *members)])
     mutant = statements("k: K phosphorylates M{mut:V600E} at S1",
                         "p: M{mut:V600E, pS1} phosphorylates T at Y1")
     with pytest.raises(MechanismError, match=r"row 'r1' takes `M\{mut:V600E\}`"):
@@ -2996,24 +3009,12 @@ def test_a_chain_takes_its_seeds_as_its_rows_need_them():
 
 def test_a_joint_scheme_carries_a_step_with_no_subject_as_a_rate_does():
     """round twenty-six: IkB's degradation, its pS32 folded away, carried by the IkB the scheme
-    reads; round twenty-seven: signed as the rate signs it, IkB's input as read."""
+    reads, each input signed by its row's claim: IKK up, IkB, holding NF-kB, down."""
     rows = ("i: IKK phosphorylates IKB at S32", "d: IKB{pS32} is degraded", "b: IKB binds NFKB",
             "m: NFKB{~IKB} moves from cytoplasm to nucleus")
     end = _end(_build([(rows, "joint")], _scheme(
         "Phosphorylation+DecreaseAmount+Complex+Translocation",
         "agent_3(loc='cytoplasm') >> agent_3(loc='nucleus') @ k*amount(enz_0)/(1+amount(members_0_2))",
         "k", policy="joint")))
-    assert end.folded == ("i", "d", "b") and _kinds(end) == {"modulated_by": ["IKK", "IKB"]}
-
-
-def test_the_path_search_walks_the_shorter_paths_first():
-    """round twenty-four: a branch deeper than the step budget does not hide a short path of the
-    other sign."""
-    none = frozenset()
-    edges = {0: [("short", -1, none, none), (("deep", 0, 0), 1, none, none)],
-             "short": [("target", 1, none, none)]}
-    for depth in range(18):
-        for i in range(2 ** depth):
-            edges[("deep", depth, i)] = [(("deep", depth + 1, 2 * i + j), 1, none, none)
-                                         for j in (0, 1)]
-    assert influence._found(edges, [0], 0, {"target"}) == {-1}
+    assert end.folded == ("i", "d", "b") and _kinds(end) == {"activated_by": ["IKK"],
+                                                             "inhibited_by": ["IKB"]}
