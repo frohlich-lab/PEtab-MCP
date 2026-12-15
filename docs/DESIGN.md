@@ -61,29 +61,40 @@ Principles to hold onto when extending this package.
   active position, an enzyme or a controller) and what the last row takes read a molecule as the
   other rows but the last turn it, and a control row's object is read in the activity it turns (as
   the rows turning it there or making it new agree, where a row takes their product; a site turned both ways, modified; not
-  from a row it drives unless that row is farther from the last, nor a form another row degrades),
+  from a row it drives unless that row is farther from the last, nor a form another row degrades
+  or binds away from a partner the reader is free of, as 14-3-3 holds YAP1{pS127}),
   and BioNetGen expands them, a complex holding one of each molecule (two
   of one binding its own kind); as in Kappa's influence map, a path runs from a reaction to each
   pattern a rule takes, up where it leaves more molecules matching it and down where fewer, and
-  from a pattern to its rule's reactions (up), from the input's row (a binding's member, from the
+  from a pattern to its rule's reactions (up) that take a species the reaction before changed (T
+  making unphosphorylated M drives no degradation of phosphorylated M), from the input's row (a binding's member, from the
   reactions binding it) to the last row's reactions or what they make, through each row once (a
   binding and a larger complex of it coming apart are one row), never down onto a pattern a row of
   the path raises by a reaction spending what the path made (a kinase's product its phosphatase
   takes back, matched by another pattern). One path of a sign supports it, as INDRA's model
   checker holds a statement: "sorafenib inhibits RAF" with "RAF phosphorylates MEK" supports
-  inhibited only; a phosphatase beside its kinase, two kinases of one site, or an inhibitor beside
-  an activator of one target support both, J's sign recorded, the kinase and the activator up only; and a row with no path to the last (a drug binding a target the
+  inhibited only; a phosphatase beside its kinase, two kinases of one site before a row reading
+  what they make, or an inhibitor beside an activator of one target support both, J's sign
+  recorded, the kinase and the activator up only; and a row with no path to the last (a drug binding a target the
   next row takes bound or free alike) is refused. A row feeds another only on the reaction's way,
   composing into it or making the next catalyst, and only with what it makes, as it makes it. A
   claim the maths would drop is refused: a folded row whose effect nothing in the rate carries, a
-  folded row taking a form, or a partner bound, that no row forms and nothing seeds (alone it never fires), a row that changes nothing, a row
+  folded row taking a form, or a partner bound, that no row that fires forms and nothing seeds
+  (alone it never fires; a row carrying a bond forms none, and rows feeding each other's catalysts
+  fire only once a seed starts them; a seed of a complex counts from either side), a row that changes nothing, a row
   driven by what a composed step makes, a driver in a form the reaction does not have, a rate
   reading a form folded away or one nothing forms, an input the reaction takes whose read does not
   move the rate or moves it against its sign, one molecule entering twice or in two roles (a
   feedback row acting as the form the last row's catalyst folds from), a catalyst a row takes and gives back alike
   (written `by` it, the chain reads it as one), steps going round a loop, a row feeding back through the
   reaction's own product, by its subject or by what it takes (read the product in the last row's
-  rate instead). A joint scheme, like a joint rate, writes only the row joined last and folds every
+  rate instead), or making it (a second source of the product: `J phosphorylates S at S1` joined to `K phosphorylates S at S1`),
+  control rows alike (`X inhibits EGFR` beside `EGF inhibits EGFR`, `X activates C` beside `A ->
+  C`); a row putting back what another makes (a phosphatase beside its kinase, an inhibitor beside
+  an activator) acts on the substrate, and only the states it does not put back count. A folded
+  catalyst stands for the form its making rows take it in (`M{pS1}` that only `K phosphorylates
+  M{mut:V600E}` makes is read as `M{mut:V600E}`), and a step makes in the composite the states it
+  makes a molecule new in. A joint scheme, like a joint rate, writes only the row joined last and folds every
   row before it, reading its input as an amount or binding it as a molecule (sorafenib
   sequestering RAF); a rule making the claim of a row before the last is refused, each written row
   being a binding of its own. A scheme composes nothing, so no rule makes what a folded row makes,
