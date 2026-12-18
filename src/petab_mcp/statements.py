@@ -441,8 +441,9 @@ _REACTIONS: dict[type, Callable[[Statement], tuple[list[Agent], list[tuple[Agent
     RegulateActivity: lambda s: _turned(s.obj, s._get_activity_condition()),
     Gef: lambda s: _turned(s.ras, ActivityCondition("gtpbound", True)),
     Gap: lambda s: _turned(s.ras, ActivityCondition("gtpbound", False)),
+    # INDRA moves a molecule with no `from` out of the cytoplasm.
     Translocation: lambda s: (
-        [_moved(s.agent, s.from_location)],
+        [_moved(s.agent, s.from_location or "cytoplasm")],
         [(_moved(s.agent, s.to_location), 1)] if s.to_location else [],
     ),
     Complex: _bound,

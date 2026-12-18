@@ -100,23 +100,29 @@ Principles to hold onto when extending this package.
   catalyst, and only with what it makes, as it makes it. A claim the maths would drop is refused: a
   folded row whose effect nothing in the rate carries, a folded row taking or acting in a form, or a
   partner bound, that no row that fires forms and nothing seeds (alone it never fires; a row
-  carrying a bond forms none, and rows feeding each other's catalysts fire only once a seed starts
-  them; a seed of a complex counts from either side), a row that changes nothing, a row driven by
+  carrying a bond, or folded beside it, forms none, and rows feeding each other's catalysts fire
+  only once a seed starts them; a seed of a complex counts from either side), a row that changes
+  nothing, a conversion leaving unwritten a state its taken form writes, a row driven by
   what a composed step makes, a driver in a form the reaction does not have, a rate reading a form
   folded away or one nothing forms, a molecule a row makes new with its location unwritten that the
-  model starts elsewhere than the chain's rows place it (another row naming the cytoplasm), an
-  input the reaction takes whose read does not move its net
-  rate or moves it against its sign (S of `S inhibits K`, `K phosphorylates S`, read in any step as
-  an amount apart from the S taken; an input of several rows by the signs of all), a composite's
+  model starts elsewhere than the chain's rows place it (a row outside the chain naming the
+  cytoplasm; a seed or a readout places nothing, a move with no `from` leaves the cytoplasm, as
+  INDRA moves it, and a scheme may make it where they place it), an input the reaction takes whose
+  read does not move its net rate or moves it against its sign (S of `S inhibits K`, `K
+  phosphorylates S`, read in any step as an amount apart from the S taken; an input of several rows
+  by the signs of all; one only steps feed, a catalyst too, on the whole reaction, mass action and
+  all: E of `E + S -> ES`, `ES -> E + P`, S saturating), a composite's
   rate reading what its steps make and use up, a folded row taking away a molecule the reaction
   takes, makes or goes through, or making the reaction's product from another substrate, unless it
   changes what the reaction has just as the reaction does (folded, it would no longer be lost:
-  `S{-pS1} is degraded` beside `K phosphorylates S`, `A -> P by J` beside `S -> P by K`; not
-  `J increases P`, which uses nothing up), or one
+  `S{-pS1} is degraded` beside `K phosphorylates S`, `A -> P by J` beside `S -> P by K` or `K
+  increases P`; not `J increases P`, which uses nothing up), or one
   the rate reads that a row outside the binding makes (it would only build up), one molecule
   entering twice or in two roles (a feedback row acting as the form the last row's catalyst folds
-  from), a catalyst a row takes and gives back alike (written `by` it, the chain reads it as one),
-  steps going round a loop, a row feeding back through the reaction's own product, by its subject or
+  from, a catalyst of a step or the last row that the steps take or make), a catalyst a row takes
+  and gives back alike, or that rows take and give back and a step makes (written `by` it, the
+  chain reads it as one), steps going round a loop (two each the other's way back: a scheme's `|`),
+  a row feeding back through the reaction's own product, by its subject or
   by what it takes (read the product in the last row's rate instead); a row putting back what
   another makes (a phosphatase beside its kinase, an inhibitor beside an activator) acts on the
   substrate, and only the states it does not put back count. A folded catalyst stands for the form
@@ -126,7 +132,8 @@ Principles to hold onto when extending this package.
   its input as an amount or binding it as a molecule (sorafenib sequestering RAF); a rule making the
   claim of a row before the last is refused, each written row being a binding of its own. A scheme's
   rules may make the reaction a rate composes its steps into; where they take what the last row
-  takes instead, no rule makes what a folded row makes, and a rule taking it never fires. Each input
+  takes instead, no rule makes what a folded row makes, and a rule taking it never fires (refused
+  where the last row takes what only the steps make new). Each input
   is signed on the net rate of the last row's reaction, one standing for the folded enzyme at its
   conserved total, as an enzyme is (MEK folded away, BRAF a drug binds, only free BRAF
   phosphorylating ERK), as is one another input binds apart from it (held at an amount of its own,

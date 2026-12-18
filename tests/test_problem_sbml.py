@@ -435,6 +435,29 @@ def test_two_seeds_of_one_species_are_refused_naming_both():
         )
 
 
+def test_a_seed_named_as_another_molecule_is_refused():
+    """Round thirty-two: its `MEK_init` met the one the server mints for MEK, PySB's duplicate."""
+    with pytest.raises(ModelUpdateError, match=r"seed 'MEK' seeds ERK under the name of molecule"):
+        PS.to_antimony([(_PHOSPHO, INDRA_DEFAULT, "r1")], {}, seeds=[("MEK", Agent("ERK"), 1)])
+
+
+def test_a_seed_reading_a_readout_is_refused():
+    """Round thirty-two: the readout is an assignment over the species the seed starts."""
+    with pytest.raises(ModelUpdateError, match=r"seed 'ERK' starts at `pERK`, which reads `pERK`"):
+        PS.to_antimony(
+            [(_PHOSPHO, INDRA_DEFAULT, "r1")],
+            {"pERK": Agent("ERK", mods=[ModCondition("phosphorylation", "T", "185")])},
+            seeds=[("ERK", Agent("ERK"), "pERK")],
+        )
+
+
+def test_a_negative_seed_is_a_seed():
+    """Round thirty-two: PySB's nonnegative parameter refused it with a crash; a voltage is one."""
+    antimony, _ = PS.to_antimony([(_PHOSPHO, INDRA_DEFAULT, "r1")], {},
+                                 seeds=[("ERK", Agent("ERK"), -2)])
+    assert SbmlModel.from_antimony(antimony).sbml_model.getParameter("ERK_init").getValue() == -2
+
+
 @pytest.mark.parametrize("name", ["EGF", "EGF-1"])
 def test_an_input_declares_no_seed(name):
     """An input is held to its protocol; a seed for it would be overwritten at t=0."""

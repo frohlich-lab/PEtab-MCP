@@ -197,7 +197,8 @@ def to_antimony(
     # name; the SBML export numbers observables anyway, and the rename below restores them.
     readouts = {f"readout_{species}": species for species in entities}
     patterns = {name: get_monomer_pattern(model, entities[s]) for name, s in readouts.items()}
-    declared = _declare(model, seeds, set(held))
+    declared = _declare(model, seeds, set(held), (set(entities) - targets) | {
+        e.name for e in model.expressions if not e.is_constant_expression()})
     # What only a chain's folded rows name, no rule makes or takes and nothing reads, is no
     # species: seeded, it would sit inert, and be reported pruned on every build.
     ruled = {mp.monomer.name for rule in model.rules
@@ -224,10 +225,7 @@ def to_antimony(
     if twice := sorted(n for n, k in Counter(c.name for kind in (
             model.monomers, model.parameters, model.expressions, model.observables, model.rules)
             for c in kind).items() if k > 1):
-        raise ModelUpdateError(
-            f"`{twice[0]}` names two components of the model, a molecule and a constant or rate "
-            "a row mints (`<prefix>_<name>`): rename the molecule"
-        )
+        raise ModelUpdateError(_named_twice(twice[0]))
     # Read before the reduction rewrites the rules: what a row that never fires is told.
     sites = _site_states(model, emissions)
     # What the experiment sets stays whole (:mod:`reduction`): a form the conditions or a protocol
@@ -362,8 +360,7 @@ def to_antimony(
                     s.rpartition("_")[0] in stated
                 ):
                     kind, _, i = s.rpartition("_")
-                    if any(f["any"] and not f.get("amount") and Agent._from_json(f["agent"]).name
-                           == stated[kind][int(i)].name for f in e.folded_forms):
+                    if _folded_away(model, e, observable):
                         raise MechanismError(
                             f"row {e.prefix!r}: its rate reads `{regulation._said(s, stated)}`, "
                             "which its binding folds away as a step of its reaction, so no rule "
@@ -377,8 +374,14 @@ def to_antimony(
                         "present in `seeds`, or rewrite the rows folded into its rate "
                         f"({', '.join(e.folded)})"
                     )
-                raise MechanismError(_unformed(e, observable, e.amounts.get(
-                    observable.name, str(observable.reaction_pattern))))
+                written = e.amounts.get(observable.name, str(observable.reaction_pattern))
+                if _folded_away(model, e, observable):
+                    raise MechanismError(
+                        f"row {e.prefix!r}: its rate reads `amount({written})`, which its binding "
+                        "folds away as a step of its reaction, so no rule makes it: read what the "
+                        "reaction takes, or bind the row making it apart"
+                    )
+                raise MechanismError(_unformed(e, observable, written))
     if notes is not None:
         # On the reduced rules' expansion, where a catalyst is its amount (:mod:`reduction`).
         constant = {
@@ -498,12 +501,26 @@ def _numeric(amount):
 
 
 def _declare(
-    model: pysb.Model, seeds: list[tuple[str, Agent, float | str]], held: set[str]
+    model: pysb.Model, seeds: list[tuple[str, Agent, float | str]], held: set[str],
+    computed: set[str] = frozenset(),
 ) -> set[str]:
     """Seed each declared species at ``<name>_init``, in the state its Agent writes; returns the
-    monomers the declarations name, which :func:`_seed` then leaves alone."""
+    monomers the declarations name, which :func:`_seed` then leaves alone. Refused: a seed named
+    as another molecule, whose own seed takes that name, and an amount reading what the model
+    computes from its species (``computed``: a readout, a rate), which is no starting amount."""
     named: set[str] = set()
     for name, agent, amount in seeds:
+        if _n(name) in model.monomers.keys() and _n(name) != _n(agent.name):
+            raise ModelUpdateError(
+                f"seed {name!r} seeds {agent.name} under the name of molecule {name}, whose own "
+                f"seed is `{_n(name)}_init` too: name the seed apart"
+            )
+        if read := sorted(_names(amount) & computed):
+            raise ModelUpdateError(
+                f"seed {name!r} starts at `{amount}`, which reads `{read[0]}`, a quantity the "
+                "model computes from its species as it runs: a seed starts at a number or an "
+                "expression over parameter ids"
+            )
         if _n(agent.name) in held:
             raise ModelUpdateError(
                 f"seed {name!r}: {agent.name} is an input, held to its protocol, so it has no "
@@ -519,7 +536,7 @@ def _declare(
             raise ModelUpdateError(f"seed {name!r}: {exc}") from exc
         pattern = pysb.ComplexPattern(molecules, None)
         value = float(amount) if not isinstance(amount, str) else SEED_INITIAL_VALUE
-        parameter = pysb.Parameter(f"{name}_init", value, _export=False)
+        parameter = pysb.Parameter(f"{name}_init", value, nonnegative=value >= 0, _export=False)
         model.add_component(parameter)
         twin = next(
             (i.value.name.removesuffix("_init") for i in model.initials
@@ -666,9 +683,24 @@ def _free_form(model: pysb.Model, sbml_model, base: dict, monomer: str):
     found = [sp for sp in sbml_model.getListOfSpecies() if sp.getName() in names]
     return found[0] if len(found) == 1 else None
 
+def _named_twice(name: str) -> str:
+    """The refusal of a molecule named as another component of the model."""
+    return (
+        f"`{name}` names two components of the model, a molecule and a constant or rate a row "
+        "mints (`<prefix>_<name>`) or the seed the server gives a molecule (`<molecule>_init`): "
+        "rename the molecule"
+    )
+
+
 def _seed(model: pysb.Model, monomers: list[pysb.Monomer]) -> None:
-    """Seed each of ``monomers`` present, as assumption 1 of the module docstring sets out."""
+    """Seed each of ``monomers`` present, as assumption 1 of the module docstring sets out.
+    Refused: a molecule named as another's seed, looked up kind by kind (``model.components``
+    itself fails on a name two components share)."""
+    taken = {c.name for kind in (model.monomers, model.parameters, model.expressions,
+                                 model.observables, model.rules) for c in kind}
     for monomer in monomers:
+        if f"{monomer.name}_init" in taken:
+            raise ModelUpdateError(_named_twice(f"{monomer.name}_init"))
         # Not INDRA's `set_base_initial_condition` itself, whose state this is but for the location
         # (:func:`mechanisms.default_state`): its `<monomer>_0` silently skips a monomer whose name
         # is taken, and a condition column may already be named `<monomer>_0`.
@@ -818,6 +850,24 @@ def _refuse_chains(model: pysb.Model, emissions: list[M.Emission]) -> None:
         "one site still free to bind on another. Require each partner to be free of its other "
         "partners where it binds: `A{~B} binds A{~B}`, `A{~A} binds B{~B}`, `B{~A} binds B{~A}`."
     )
+
+
+def _folded_away(model: pysb.Model, emission: M.Emission, observable: pysb.Observable) -> bool:
+    """Whether ``observable`` reads a form ``emission``'s binding folds away
+    (:attr:`mechanisms.Emission.folded_forms`): a molecule folded away in every form, or in the
+    states a step turns it to (MEK{pS218} of RAF -> MEK -> ERK)."""
+    from .overlap import _split
+
+    for f in emission.folded_forms:
+        if f.get("amount") or f.get("need") or f.get("beside"):
+            continue
+        agent = Agent._from_json(f["agent"])
+        written = get_monomer_pattern(model, agent).site_conditions if not f["any"] else {}
+        if any(mp.monomer.name == _n(agent.name) and all(
+                _split(mp.site_conditions.get(s))[0] == _split(v)[0] for s, v in written.items())
+               for mp in _molecules(observable.reaction_pattern)):
+            return True
+    return False
 
 
 def _unformed(emission: M.Emission, observable: pysb.Observable, written: str) -> str:

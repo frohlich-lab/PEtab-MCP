@@ -115,13 +115,15 @@ def position(name: str) -> str:
 
 def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
              standing: set[str] = frozenset(), acted_on: set[str] = frozenset(),
-             taken: dict[str, tuple[set[int], set[int]]] | None = None) -> NetRate:
+             taken: dict[str, tuple[set[int], set[int]]] | None = None,
+             whole: set[str] = frozenset()) -> NetRate:
     """The net rate J of the row whose ``rules`` built ``stmt``, on ``model`` expanded (see the module
     docstring). ``molecules`` are the regulators its rules bind as molecules of their own
     (:attr:`mechanisms.Emission.regulator_molecules`), by stated position, each the agent stated
     (:func:`bound`); ``taken``, by a key, the species of each input the reaction takes, free and
     in any complex, what a rate reads of them but its products an amount of its own, ``[key]``,
-    apart from what mass action takes. Raises :class:`MechanismError` saying why there is none: a
+    apart from what mass action takes, but for the keys of ``whole``, read as the reaction takes
+    them, by their free amounts or their totals (what a chain's steps alone feed it). Raises :class:`MechanismError` saying why there is none: a
     reaction the row shares with another row, an intermediate meeting another in one step, a steady
     state too large or not unique, or products made at rates no constant ratio relates, two
     reactions rather than one."""
@@ -244,7 +246,8 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
     regulator_observables = {o for s, observables in read.items() for o in observables
                              if s not in acting}
     inputs_taken = {key: (sympy.Symbol(f"[{key}]", positive=True), lumped(free) - products,
-                          lumped(found)) for key, (free, found) in (taken or {}).items()}
+                          lumped(found)) for key, (free, found) in (taken or {}).items()
+                    if key not in whole}
 
     def input_read(o: pysb.Observable) -> sympy.Expr | None:
         """The input the reaction takes whose molecules ``o`` counts, free among them (S, bound to
@@ -313,6 +316,12 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
             regulated[s] = tuple(own_amount)
     absent = [set(found) for found in regulated.values()]  # each regulator, every form of it
     regulated |= {key: (symbol,) for key, (symbol, *_) in inputs_taken.items()}  # taken: never absent
+    for key in whole:  # its own amount, free, or its total where the reaction solves for it
+        free = lumped(taken[key][0]) - products
+        regulated[key] = tuple(dict.fromkeys([
+            *(total for vector, total in zip(conserved, totals)
+              if any(c and intermediates[k] in free for k, c in enumerate(vector))),
+            *(amounts[i] for i in sorted(free) if i in amounts and i not in intermediates)]))
     if any(_meets(rx, rate.xreplace(fixed), {amounts[i]: i for i in intermediates
                                               if amounts[i] not in fixed})
            for rx, rate in zip(reactions, rates)):
@@ -1010,7 +1019,8 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
             if e.prefix in readings else e for e in out]
 
 
-def _chain_rate(model: pysb.Model, emission, reaction, stmts: dict, taken=None) -> NetRate:
+def _chain_rate(model: pysb.Model, emission, reaction, stmts: dict, taken=None,
+                whole: set[str] = frozenset()) -> NetRate:
     """The net rate (:func:`net_rate`) of the ``reaction`` (:func:`_reaction_of`) of ``emission``'s
     chain, on its binding's ``model``."""
     from .mechanisms import _CONTROL, _object, _standing
@@ -1020,22 +1030,25 @@ def _chain_rate(model: pysb.Model, emission, reaction, stmts: dict, taken=None) 
     over = tuple(stmts[p] for p in emission.joint)
     return net_rate(model, emission.rules, reaction, bound(emission, stated),
                     _standing(over, list(emission.joint)),
-                    {_n(_object(s).name) for s in over[:-1] if isinstance(s, _CONTROL)}, taken)
+                    {_n(_object(s).name) for s in over[:-1] if isinstance(s, _CONTROL)}, taken,
+                    whole)
 
 
-def _reading(model: pysb.Model, rx: dict, inputs: dict[str, set[int]]
+def _reading(model: pysb.Model, rx: dict, inputs: dict[str, set[int]], whole: bool = False
              ) -> tuple[sympy.Expr, dict[str, sympy.Symbol]]:
     """Reaction ``rx``'s rate as BioNetGen wrote it, mass action in, over its species' amounts:
     each observable its sum of species (:meth:`pysb.Observable.expand_obs`), each species its own
     amount, every name as its assumptions allow (:func:`_named`), but the species of each of
     ``inputs`` (a key to its species) one amount, ``[key]``, the one returned for it. What the
-    reaction takes is divided out of it: taking it moves the rate by mass action, no input's sign,
-    so its coefficient alone is read. Every check here reads a rate so."""
+    reaction takes is divided out of it, but ``whole``: taking it moves the rate by mass action,
+    no input's sign, so its coefficient alone is read. Every check here reads a rate so, but of
+    what a chain's steps alone feed its reaction, which is taken as the composed reaction takes it
+    (S of `S -> I`, `I -> P by E` saturating)."""
     from .mechanisms import over
 
     rate = _inlined(rx["rate"])
     rate = over(rate, {o.name: o.expand_obs() for o in rate.atoms(pysb.Observable)})
-    for i in {i for found in inputs.values() for i in found}:
+    for i in {i for found in inputs.values() for i in found} if not whole else ():
         if (n := rx["reactants"].count(i) - rx["products"].count(i)) > 0:
             rate = rate / sympy.Symbol(f"__s{i}") ** n
     amounts = {key: sympy.Symbol(f"[{key}]", nonnegative=True) for key in inputs}
@@ -1206,6 +1219,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
 
         making = [rx for rx in steps if makes(rx)]
         asked = {_form(x) for _, x in inputs if x is not None}
+        implied = {_form(Agent._from_json(a)) for given in emission.implied.values() for a in given}
 
         def says(by: list[str], agent, want: int) -> dict:
             return {
@@ -1213,24 +1227,28 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
                 "says": f"by row {', '.join(map(repr, dict.fromkeys(by)))}, {_agent_said(agent)} "
                         f"{'raises' if want > 0 else 'lowers'} the reaction of row {key[-1]!r}"}
 
-        # Each input the reaction takes and a rate reads, with those rates.
+        # Each input the reaction takes and a rate reads, with those rates: what the steps alone
+        # feed it as the composed reaction takes it, a catalyst too (E of `E + S -> ES`, `ES -> E
+        # + P`).
         found = []
         for by, agent, want, species, holding in drivers:
-            if not making and want and _form(agent) in asked and any(
+            whole = set(by) <= steps_of and _form(agent) not in implied  # implied: :func:`record`
+            if not making and want and any(
                     amounts["c"] in value.free_symbols for rx in steps
                     if any(rx["reactants"].count(i) > rx["products"].count(i) for i in holding)
                     for value, amounts in [_reading(own, rx, {"c": species})]):
                 readings.setdefault(emission.prefix, []).append(says(by, agent, want) | {
                     "way": None,
                     "why": f"no rule of its scheme makes the claim of row {key[-1]!r}"})
-            elif any(rx["reactants"].count(i) > rx["products"].count(i)
+            elif any(rx["reactants"].count(i) > (0 if whole else rx["products"].count(i))
                      for rx in making for i in holding):
                 reads = [(rx, NetRate(value, {"c": (amounts["c"],)},
                                       parameters={p.name: p.name for p in own.parameters}))
-                         for rx in steps for value, amounts in [_reading(own, rx, {"c": species})]
+                         for rx in steps for value, amounts in [
+                             _reading(own, rx, {"c": species}, whole)]
                          if amounts["c"] in value.free_symbols]
                 if reads:
-                    found.append((by, agent, want, (species, holding), reads))
+                    found.append((by, agent, want, (species, holding), reads, whole))
                 elif want and _form(agent) in asked and not set(by) <= steps_of:
                     readings.setdefault(emission.prefix, []).append(says(by, agent, want) | {
                         "way": None, "why": f"its rules only bind {agent.name}, reading its amount "
@@ -1239,15 +1257,16 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
         try:
             if found:
                 whole = rates[emission.prefix] = _chain_rate(own, emission, claim, stmts, {
-                    f"c{k}": at for k, (*_, at, _) in enumerate(found)})
+                    f"c{k}": at for k, (*_, at, _, _) in enumerate(found)},
+                    {f"c{k}" for k, f in enumerate(found) if f[-1]})
         except MechanismError as exc:
             none = str(exc)  # no one net rate: step by step
         except Exception:  # noqa: BLE001 - a check that breaks claims nothing; never a crash
             logger.exception("binding %r: reading its net rate failed", binding)
-        for k, (by, agent, want, _, reads) in enumerate(found):
+        for k, (by, agent, want, _, reads, whole_) in enumerate(found):
             if not want:  # both ways: either moves with its rows
                 continue
-            said = says(by, agent, want)
+            said = says(by, agent, want) | ({"whole": True} if whole_ else {})
             kept = readings.setdefault(emission.prefix, [])
             if whole is not None:
                 rate = replace(whole, regulators={"c": whole.regulators[f"c{k}"]})
@@ -1284,8 +1303,9 @@ def against(reading: dict) -> str:
     """The refusal of a reading of :func:`read_coefficients` moving against its chain."""
     return (
         f"binding {reading['binding']!r}: {reading['says']}, but {rate_of(reading)} "
-        f"{'falls' if reading['want'] > 0 else 'rises'} as {reading['agent']} rises, beside what "
-        "mass action does: write it to move the way the chain says"
+        f"{'falls' if reading['want'] > 0 else 'rises'} as {reading['agent']} rises"
+        + (", mass action and all" if reading.get("whole") else ", beside what mass action does")
+        + ": write it to move the way the chain says"
     )
 
 

@@ -743,7 +743,7 @@ def test_a_step_given_back_by_the_last_stays_a_catalyst_of_the_composite():
         # One molecule both enzyme and substrate of the last row: which one a folded step changes
         # is no rate's to guess.
         (None, (Phosphorylation(_MEK, _ERK, "T", "185"), Phosphorylation(_P_ERK, _ERK, "Y", "187")),
-         {"rate": "kcat"}, r"'r1' change ERK, both the catalyst and what row 'r2' takes"),
+         {"rate": "kcat"}, r"row 'r1' changes ERK, both the catalyst and what row 'r2' takes"),
         # What the reaction makes acts on it only with the product present, which J holds absent.
         (None, (Inhibition(_B, _A), Conversion(None, [_A], [_B])), {"rate": "kcat"},
          r"B, which row 'r2' makes, drives its reaction through the chain.*Product "
