@@ -425,6 +425,9 @@ def test_versions_branch_onto_lanes_and_a_versions_line_runs_back_to_the_first()
     assert T.lanes(reuse) == {0: 0, 1: 0, 2: 0, 3: 1, 4: 1, 5: 1}
     later = pd.DataFrame({"version": [0, 1, 2, 3, 4], "parent": [-1, 0, 0, 2, 2]})
     assert T.lanes(later)[4] == 0  # lane 0's line ended at v1, before v4's fork from v2
+    # v1's line is not over though v1 has no child yet: v5 continues it, past v4's fork
+    resumed = pd.DataFrame({"version": [0, 1, 2, 3, 4, 5], "parent": [-1, 0, 0, 2, 2, 1]})
+    assert T.lanes(resumed) == {0: 0, 1: 0, 2: 1, 3: 1, 4: 2, 5: 0}
     assert T.lineage(table, 3) == [3, 1, 0]
     assert list(T.frame(table)["change"]) == pytest.approx(
         [float("nan"), -2.0, 1.0, -1.0, 2.0], nan_ok=True

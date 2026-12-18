@@ -40,9 +40,9 @@ NONE = "nothing"
 
 TIMELINE = """
 Each version's score ({criterion}, lower is better) against its number, in the order the agent
-made them. The line follows the shown version's history, from the first version through each edit
-that led to it: a step down is a change that helped. Which version each was edited from is the
-Versions tab's tree.
+made them. A grey line joins each version to the one it was edited from, so a step down is a change
+that helped and a step up one that did not. The coloured line picks out the shown version's
+history: the edits that led from the first version to it.
 """
 
 
@@ -143,9 +143,14 @@ class VizApp(param.Parameterized):
                 return pn.pane.Markdown("No version is scored yet.")
             best, head = self.store.best(), self.store.head()
             df = df.assign(picked=df["version"] == version)
-            # The shown version's history; which version each was edited from is the Versions
-            # tab's tree.
             score = dict(zip(df["version"], df["criterion_value"]))
+            links = hv.Path(
+                [
+                    [(p, score[p]), (v, c)]
+                    for v, p, c in zip(df["version"], df["parent"], df["criterion_value"])
+                    if isinstance(p, (int, float)) and p in score
+                ]
+            ).opts(color="#cccccc", line_width=1)
             history = [v for v in reversed(lineage(df, version)) if v in score]
             path = hv.Curve([(v, score[v]) for v in history], "version", "criterion_value").opts(
                 color=style.PALETTE[3], line_width=1.5, alpha=0.6
@@ -177,7 +182,7 @@ class VizApp(param.Parameterized):
             tap = hv.streams.Tap(source=points)
             tap.add_subscriber(lambda x, y: self._tapped(x))
             criterion = df["criterion"].iloc[-1]
-            overlay = (path * points * hv.Overlay(marks)).opts(
+            overlay = (links * path * points * hv.Overlay(marks)).opts(
                 height=230,
                 responsive=True,
                 xlabel="version",
@@ -190,6 +195,12 @@ class VizApp(param.Parameterized):
                 [
                     K.entry("a version", "Click one to show it in every tab.", style.PALETTE[0]),
                     K.entry("shown", "The version the tabs show.", style.PALETTE[3]),
+                    K.entry(
+                        "edited from",
+                        "Joins each version to the one it was edited from.",
+                        "#cccccc",
+                        "━",
+                    ),
                     K.entry(
                         "its history",
                         "The edits that led from the first version to the one shown.",
