@@ -71,8 +71,8 @@ the rows does is refused. On what the last row takes (S) the enzyme stays; on th
 away, so read it (`enz`): RAF phosphorylating MEK before MEK phosphorylating ERK is ERK's
 step, RAF read or a reactant. Any other joined row is a step of the last row's reaction: `A -> B` and
 `B -> C` fold to `A -> C`, two phosphorylations of one molecule to one; nothing else may need a
-form folded away. A role both fill alike is bare (`enz`), else by position (`subj_0`); sites
-`mod_0`, `mod_1`. A scheme writes only the last row.
+form folded away. A role both fill alike is bare (`enz`), else by position (`subj_0`). A joint
+binding takes a `rate`; a `scheme` writes one row.
 
 ## The mechanism library
 
@@ -80,7 +80,7 @@ form folded away. A role both fill alike is bare (`enz`), else by position (`sub
 
 - `based_on` names an entry of the mechanism's own `statement_type`.
 - A `rate` re-rates exactly one irreversible reaction: `indra_two_step` builds three, so a rate
-  based on it is refused; write a `scheme`.
+  based on it is refused; write a `scheme` for a row bound alone.
 - A binding binds only its mechanism's own parameters: `mm Km=K1` for the `mm` below, never
   `mm K=K1`.
 - A definition you change takes a new name, and none takes a built-in's (`basal`).
@@ -94,14 +94,14 @@ form folded away. A role both fill alike is bare (`enz`), else by position (`sub
 | `amount()` | refused | required |
 | `piecewise` | allowed | refused |
 
-One inhibited Michaelis-Menten step for the two rows above, both ways:
+One inhibited Michaelis-Menten step for the two rows above, and a scheme for one row alone:
 
     {"statement_type": "Inhibition+Phosphorylation", "policy": "mm", "based_on": "indra_default",
      "parameters": ["kcat", "Km", "Ki"], "rate": "kcat/(Km + sub)/(1 + subj/Ki)"}
-    {"statement_type": "Inhibition+Phosphorylation", "policy": "mm_s", "parameters": ["kcat", "Km", "Ki"],
-     "scheme": "enz() + sub(mod_1='off') >> enz() + sub(mod_1='on') @ kcat/(Km + amount(sub))/(1 + amount(subj)/Ki)"}
+    {"statement_type": "Phosphorylation", "policy": "mm_s", "parameters": ["kcat", "Km"],
+     "scheme": "enz() + sub(mod='off') >> enz() + sub(mod='on') @ kcat/(Km + amount(sub))"}
 
-Both rates are MULTIPLIED by the reaction's reactants, the enzyme included: each gives
+Both rates are MULTIPLIED by the reaction's reactants, the enzyme included: the first gives
 `kcat·E·S/((Km + S)(1 + C/Ki))`. A rate written `kcat*enz/(Km + sub)` counts the enzyme twice; a
 constant `k` alone is mass action.
 

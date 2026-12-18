@@ -18,9 +18,9 @@ a step back makes again looks like an intermediate. So a product is what the sta
 what the row's reactions make and none uses, held at 0; a reactant is what the statement consumes,
 or what the reactions use and never make; a regulator's species, and a partner's that holds no
 role's agent, are held at their amounts, and read by its pattern as an amount of its own, a
-product's too, or, where a scheme binds it as a molecule (``E + I <-> EI``), wherever it holds no
-role's agent, free; a reactant a row makes a regulator too is read as an amount of its own, apart
-from the reactant held (:func:`read_coefficients`); every other species of the reactions is an
+product's too, or, where the rate takes it as a molecule (:func:`mechanisms._enter`), wherever it
+holds no role's agent, free; a reactant a row makes a regulator too is read as an amount of its own,
+apart from the reactant held (:func:`read_coefficients`); every other species of the reactions is an
 intermediate (the enzyme and its forms, ``EI`` among them, and, the statement's enzyme folded away,
 those of the molecule standing for it). A pattern matching every form of the enzyme reads its
 conserved total, held as well; one matching only some reads an amount the steady state solves for,
@@ -1160,7 +1160,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
     model (:func:`binding_model`, kept in ``models`` so), signed as J is
     (:func:`_coefficient`), ``time`` over ``times``; where there is none, the coefficient
     (:func:`_reading`) of each rule making the last row's claim, unless another step reads the input
-    too: nothing is claimed then, nor of an input a scheme's rules only bind, but a step's, which
+    too: nothing is claimed then, nor of an input the rules only bind, but a step's, which
     mass action carries, or that no rule making the claim takes, and ``why``. Each
     binding's readings, by the prefix of its row joined last, for :func:`resign` to sign again on
     a version's bounds and :func:`operations.refuse_reversed_chains` to refuse one against its
@@ -1173,6 +1173,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
     from .mechanisms import (
         _agent_said, _as_read, _chain_links, _fits, _form, _input_signs, _inputs, _steps, _target,
     )
+    from .statements import taken_and_made
 
     stmts = {row[2]: row[0] for row in rows}
     readings: dict[str, list[dict]] = {}
@@ -1183,7 +1184,8 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
         over = tuple(stmts[p] for p in key)
         own = _model_of(model, emission, models)
         links, _, signs = _chain_links(over, list(key))
-        steps_of = {key[j] for j in _steps(over, links, signs)}
+        on = _steps(over, links, signs)
+        steps_of = {key[j] for j in on}
         claim = _reaction_of(over[-1], emission, stmts)
         effects = _claim(own, claim)
         # Each folded row's subject, as the chain reads it, and a binding's members but what it
@@ -1207,6 +1209,15 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
                 by.append(key[j])
                 ways |= signs[j]
         causes |= stood
+        # ...and what a step takes that the composed reaction takes from outside the chain, by that
+        # step's sign (S of `S -> I by E` before `I -> B by K`).
+        outside = {_form(x) for x in getattr(claim, "takes", ())}
+        for j in sorted(on):
+            for x in taken_and_made(over[j])[0]:
+                if _form(x) in outside and _form(x) not in causes:
+                    by, _, ways = causes.setdefault(_form(x), ([], x, set()))
+                    by.append(key[j])
+                    ways |= signs[j]
         drivers = [(by, x, next(iter(ways)) if len(ways) == 1 else None,
                     _containing(own, [x], alone=True), _containing(own, [x]))
                    for by, x, ways in causes.values()]
@@ -1239,7 +1250,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
                     for value, amounts in [_reading(own, rx, {"c": species})]):
                 readings.setdefault(emission.prefix, []).append(says(by, agent, want) | {
                     "way": None,
-                    "why": f"no rule of its scheme makes the claim of row {key[-1]!r}"})
+                    "why": f"no rule of the binding makes the claim of row {key[-1]!r}"})
             elif any(rx["reactants"].count(i) > (0 if whole else rx["products"].count(i))
                      for rx in making for i in holding):
                 reads = [(rx, NetRate(value, {"c": (amounts["c"],)},

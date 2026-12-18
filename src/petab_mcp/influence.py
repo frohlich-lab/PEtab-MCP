@@ -56,7 +56,9 @@ def fed(over: tuple[Statement, ...], rows: list[str]) -> tuple[frozenset[str], .
     into what it takes, or that it carries on to the last row so changed (a move of what a kinase
     phosphorylated): steps on the way, not sources. Only from a row with a source of its own, a
     subject, a binding or a molecule not fed, other than the row fed (``E + S -> ES`` is fed no E
-    by ``ES -> E + P``)."""
+    by ``ES -> E + P``); not a catalyst a row nearer the last gives back to the row feeding it,
+    taken and given back each beside another molecule (E of ``E + S1 -> EP + P1``, ``EP + S2 -> E +
+    P2``; not EP)."""
     return _signed(over, rows)[2]
 
 
@@ -160,7 +162,24 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
             out |= grew
         return out
 
-    fed = tuple(frozenset().union(*(feeds[(j, k)] for j in sources(k))) for k in range(len(over)))
+    from .statements import taken_and_made
+
+    sides = [taken_and_made(s) for s in over]
+    near = {end: 0}  # each row's fewest feeds to the last
+    while grew := {j: 1 + min(near[k] for k in near if feeds[(j, k)]) for j in set(range(end))
+                   - near.keys() if any(feeds[(j, k)] for k in near)}:
+        near |= grew
+
+    def carried(j: int, k: int) -> set[str]:
+        """What row ``j`` gives back to row ``k`` feeding it, a catalyst of theirs (:func:`fed`)."""
+        if k == end or not feeds[(k, j)] or near.get(k, end + 1) <= near.get(j, end + 1):
+            return set()
+        if len(sides[k][0]) < 2 or sum(e > 0 for _, e in sides[j][1]) < 2:
+            return set()
+        return {_n(x.name) for x, e in sides[j][1] if e > 0} & {_n(t.name) for t in sides[k][0]}
+
+    fed = tuple(frozenset().union(*(feeds[(j, k)] - carried(j, k) for j in sources(k)))
+                for k in range(len(over)))
     made = tuple(direct[i] | frozenset(walk([t for w in forward[i] for t in tokens(w) if t.sign > 0],
                                             frozenset({i}))) for i in range(len(over)))
     return rows_found, members, fed, made
@@ -186,9 +205,16 @@ def _forward(ways: list[Action]) -> list[Action]:
 def _direct(mine: list[Action], last: list[Action]) -> frozenset[int]:
     """The ways a row whose ``mine`` change what the last row's ``last`` change drives that
     change: ``1`` changing a site as they do, making the molecule new as they make it, or, they
-    making nothing new, taking it away as they do, a second source; ``-1`` putting it back."""
+    making nothing new, taking it away as they do, a second source; ``-1`` putting it back, a site
+    turned back or the molecules they make taken back into those they take (PTEN's `PIP3 -> PIP2`
+    beside `PIP2 -> PIP3`)."""
     out = set()
     for w, o in product(mine, last):
+        if o.new and o.gone and all(any(glue(w.takes[c], o.makes[e], m, n) is not None
+                                        for c, m in w.gone) for e, n in o.new) and all(
+                any(glue(w.makes[c], o.takes[d], m, n) is not None for c, m in w.new)
+                for d, n in o.gone):
+            out.add(-1)
         if any(glue(w.makes[c], o.makes[e], m, n) is not None
                for (c, m), (e, n) in product(w.new, o.new)) or not o.new and any(
                 glue(w.takes[c], o.takes[d], m, n) is not None

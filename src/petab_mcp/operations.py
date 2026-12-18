@@ -1239,7 +1239,7 @@ def statements_to_antimony(
     from dataclasses import asdict
 
     # Imported here: INDRA takes seconds to import, and only this route needs it.
-    from indra.statements import Agent, stmts_from_json
+    from indra.statements import Agent, Translocation, stmts_from_json
     from indra.statements.validate import InvalidStatement, assert_valid_statement_semantics
 
     from . import mechanisms, problem_sbml, regulation
@@ -1331,6 +1331,15 @@ def statements_to_antimony(
             assert_valid_statement_semantics(stmt)
         except InvalidStatement as exc:
             invalid.append(f"`{row['prefix']}`: {str(exc).rstrip('.')}")
+        # A move builds from `from` alone, the cytoplasm where it has none.
+        if isinstance(stmt, Translocation) and stmt.agent.location not in (
+                None, stmt.from_location or "cytoplasm"):
+            moved = {**row["statement"], "agent": {**row["statement"]["agent"], "location": None},
+                     "from_location": stmt.from_location or stmt.agent.location}
+            invalid.append(
+                f"`{row['prefix']}` writes {stmt.agent.name} in the {stmt.agent.location} on the "
+                f"molecule it moves, where a move reads only `from`: write "
+                f"`{notation.statement_text(moved)}`")
     if invalid:
         raise OperationError(
             f"make_changes: these `statements` do not build as written: {'; '.join(invalid)}. "
@@ -1584,7 +1593,7 @@ def refuse_reversed_chains(record: dict) -> None:
     statements = {row["prefix"]: row.get("statement") for row in record.get("rows", [])}
 
     def role(emission: dict, agent: Agent) -> str:
-        """The role the joint rate or scheme reads ``agent`` by, as its rows or the chain write it."""
+        """The role the joint rate reads ``agent`` by, as its rows or the chain write it."""
         over = stmts_from_json([with_defaults(statements[p]) for p in emission["joint"]])
         read = tuple(_as_read(s, tuple(over[:-1])) for s in over)
         return _role_of([*_agents(read).items(), *_agents(tuple(over)).items()], agent)
@@ -1606,8 +1615,7 @@ def refuse_reversed_chains(record: dict) -> None:
                     f"{'lowers' if kind == 'inhibited_by' else 'raises'} it, but its rate never "
                     f"{'falls' if kind == 'inhibited_by' else 'rises'} as {agent} rises. "
                     "Rewrite the rate "
-                    + (f"so it falls as the input rises (`k/(1 + {r}/K)`, in a scheme "
-                       f"`amount({r})`); a reactant raises it"
+                    + (f"so it falls as the input rises (`k/(1 + {r}/K)`); a reactant raises it"
                        if kind == "inhibited_by" else
                        f"so it rises as the input rises (`k*{r}/(K + {r})`), or leave the "
                        "input a reactant")

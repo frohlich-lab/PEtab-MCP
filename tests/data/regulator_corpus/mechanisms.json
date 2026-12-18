@@ -1,25 +1,5 @@
 [
  {
-  "id": "sweep_55max/case66/camp_release_hill",
-  "source": "sweep_indra_55max, scheme_check/cases.json",
-  "mechanism": {
-   "statement_type": "Inhibition+Inhibition+Activation+Complex",
-   "policy": "camp_release_hill",
-   "scheme": "members_0_3(members_1_3=None) + members_1_3(members_0_3=None) >> members_0_3(members_1_3=1) % members_1_3(members_0_3=1) @ kf\nmembers_0_3(members_1_3=1) % members_1_3(members_0_3=1) >> members_0_3(members_1_3=None) + members_1_3(members_0_3=None) @ kr*(amount(subj_0) + amount(subj_1))**2/(Kc**2*(1 + amount(subj_2)/KA)**2 + (amount(subj_0) + amount(subj_1))**2)",
-   "parameters": [
-    "kf",
-    "kr",
-    "Kc",
-    "KA"
-   ]
-  },
-  "inputs": [
-   "i0: INH0 inhibits members_0",
-   "i1: INH1 inhibits members_0",
-   "i2: ACT0 activates members_0"
-  ]
- },
- {
   "id": "sweep_55max/multi5/h4_ac_coop_16",
   "source": "sweep_indra_55max, scheme_check/schemes_multi.json",
   "mechanism": {
@@ -101,24 +81,6 @@
    "scheme": "members_0(mod='on', dim=None) + members_1(mod='on', dim=None) >> members_0(mod='on', dim=1) % members_1(mod='on', dim=1) @ kf\nmembers_0(dim=1) % members_1(dim=1) >> members_0(dim=None) + members_1(dim=None) @ kr",
    "statement_type": "Complex"
   }
- },
- {
-  "id": "sweep_55max/multi77/gexpr9",
-  "source": "sweep_indra_55max, scheme_check/schemes_multi.json",
-  "mechanism": {
-   "parameters": [
-    "kd",
-    "a2",
-    "rL",
-    "H2"
-   ],
-   "policy": "gexpr9",
-   "statement_type": "Activation+IncreaseAmount",
-   "scheme": "None >> obj_1() @ kd*(1 + a2*amount(subj_0)/(H2 + amount(subj_0)))\nobj_1() >> None @ kd*(1 + rL)"
-  },
-  "inputs": [
-   "i0: ACT0 activates subj"
-  ]
  },
  {
   "id": "sweep_55max/multi86/bind_ir1f",

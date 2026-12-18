@@ -460,12 +460,7 @@ def test_a_role_the_statement_leaves_empty_is_refused_naming_the_row():
         M.assemble([(IncreaseAmount(None, Agent("B")), "syn", "b_syn")], {}, library)
 
 
-# -- joint schemes: one binding over several rows ---------------------------------------------
-_PROCESSIVE = """
-    enz(sub=None) + sub(enz=None, mod_0='off') | enz(sub=1) % sub(enz=1, mod_0='off') @ kf, kr
-    enz(sub=1) % sub(enz=1, mod_0='off') >> enz(sub=1) % sub(enz=1, mod_0='on') @ kc
-    enz(sub=1) % sub(enz=1, mod_0='on', mod_1='off') >> enz(sub=None) + sub(enz=None, mod_0='on', mod_1='on') @ kc
-"""
+# -- joint bindings: one rate over several rows -----------------------------------------------
 _MEK, _ERK = Agent("MEK"), Agent("ERK")
 _T185, _Y187 = Phosphorylation(_MEK, _ERK, "T", "185"), Phosphorylation(_MEK, _ERK, "Y", "187")
 
@@ -486,22 +481,14 @@ def _joint(scheme, *stmts, binding=None, parameters=("kf", "kr", "kc"), **writte
     )
 
 
-@pytest.mark.parametrize(
-    "scheme, stmts, parameters, match",
-    [
-        # Which statement's modification a bare `mod` would be is not the scheme's to guess.
-        ("enz() + sub(mod='off') >> enz() + sub(mod='on') @ k", (_T185, _Y187), ["k"],
-         r"`mod` in a scheme joining 2 statements: .* `mod_0`, `mod_1`"),
-        # A bare role the rows fill with different agents is one molecule standing for two.
-        (_PROCESSIVE, (_T185, Phosphorylation(_MEK, Agent("RSK"), "S", "380")),
-         ["kf", "kr", "kc"], r"`sub` is ERK and RSK in the joined statements: .* `sub_0`, `sub_1`"),
-    ],
-)
-def test_a_joint_scheme_is_refused_where_it_reads_one_row_for_another(
-    scheme, stmts, parameters, match
-):
-    with pytest.raises(MechanismError, match=match):
-        _joint(scheme, *stmts, parameters=parameters)
+def test_a_scheme_over_joined_rows_is_refused():
+    """A joint binding folds its rows into a rate on the reaction the server composes; a scheme
+    writes one row."""
+    with pytest.raises(MechanismError, match=r"'joint' gives a scheme for Phosphorylation\+"
+                                             r"Phosphorylation, but a binding joining rows folds "
+                                             r"them into a `rate`"):
+        _joint("enz() + sub(mod='off') >> enz() + sub(mod='on') @ k", _T185, _Y187,
+               parameters=["k"])
 
 
 # -- a causal chain coarse-grained into one rate law ------------------------------------------
@@ -712,10 +699,6 @@ def test_a_step_given_back_by_the_last_stays_a_catalyst_of_the_composite():
         # Rows that share no agent are two networks, not one chain.
         (None, (_RAF_MEK, Phosphorylation(Agent("X"), Agent("Y"), "S", "1")), {"rate": "kcat"},
          r"binding 'r1\+r2': \['r1'\] share no agent with row 'r2'"),
-        # A rule that changes nothing is the binding's, not its first row's.
-        ("enz_0() >> enz_0() @ kcat", (_RAF_MEK, _MEK_ERK), {},
-         r"binding 'r1\+r2': Phosphorylation\+Phosphorylation under 'joint' builds "
-         r"`RAF\(\) >> RAF\(\)`, which changes nothing"),
         # A binding holding back what the last row takes, read nowhere...
         (None, (Complex([_A, _B]),
                 Conversion(None, [Agent("A", bound_conditions=[BoundCondition(_B, False)])],
@@ -757,9 +740,9 @@ def test_a_step_given_back_by_the_last_stays_a_catalyst_of_the_composite():
         (None, (Conversion(None, [_A], [_C]), Conversion(None, [Agent("D")], [_C]),
                 Conversion(None, [_C], [_B])), {"rate": "kcat"},
          r"rows 'r1' and 'r2' both make `C`, which the chain's last steps take once"),
-        # Steps that undo each other through new molecules drive nothing.
+        # A way back uncatalysed is the product's own feedback.
         (None, (Conversion(None, [_A], [_B]), Conversion(None, [_B], [_A])), {"rate": "kcat"},
-         r"no path leads from \['r1'\]"),
+         r"A, which row 'r2' makes, drives its reaction .* Product inhibition needs no row"),
     ],
 )
 def test_a_chain_is_refused_where_its_rows_do_not_drive_its_end(scheme, stmts, written, match):

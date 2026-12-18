@@ -56,7 +56,7 @@ Principles to hold onto when extending this package.
   as a species, nor a seed start it at what the conditions set or in no form its rows take, nor
   anything change the states the last row writes on it, which must then be the ones it starts in
   (its activity, turned by a control row, may still be modelled elsewhere). Each input
-  is read in the rate (by its role) or the scheme (an amount, or a bond), or enters the reaction,
+  is read in the rate (by its role), or enters the reaction,
   which takes it, by mass action, whether its row is folded or a step (the kinase whose product is
   degraded is read; a catalyst both steps share is read as the last row's): an input is what a
   folded row names as its cause, its subject or a binding's members (a ligand of the enzyme, IkB
@@ -85,7 +85,8 @@ Principles to hold onto when extending this package.
   phosphorylates S at S1` beside `K phosphorylates S at S1`, `X inhibits EGFR` beside `EGF inhibits
   EGFR`, `T increases B` beside `U increases B`, two degradations of M), down putting it back (a
   phosphatase beside its kinase, a GEF beside a GAP, an inhibitor beside an activator of one
-  target). Every row drives it along paths through the rows too, each once: what a rule leaves (a
+  target, a conversion back, PTEN's beside PI3K's). Every row drives it along paths through the
+  rows too, each once: what a rule leaves (a
   form it makes or takes, a molecule made new or taken away, a bound partner with it) drives a rule
   reading it in a state it refutes, or is carried through a rule taking it unread (a move of what a
   kinase primed), never into one putting it back as it was (T's new M drives no degradation of it),
@@ -107,7 +108,7 @@ Principles to hold onto when extending this package.
   folded away or one nothing forms, a molecule a row makes new with its location unwritten that the
   model starts elsewhere than the chain's rows place it (a row outside the chain naming the
   cytoplasm; a seed or a readout places nothing, a move with no `from` leaves the cytoplasm, as
-  INDRA moves it, and a scheme may make it where they place it), an input the reaction takes whose
+  INDRA moves it, and one with a `from` starts it there), an input the reaction takes whose
   read does not move its net rate or moves it against its sign (S of `S inhibits K`, `K
   phosphorylates S`, read in any step as an amount apart from the S taken; an input of several rows
   by the signs of all; one only steps feed, a catalyst too, on the whole reaction, mass action and
@@ -120,20 +121,17 @@ Principles to hold onto when extending this package.
   the rate reads that a row outside the binding makes (it would only build up), one molecule
   entering twice or in two roles (a feedback row acting as the form the last row's catalyst folds
   from, a catalyst of a step or the last row that the steps take or make), a catalyst a row takes
-  and gives back alike, or that rows take and give back and a step makes (written `by` it, the
-  chain reads it as one), steps going round a loop (two each the other's way back: a scheme's `|`),
+  and gives back alike, or that rows take and give back and a step makes or a binding forms
+  (written `by` it, the chain reads it as one), steps going round a loop (two each the other's way
+  back), or a loop beside a row with no subject (constants alone would split it),
   a row feeding back through the reaction's own product, by its subject or
   by what it takes (read the product in the last row's rate instead); a row putting back what
   another makes (a phosphatase beside its kinase, an inhibitor beside an activator) acts on the
   substrate, and only the states it does not put back count. A folded catalyst stands for the form
   its making rows take it in (`M{pS1}` that only `K phosphorylates M{mut:V600E}` makes is read as
   `M{mut:V600E}`), and a step makes in the composite the states it makes a molecule new in. A joint
-  scheme, like a joint rate, writes only the row joined last and folds every row before it, reading
-  its input as an amount or binding it as a molecule (sorafenib sequestering RAF); a rule making the
-  claim of a row before the last is refused, each written row being a binding of its own. A scheme's
-  rules may make the reaction a rate composes its steps into; where they take what the last row
-  takes instead, no rule makes what a folded row makes, and a rule taking it never fires (refused
-  where the last row takes what only the steps make new). Each input
+  binding takes a rate, never a scheme: the reaction it re-rates is the one the server composes,
+  so each refusal above is checked once, on that; a scheme writes one row. Each input
   is signed on the net rate of the last row's reaction, one standing for the folded enzyme at its
   conserved total, as an enzyme is (MEK folded away, BRAF a drug binds, only free BRAF
   phosphorylating ERK), as is one another input binds apart from it (held at an amount of its own,
@@ -141,9 +139,7 @@ Principles to hold onto when extending this package.
   read, but is signed too where the rate reads it, by the rows it acts in and by what it is made
   into (MEK, the A of `A -> B by U`, the RAF a drug binds). Where that reaction has no such rate (a
   Michaelis–Menten step, a dimer, nothing left at steady state), nothing is claimed: each input is
-  unsigned, and the warning says why; so is an input the reaction takes that its rules only bind
-  (a step's input aside, which mass action carries), or that no rule making the claim takes (a
-  scheme using its enzyme up).
+  unsigned, and the warning says why; so is one no rule making the claim takes.
   Every sign is read on the expanded reactions, as the net rate is: mass action and the way each
   runs are BioNetGen's; each such reading is kept and signed again on every version's bounds, as the
   net rate is, a reversal refused and a sign that cannot be shown said. Each input is recorded as

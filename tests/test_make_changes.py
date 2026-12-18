@@ -1472,6 +1472,18 @@ def test_a_translocation_to_and_from_nowhere_is_refused_as_written(tmp_path):
     assert "`t`: Translocation with no locations. NOTHING was applied." in out["error"]
 
 
+def test_a_move_writing_its_molecule_elsewhere_than_from_is_refused(tmp_path):
+    """Round thirty-three: `A{@nucleus} moves to mitochondria` built a rule moving cytoplasmic A,
+    a move reading only `from`."""
+    out = _call(_statements_server(tmp_path), "make_changes", {
+        "justification": "x",
+        "statements": ["conv: A becomes B", "t: A{@nucleus} moves to mitochondria"],
+        "bindings": {"conv": "mass_action", "t": "default"}})
+    assert out["applied"] is False
+    assert ("`t` writes A in the nucleus on the molecule it moves, where a move reads only `from`: "
+            "write `A moves from nucleus to mitochondria`") in out["error"]
+
+
 def test_a_type_the_library_lacks_is_a_library_gap(tmp_path):
     """INDRA's own types are statement types whether or not the library has a mechanism for them:
     refused as no statement type, RegulateAmount was neither counted as a gap nor pointed at
@@ -2237,14 +2249,14 @@ def test_rebind_changes_a_rows_binding_and_leaves_its_statement(tmp_path):
     assert record["bindings"]["back"] == {"policy": "mass_action", "parameters": {"k": "conv_k"}}
 
 
-#: One reversible step making both `conv`'s claim (A to B) and `back`'s (B to A).
-_REVERSIBLE = {"statement_type": "PopulationTransition+PopulationTransition", "policy": "rev",
-               "scheme": "source_0() | target_0() @ kf, kr", "parameters": ["kf", "kr"]}
+#: A rate over `conv` and `back`, joined.
+_JOINED = {"statement_type": "PopulationTransition+PopulationTransition", "policy": "rev",
+           "based_on": "mass_action", "rate": "k", "parameters": ["k"]}
 
 
-#: `x+conv`'s scheme: conv written, x folded into its rate, C read by its role.
+#: `x+conv`'s rate: x folded into conv's, C read by its role.
 _SLOWED = {"statement_type": "Inhibition+PopulationTransition", "policy": "slowed",
-           "scheme": "source() >> target() @ k/(1 + amount(subj_0)/Ki)", "parameters": ["k", "Ki"]}
+           "based_on": "mass_action", "rate": "k/(1 + subj_0/Ki)", "parameters": ["k", "Ki"]}
 
 
 def test_a_joint_binding_builds_one_mechanism_over_its_rows(tmp_path):
@@ -2280,15 +2292,16 @@ def test_a_joint_binding_builds_one_mechanism_over_its_rows(tmp_path):
     assert _stored_rows(tmp_path, 1)["bindings"] == {"y+conv": {"policy": "slowed"}}
 
 
-def test_a_joint_binding_writing_a_row_before_its_last_is_refused(tmp_path):
-    """A joint binding writes its last row; a rule making the claim of a row before it (`conv`, on
-    the reversible line `back` runs back) is refused: each written row is a binding of its own."""
+def test_a_joint_binding_takes_a_rate_not_a_scheme(tmp_path):
+    """A joint binding folds its rows into a rate on the reaction the server composes; a scheme
+    writes one row."""
     out = _call(_statements_server(tmp_path), "make_changes", {
         "justification": "x", "statements": [_CONV, _BACK], "bindings": {"conv+back": "rev"},
-        "mechanisms": [_REVERSIBLE]})
+        "mechanisms": [{**_JOINED, "rate": None, "scheme": "source_0() | target_0() @ kf, kr",
+                        "parameters": ["kf", "kr"]}]})
     assert out["applied"] is False
-    assert ("binding 'conv+back': rule 'conv_back_r0' makes row 'conv''s claim, but a joint "
-            "binding writes only the row joined last") in out["error"]
+    assert ("'rev' gives a scheme for PopulationTransition+PopulationTransition, but a binding "
+            "joining rows folds them into a `rate`") in out["error"]
 
 
 def test_a_joint_binding_names_distinct_rows_each_bound_once(tmp_path):
@@ -2298,7 +2311,7 @@ def test_a_joint_binding_names_distinct_rows_each_bound_once(tmp_path):
 
     def make(bindings):
         return _call(mcp, "make_changes", {"justification": "x", "statements": [_CONV, _BACK],
-                                           "bindings": bindings, "mechanisms": [_REVERSIBLE]})
+                                           "bindings": bindings, "mechanisms": [_JOINED]})
 
     out = make({"conv": "mass_action", "conv+back": "rev"})
     assert "row `conv` is bound by ['conv', 'conv+back']" in out["error"]
@@ -2743,10 +2756,10 @@ def test_a_binding_may_scale_the_parameter_it_replaces(tmp_path):
     assert {"conv_k", "slow"} <= rows
 
 
-def test_a_scheme_that_reverses_its_chain_is_refused(tmp_path):
-    """A scheme whose rate rose with what its statement said inhibits it was recorded as an
-    activator. The sign is the folded row's statement's, which the rate law keeps: on a joint
-    scheme as on a joint rate, a rate moving against it is refused."""
+def test_a_rate_that_reverses_its_chain_is_refused(tmp_path):
+    """A rate rising with what its statement said inhibits it was recorded as an activator. The
+    sign is the folded row's statement's, which the rate law keeps: a rate moving against it is
+    refused."""
     out = _call(
         _statements_server(tmp_path),
         "make_changes",
@@ -2755,9 +2768,8 @@ def test_a_scheme_that_reverses_its_chain_is_refused(tmp_path):
             "statements": ["x: C inhibits A", "conv: A becomes B"],
             "bindings": {"x+conv": "inhibited"},
             "mechanisms": [{"statement_type": "Inhibition+PopulationTransition",
-                            "policy": "inhibited",
-                            "scheme": "source() >> target() @ k*amount(subj_0)",
-                            "parameters": ["k"]}],
+                            "policy": "inhibited", "based_on": "mass_action",
+                            "rate": "k*subj_0", "parameters": ["k"]}],
         },
     )
     assert out["applied"] is False and out["error_cause"] == "malformed_mechanism"

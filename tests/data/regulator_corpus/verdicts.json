@@ -1,39 +1,5 @@
 {
- "advice/a2_dissociation": {
-  "verdict": "accepted"
- },
- "grounding/shared/cycle": {
-  "verdict": "accepted"
- },
  "issue138/t_gate/condition": {
-  "verdict": "accepted"
- },
- "issue140/binds_substrate": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "issue140/both_act": {
-  "kind": "unread",
-  "verdict": "refused"
- },
- "issue140/bound_acts": {
-  "derived": {
-   "p": {
-    "inhibited_by_0": "activated_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "issue140/free_read": {
-  "verdict": "accepted"
- },
- "issue140/one_bound_one_read": {
-  "verdict": "accepted"
- },
- "issue140/stated_state": {
-  "verdict": "accepted"
- },
- "issue140/uncompetitive": {
   "verdict": "accepted"
  },
  "issue145/near_miss/twice": {
@@ -55,72 +21,7 @@
  "netrate/1/advice": {
   "verdict": "accepted"
  },
- "netrate/t10/e3_kdeg_slowed": {
-  "verdict": "accepted"
- },
- "netrate/t10/ping_pong": {
-  "verdict": "accepted"
- },
- "netrate/t10/three_steps_rebinding": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
  "netrate/t11/degradation_sped": {
-  "verdict": "accepted"
- },
- "netrate/t11/subj_and_synthesis": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "netrate/t12/ub_degradation": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "netrate/t14/hill": {
-  "verdict": "accepted"
- },
- "netrate/t17/enzyme_degraded": {
-  "derived": {
-   "p": {
-    "inhibited_by_0": "modulated_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "netrate/t17/gap_step": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "netrate/t21/2reg": {
-  "verdict": "accepted"
- },
- "netrate/t22/activated_by": {
-  "derived": {
-   "p": {
-    "activated_by_0": "modulated_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "netrate/t4/Gap": {
-  "verdict": "accepted"
- },
- "netrate/t5/partner": {
-  "verdict": "accepted"
- },
- "netrate/t6/one_line": {
-  "kind": "needs_product",
-  "verdict": "refused"
- },
- "netrate/t8/two_inputs": {
-  "verdict": "accepted"
- },
- "netrate/t9/6_all": {
-  "derived": {
-   "p": {
-    "inhibited_by_0": "modulated_by"
-   }
-  },
   "verdict": "accepted"
  },
  "prover/a_crossbind/same": {
@@ -196,79 +97,13 @@
  "prover/c5/3": {
   "verdict": "accepted"
  },
- "prover/constant/exp": {
-  "derived": {
-   "conv": {
-    "activated_by_0": "modulated_by",
-    "inhibited_by_0": "modulated_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "refusals/t1/autoreg": {
-  "kind": "needs_product",
-  "verdict": "refused"
- },
  "refusals/t10/binding_mints": {
   "kind": "build",
   "verdict": "refused"
  },
- "refusals/t10/wild": {
-  "verdict": "accepted"
- },
- "refusals/t11/ternary": {
-  "verdict": "accepted"
- },
  "refusals/t12/bare_two": {
   "kind": "build",
   "verdict": "refused"
- },
- "refusals/t2/inhibitor_molecule": {
-  "kind": "build",
-  "verdict": "refused"
- },
- "refusals/t4b/0": {
-  "kind": "unnamed",
-  "verdict": "refused"
- },
- "refusals/t4b/1": {
-  "kind": "build",
-  "verdict": "refused"
- },
- "refusals/t4e/irreversible": {
-  "derived": {
-   "r1": {
-    "activated_by_0": "modulated_by"
-   }
-  },
-  "verdict": "accepted"
- },
- "refusals/t4f/one_step": {
-  "verdict": "accepted"
- },
- "refusals/t5i/dephosphorylation": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "refusals/t6/deactivation": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "refusals/t7/Autophosphorylation": {
-  "kind": "build",
-  "verdict": "refused"
- },
- "refusals/t8/act_site": {
-  "kind": "build",
-  "verdict": "refused"
- },
- "refusals/t8/gated": {
-  "derived": {
-   "a": {
-    "activated_by_0": "modulated_by"
-   }
-  },
-  "verdict": "accepted"
  },
  "review127/b2/conversion/activated_by": {
   "derived": {
@@ -283,13 +118,6 @@
  },
  "review127/b2/dephosphorylation/inhibited_by": {
   "verdict": "accepted"
- },
- "review127/chain/13": {
-  "verdict": "accepted"
- },
- "review128b/catalyst/l_r/inhibited_by": {
-  "kind": "build",
-  "verdict": "refused"
  },
  "review128b/kept/a1": {
   "verdict": "accepted"
@@ -311,7 +139,8 @@
   "verdict": "accepted"
  },
  "review128b/kept/p0": {
-  "verdict": "accepted"
+  "kind": "build",
+  "verdict": "refused"
  },
  "review128b/problem/difference": {
   "verdict": "accepted"
@@ -346,22 +175,7 @@
   },
   "verdict": "accepted"
  },
- "rewrite/t11_fwd": {
-  "verdict": "accepted"
- },
  "rewrite/t2_bind/zero": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "rewrite/t7_turnover/one_line": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "rewrite/t7_turnover/two_lines": {
-  "kind": "unseen",
-  "verdict": "refused"
- },
- "sweep_55max/case66/camp_release_hill": {
   "kind": "unseen",
   "verdict": "refused"
  },
@@ -411,9 +225,6 @@
  "sweep_55max/multi69/stat5_dimer": {
   "kind": "build",
   "verdict": "refused"
- },
- "sweep_55max/multi77/gexpr9": {
-  "verdict": "accepted"
  },
  "sweep_55max/multi86/bind_ir1f": {
   "kind": "build",

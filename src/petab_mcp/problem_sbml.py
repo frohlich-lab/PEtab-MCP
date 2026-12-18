@@ -198,7 +198,8 @@ def to_antimony(
     readouts = {f"readout_{species}": species for species in entities}
     patterns = {name: get_monomer_pattern(model, entities[s]) for name, s in readouts.items()}
     declared = _declare(model, seeds, set(held), (set(entities) - targets) | {
-        e.name for e in model.expressions if not e.is_constant_expression()})
+        e.name for e in model.expressions if not e.is_constant_expression()} | {
+        o.name for o in model.observables})
     # What only a chain's folded rows name, no rule makes or takes and nothing reads, is no
     # species: seeded, it would sit inert, and be reported pruned on every build.
     ruled = {mp.monomer.name for rule in model.rules
@@ -284,8 +285,9 @@ def to_antimony(
             chosen.append(f"{name} in {pattern.site_conditions['loc']} of {sorted(locations)}")
         if chosen:
             notes.append(
-                f"These start in the first of their locations by name, since no statement puts "
-                f"them in the cytoplasm: {'; '.join(chosen)}. To seed one elsewhere, declare it "
+                f"These start where a move takes them from, else in the first of their "
+                f"locations by name, since no statement puts them in the cytoplasm: "
+                f"{'; '.join(chosen)}. To seed one elsewhere, declare it "
                 "in `seeds`."
             )
     fired = reduction.fired(model, reduced, present)
@@ -506,14 +508,21 @@ def _declare(
 ) -> set[str]:
     """Seed each declared species at ``<name>_init``, in the state its Agent writes; returns the
     monomers the declarations name, which :func:`_seed` then leaves alone. Refused: a seed named
-    as another molecule, whose own seed takes that name, and an amount reading what the model
-    computes from its species (``computed``: a readout, a rate), which is no starting amount."""
+    as another molecule, whose own seed takes that name, or whose ``<name>_init`` a row mints, and
+    an amount reading what the model computes from its species (``computed``: a readout, a rate),
+    which is no starting amount."""
     named: set[str] = set()
     for name, agent, amount in seeds:
-        if _n(name) in model.monomers.keys() and _n(name) != _n(agent.name):
+        if _n(name) in model.monomers.keys() and _n(name) not in {_n(agent.name), *(
+                _n(bc.agent.name) for bc in agent.bound_conditions if bc.is_bound)}:
             raise ModelUpdateError(
                 f"seed {name!r} seeds {agent.name} under the name of molecule {name}, whose own "
                 f"seed is `{_n(name)}_init` too: name the seed apart"
+            )
+        if f"{name}_init" in _taken(model):
+            raise ModelUpdateError(
+                f"seed {name!r} starts at `{name}_init`, which a row mints too (`<prefix>_<name>`):"
+                " name the seed apart"
             )
         if read := sorted(_names(amount) & computed):
             raise ModelUpdateError(
@@ -692,15 +701,24 @@ def _named_twice(name: str) -> str:
     )
 
 
+def _taken(model: pysb.Model) -> set[str]:
+    """The names ``model``'s components hold, looked up kind by kind (``model.components`` itself
+    fails on a name two components share)."""
+    return {c.name for kind in (model.monomers, model.parameters, model.expressions,
+                                model.observables, model.rules) for c in kind}
+
+
 def _seed(model: pysb.Model, monomers: list[pysb.Monomer]) -> None:
     """Seed each of ``monomers`` present, as assumption 1 of the module docstring sets out.
-    Refused: a molecule named as another's seed, looked up kind by kind (``model.components``
-    itself fails on a name two components share)."""
-    taken = {c.name for kind in (model.monomers, model.parameters, model.expressions,
-                                 model.observables, model.rules) for c in kind}
+    Refused: a molecule named as another's seed."""
+    taken = _taken(model)
     for monomer in monomers:
-        if f"{monomer.name}_init" in taken:
-            raise ModelUpdateError(_named_twice(f"{monomer.name}_init"))
+        if (init := f"{monomer.name}_init") in model.monomers.keys():
+            raise ModelUpdateError(_named_twice(init))
+        if init in taken:
+            raise ModelUpdateError(
+                f"`{init}`, the seed the server gives molecule {monomer.name}, is a constant or "
+                "rate a row mints too (`<prefix>_<name>`): rename the row or its parameter")
         # Not INDRA's `set_base_initial_condition` itself, whose state this is but for the location
         # (:func:`mechanisms.default_state`): its `<monomer>_0` silently skips a monomer whose name
         # is taken, and a condition column may already be named `<monomer>_0`.
