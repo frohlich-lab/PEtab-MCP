@@ -52,8 +52,10 @@ def lanes(table: pd.DataFrame) -> dict[int, int]:
     """Each version's lane: its parent's for the parent's first child; for any other child, or a
     version with no parent in the table, the lowest lane whose line ended before the parent, so a
     lane is reused once its line of work is over (a new lane each fork staircased Fujita's 28
-    versions over a dozen lanes)."""
+    versions over a dozen lanes). A line whose last version has a child to come is not over: that
+    child continues it."""
     known = set(table["version"])
+    has_child = {_parent(p) for p in table["parent"]} & known
     lane: dict[int, int] = {}
     last: dict[int, int] = {}  # each lane's latest version
     continued: set[int] = set()
@@ -64,7 +66,11 @@ def lanes(table: pd.DataFrame) -> dict[int, int]:
             continued.add(parent)
         else:
             since = parent if parent in lane else version
-            free = [n for n, v in last.items() if v < since and n != lane.get(parent)]
+            free = [
+                n
+                for n, v in last.items()
+                if v < since and v not in has_child and n != lane.get(parent)
+            ]
             lane[version] = min(free) if free else len(last)
         last[lane[version]] = version
     return lane
