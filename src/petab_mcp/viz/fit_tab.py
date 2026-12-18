@@ -870,14 +870,16 @@ class FitTab:
                 (
                     "Simulations",
                     pn.Column(
-                        pn.Row(
+                        pn.FlexBox(
                             pn.pane.HTML("<b>Group by</b>", align="center", margin=(0, 4, 0, 10)),
                             self.group,
                             pn.pane.HTML("<b>x axis</b>", align="center", margin=(0, 4, 0, 16)),
                             self.x_axis,
                             self.show_periods,
                             self.error_bars,
-                            align="center",
+                            align_items="center",
+                            flex_wrap="wrap",
+                            sizing_mode="stretch_width",
                         ),
                         pn.panel(simulations, lazy=True, sizing_mode="stretch_width"),
                         sizing_mode="stretch_width",
