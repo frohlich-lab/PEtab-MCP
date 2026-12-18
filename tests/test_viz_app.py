@@ -166,6 +166,22 @@ print(sorted({{m.split(".")[0] for m in sys.modules}} & {{"amici", "pypesto"}}))
     assert out.stdout.strip().splitlines()[-1] == "[]", out.stderr[-2000:]
 
 
+def test_the_timelines_line_is_the_shown_versions_history(app):
+    """A line from each version to its parent fanned out backwards from every version a session
+    kept editing, the sidebar's plot a tangle."""
+    root = app.store.root
+    shutil.copytree(root / "versions" / "v1", root / "versions" / "v2")
+    meta = root / "versions" / "v2" / "meta.json"
+    meta.write_text(json.dumps({**json.loads(meta.read_text()), "version": 2, "parent": 0}))
+    app.store = Store(root)
+    app.follow.value = False
+    app.version_pick.value = 2
+    column = app.timeline()._inner_layout[0]
+    overlay = column[1].object
+    (curve,) = overlay.traverse(lambda e: e, [hv.Curve])
+    assert list(curve.dimension_values("version")) == [0, 2]
+
+
 def test_picking_an_older_version_stops_following_head(app):
     """Following HEAD, a pick of an older version was undone by the next fit's version."""
     app.version_pick.value = 0
