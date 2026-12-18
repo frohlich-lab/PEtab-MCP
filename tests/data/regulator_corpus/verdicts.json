@@ -288,12 +288,8 @@
   "verdict": "accepted"
  },
  "review128b/catalyst/l_r/inhibited_by": {
-  "derived": {
-   "c": {
-    "inhibited_by_0": "activated_by"
-   }
-  },
-  "verdict": "accepted"
+  "kind": "build",
+  "verdict": "refused"
  },
  "review128b/kept/a1": {
   "verdict": "accepted"

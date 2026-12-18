@@ -1637,6 +1637,8 @@ def _statements_text(session, version: int | None) -> str:
     binding, its seeds, amounts and readouts. The current model, or a stored ``version``."""
     import json
 
+    from indra.statements import Agent
+
     from . import mechanisms, notation
 
     record = _statement_record(session, version)
@@ -1672,7 +1674,7 @@ def _statements_text(session, version: int | None) -> str:
         # What a chain folded into its last row's rate implies, as the rate signs it.
         end = emissions.get(key.split(JOIN)[-1], {})
         folded = [
-            f"{REGULATORS[k]} {a['name']}" + (
+            f"{REGULATORS[k]} {mechanisms._agent_said(Agent._from_json(a))}" + (
                 f" ({REGULATORS[shown].split()[0]}, from its rate)"
                 if (shown := (end.get("derived") or {}).get(f"{k}_{i}")) else "")
             for k, given in (end.get("implied") or {}).items() for i, a in enumerate(given)

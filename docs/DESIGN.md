@@ -64,7 +64,9 @@ Principles to hold onto when extending this package.
   converts into something (a degradation, acting only by its target's loss, has none and is bound
   apart), or a cause only what it drives gives back (E of `E + S -> ES`, `ES -> E + P`). A cause
   another row makes in the state the row names stands for that row's inputs (MEK of `MEK{pS218}`,
-  EGFR of `EGFR{!EGF}`). A row's own intermediate, which the rate may read or absorb, is no cause of
+  EGFR of `EGFR{!EGF}`, and of the `EGFR{pY1068}` GRB2 binds, made by its own autophosphorylation),
+  and a row with no subject fed all it converts for the rows feeding it (REN of `AGT -> ANG1 by
+  REN`, `ANG1 -> ANG2`). A row's own intermediate, which the rate may read or absorb, is no cause of
   it while it has another: what it makes into a form another row names (`X binds K` then `K{!X}
   phosphorylates M` reads X, K absorbed), or the member of a binding another row reads free of the
   rest (`sorafenib binds RAF` then `RAF{~sorafenib}` reads sorafenib; S of `S binds S` is its only
@@ -101,7 +103,9 @@ Principles to hold onto when extending this package.
   carrying a bond forms none, and rows feeding each other's catalysts fire only once a seed starts
   them; a seed of a complex counts from either side), a row that changes nothing, a row driven by
   what a composed step makes, a driver in a form the reaction does not have, a rate reading a form
-  folded away or one nothing forms, an input the reaction takes whose read does not move its net
+  folded away or one nothing forms, a molecule a row makes new with its location unwritten that the
+  model starts elsewhere than the chain's rows place it (another row naming the cytoplasm), an
+  input the reaction takes whose read does not move its net
   rate or moves it against its sign (S of `S inhibits K`, `K phosphorylates S`, read in any step as
   an amount apart from the S taken; an input of several rows by the signs of all), a composite's
   rate reading what its steps make and use up, a folded row taking away a molecule the reaction
@@ -130,7 +134,9 @@ Principles to hold onto when extending this package.
   read, but is signed too where the rate reads it, by the rows it acts in and by what it is made
   into (MEK, the A of `A -> B by U`, the RAF a drug binds). Where that reaction has no such rate (a
   Michaelis–Menten step, a dimer, nothing left at steady state), nothing is claimed: each input is
-  unsigned, and the warning says why; so is an input the reaction takes that its rules only bind.
+  unsigned, and the warning says why; so is an input the reaction takes that its rules only bind
+  (a step's input aside, which mass action carries), or that no rule making the claim takes (a
+  scheme using its enzyme up).
   Every sign is read on the expanded reactions, as the net rate is: mass action and the way each
   runs are BioNetGen's; each such reading is kept and signed again on every version's bounds, as the
   net rate is, a reversal refused and a sign that cannot be shown said. Each input is recorded as

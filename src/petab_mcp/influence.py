@@ -26,7 +26,7 @@ from indra.statements import (
 
 from .errors import MechanismError
 from .overlap import (
-    UNSTATED, Action, Token, actions, agree, carry, drives, glue, partners, reaches, tokens,
+    UNSTATED, Action, Token, _split, actions, agree, carry, drives, glue, partners, reaches, tokens,
 )
 from .statements import JOIN
 
@@ -410,8 +410,3 @@ def _whole(model: pysb.Model) -> None:
         rule.reactant_pattern = pysb.ReactionPattern(sides)
 
 
-def _split(value) -> tuple:
-    """A site condition as ``(state, bond)``, either ``None``."""
-    if isinstance(value, tuple):
-        return value
-    return (value, None) if isinstance(value, str) else (None, value)

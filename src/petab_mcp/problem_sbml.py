@@ -69,6 +69,7 @@ downstream has to know where a model came from.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from copy import deepcopy
 
 import libsbml
@@ -220,6 +221,13 @@ def to_antimony(
     )
     if seeded:
         return model, emissions
+    if twice := sorted(n for n, k in Counter(c.name for kind in (
+            model.monomers, model.parameters, model.expressions, model.observables, model.rules)
+            for c in kind).items() if k > 1):
+        raise ModelUpdateError(
+            f"`{twice[0]}` names two components of the model, a molecule and a constant or rate "
+            "a row mints (`<prefix>_<name>`): rename the molecule"
+        )
     # Read before the reduction rewrites the rules: what a row that never fires is told.
     sites = _site_states(model, emissions)
     # What the experiment sets stays whole (:mod:`reduction`): a form the conditions or a protocol
@@ -245,10 +253,12 @@ def to_antimony(
         if m.name in made - held.keys() - reached - declared and m.name not in folded_only
     ]
     if unreached:
-        # Seeded in its default state, as a seed is (:func:`mechanisms.refuse_unfolded`).
+        # Seeded in its default state, as a seed is (:func:`mechanisms.refuse_unfolded`), beside
+        # the declared seeds.
         M.refuse_unfolded(rows, emissions, {
-            f"seed {m.name!r} (nothing forms it from what the model starts with)": Agent(m.name)
-            for m in unreached}, {}, as_written or model)
+            **{f"seed {name!r}": agent for name, agent, _ in seeds},
+            **{f"seed {m.name!r} (nothing forms it from what the model starts with)": Agent(m.name)
+               for m in unreached}}, {}, as_written or model)
         _seed(model, unreached)
         model.reset_equations()
         _expand(model)
@@ -351,6 +361,15 @@ def to_antimony(
                 if (s := found and regulation.position(found.group(1))) and (
                     s.rpartition("_")[0] in stated
                 ):
+                    kind, _, i = s.rpartition("_")
+                    if any(f["any"] and not f.get("amount") and Agent._from_json(f["agent"]).name
+                           == stated[kind][int(i)].name for f in e.folded_forms):
+                        raise MechanismError(
+                            f"row {e.prefix!r}: its rate reads `{regulation._said(s, stated)}`, "
+                            "which its binding folds away as a step of its reaction, so no rule "
+                            "makes it: read what the reaction takes, or bind the row making it "
+                            "apart"
+                        )
                     raise MechanismError(
                         f"row {e.prefix!r}: its rate reads `{regulation._said(s, stated)}`, but "
                         f"nothing in the model forms {regulation._agent(stated, s)}, so the rate "

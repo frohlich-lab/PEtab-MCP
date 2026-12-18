@@ -1600,6 +1600,22 @@ _SATURATING = {
 }
 
 
+def test_the_statements_view_names_an_input_of_a_chain_by_its_form(tmp_path):
+    """review of round thirty-one R5: `D{pS5}` and `D`, two inputs of one rate, were shown as one
+    molecule claimed both ways."""
+    mcp = _statements_server(tmp_path)
+    assert _call(mcp, "make_changes", {
+        "justification": "two forms of D",
+        "statements": ["conv: A -> B", "x: D{pS5} inhibits K", "y: D activates K",
+                       "p: K phosphorylates S at S1", "q: Q phosphorylates D at S5"],
+        "bindings": {"conv": "mass_action", "x+y+p": "fold", "q": "indra_default"},
+        "mechanisms": [{"statement_type": "Inhibition+Activation+Phosphorylation",
+                        "policy": "fold", "parameters": ["k"], "based_on": "indra_default",
+                        "rate": "k*subj_1/(1 + subj_0)"}]})["applied"] is True
+    assert "binding x+y+p: fold; inhibited by D{pS5} (" in _text(
+        mcp, "get_model", {"format": "statements"})
+
+
 def test_a_mechanism_the_agent_writes_stays_in_the_run_library(tmp_path):
     """The library is not closed: an entry written in one call serves every later call without
     being resent, and the version that used it records its definition."""

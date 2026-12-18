@@ -40,10 +40,10 @@ def _row(row) -> dict:
     return notation.parse(row) if isinstance(row, str) else row
 
 
-def _built(rows: list, *definitions: dict, times=None) -> tuple[list[dict], list]:
-    """``rows`` built with ``definitions`` written, ``time`` over ``times``: the rows as
-    `make_changes` reads them, and their emissions. Each is a row and its binding; rows given as a
-    tuple are joined under it (``x0+p``), and a definition for the type of their last row is
+def _built(rows: list, *definitions: dict, times=None, seeds=()) -> tuple[list[dict], list]:
+    """``rows`` built with ``definitions`` written and ``seeds``, ``time`` over ``times``: the rows
+    as `make_changes` reads them, and their emissions. Each is a row and its binding; rows given as
+    a tuple are joined under it (``x0+p``), and a definition for the type of their last row is
     theirs instead, their types joined. Raises what `make_changes` refuses with."""
     lines, bindings, definitions = [], {}, list(definitions)
     for row, binding in rows:
@@ -65,15 +65,15 @@ def _built(rows: list, *definitions: dict, times=None) -> tuple[list[dict], list
     _, emissions = problem_sbml.to_antimony(
         [(s, row["policy"], row["prefix"], row.get("parameters"), row.get("joint"))
          for s, row in zip(stmts, parsed)],
-        {}, library, times=times,
+        {}, library, times=times, seeds=list(seeds),
     )
     return parsed, emissions
 
 
-def _build(rows: list, *definitions: dict, times=None):
+def _build(rows: list, *definitions: dict, times=None, seeds=()):
     """:func:`_built`'s emissions, one moving against its chain with what its reaction takes refused,
     as `make_changes` refuses it on a version's bounds (`operations.refuse_reversed_chains`)."""
-    emissions = _built(rows, *definitions, times=times)[1]
+    emissions = _built(rows, *definitions, times=times, seeds=seeds)[1]
     for reading in (r for e in emissions for r in (e.rate or {}).get("coefficients", ())):
         if reading["way"] == -reading["want"]:
             raise MechanismError(regulation.against(reading))
@@ -322,6 +322,25 @@ def test_an_enzyme_folded_out_and_read_nowhere_may_be_seeded_as_its_row_takes_it
     with nullcontext() if builds else pytest.raises(
             MechanismError, match="starts it in a form its rows do not take"):
         _chain(rows, "k/(1+subj_0)", lone=(other,), seeds=seeds, targets=["dose"])
+
+
+def test_a_seed_meets_a_chain_however_many_seeds_the_server_adds():
+    """round thirty-one R1: a monomer nothing seeds (A and B, each made by a way of `A <-> B`)
+    made the server seed it and check the chain again on its seeds alone, refusing the `K{pS9}`
+    a seed declares."""
+    rows, definitions = _folded(("x: D inhibits K", "p: K{pS9} phosphorylates S at S1"),
+                                "k*enz/(1+subj_0)")
+    iso = {"statement_type": "Conversion", "policy": "iso",
+           "scheme": "obj_from() | obj_to() @ kf, kr", "parameters": ["kf", "kr"]}
+    _build([*rows, ("c: A -> B", "iso")], *definitions, iso,
+           seeds=[("Kp", Agent("K", mods=_P9), 1.0)])
+
+
+def test_a_read_amount_may_be_seeded_from_the_conditions():
+    """review of round thirty-one, M18: M, read by its role and taken away by a folded row, is no
+    constant a seed must not vary."""
+    rows = [_row(r)["statement"] for r in ("d: X decreases M", "p: M phosphorylates E at S1")]
+    _chain(rows, "k*enz_1/(1+subj_0)", seeds=[("M", Agent("M"), "dose")], targets=["dose"])
 
 
 def test_an_intermediate_folded_out_is_seeded_as_the_row_making_it_takes_it():
@@ -1541,17 +1560,21 @@ def test_a_rate_of_several_steps_is_signed_through_their_coefficients():
     assert emission.derived == {}
 
 
-@pytest.mark.parametrize("row, on", [("c: A + E -> B + E", "A"), ("c: L + R -> L + R{pS10}", "R")])
-def test_an_agent_a_reaction_gives_back_as_it_was_is_a_catalyst(row, on):
-    """review of #128 (second pass), t_catalyst: every agent a conversion gives was a product,
-    so the `E` of `A + E -> B + E` was held at 0, J was 0 and the row refused as needing the
-    product. E is given back as it was: a catalyst, its amount held, and J = k*X*A*E."""
-    scheme = _scheme("Conversion", "obj_from_0_1() + obj_from_1_1() >> obj_to_0_1() + "
-                     "obj_to_1_1() @ k*amount(subj)", "k")
-    *_, emission = _build([_regulated(row, "written", on, ("activated", "X"))], scheme)
-    assert emission.derived == {}
-    *_, emission = _build([_regulated(row, "written", on, ("inhibited", "X"))], scheme)
-    assert emission.derived == {"inhibited_by_0": "activated_by"}
+@pytest.mark.parametrize("rows, twin, scheme", [
+    (("x0: X activates A", "c: A + E -> B + E"), "E",
+     "obj_from_0_1() + obj_from_1_1() >> obj_to_0_1() + obj_to_1_1() @ k*amount(subj_0)"),
+    (("x0: X activates R", "c: L + R -> L + R{pS10}"), "L",
+     "obj_from_0_1() + obj_from_1_1() >> obj_to_0_1() + obj_to_1_1() @ k*amount(subj_0)"),
+    (("a: E{pS1} + A -> E{pS1} + B", "b: B -> C by K"), r"E\{pS1\}",
+     "subj_1() + obj_from_1_0() >> subj_1() + obj_to_0_1() @ k*amount(obj_from_0_0)"),
+])
+def test_a_catalyst_written_on_both_sides_is_refused_in_a_scheme_as_in_a_rate(rows, twin, scheme):
+    """review of #128, then round thirty-one R4: a molecule a chain's conversion takes and gives
+    back alike is its catalyst, which a rate refuses but a scheme built, reading it (`E{pS1} + A ->
+    E{pS1} + B`) or folding it away, its seed then refused in turn. Refused alike, `by` advised."""
+    with pytest.raises(MechanismError, match=rf"takes and gives back `{twin}` alike, its catalyst"):
+        built, definitions = _folded(rows, scheme, "joint")
+        _build(built, *definitions)
 
 
 def _w(stmt_type: str, policy: str) -> dict:
@@ -1953,6 +1976,12 @@ _PHOS = _rate_of("Phosphorylation", "k", "k")
          "HPR(H15='u') + GLC() + EI() >> HPR(H15='u') + G6P() + EI()"),
         (["r1: S moves from cytoplasm to nucleus", "r2: S{@nucleus} -> W", "r3: W -> S + P"],
          "S(loc='cytoplasm') >> S(loc='cytoplasm') + P()"),
+        # Round thirty-one. An enzyme taken and given back by two steps, in the state they write;
+        # one also the last row's catalyst, its first step composed all the same.
+        (["r1: E{pS1} + S -> ES", "r2: ES -> E{pS1} + P", "r3: P -> R"],
+         "E(S1='p') + S() >> R() + E(S1='p')"),
+        (["r1: E + S -> ES", "r2: ES -> E + P", "r3: P -> Q by F"],
+         "F() + E() + S() >> F() + Q() + E()"),
     ],
 )
 def test_a_composite_keeps_what_its_steps_take_and_make(rows, rule):
@@ -2879,6 +2908,33 @@ def _joint(rows, scheme, parameters) -> tuple:
         (("d: X decreases M", "p: M phosphorylates E at S1"), "k*enz_1/(1+subj_0)", "fold",
          "u: U increases M", "it would only build up"),
       ]],
+    # round thirty-one: a read of what a step makes, a step's molecule in both roles, a molecule
+    # made where the chain does not place it, the last row's catalyst taken by its steps, a read
+    # moving against its row, and an input in the reaction read so it moves nothing.
+    *[(*_folded(rows, law, apart=apart), MechanismError, match)
+      for rows, law, apart, match in [
+        (("c: PIP2 -> PIP3 by PI3K", "x: PIP3 activates PDK1",
+          "p: PDK1 phosphorylates AKT at T308"), "k*subj_0*subj_1*enz", [],
+         r"reads `activated by PIP3`, which its binding folds away as a step of its reaction"),
+        (("a: A moves from cytoplasm to nucleus",
+          "b: A{@nucleus} phosphorylates A{@cytoplasm} at S1", "z: D phosphorylates A{pS1} at T2"),
+         "k", [],
+         r"'a' change A, both the catalyst and what row 'b' takes"),
+        (("a: J increases P{@nucleus}", "z: S -> P by K"), "k*(1+subj_0)",
+         [("c: P{@cytoplasm} phosphorylates Q at S1", "indra_default")],
+         r"row 'z' makes P with its location unwritten, so in the cytoplasm"),
+        (("a: E + S -> ES", "b: ES -> E + P", "z: P -> Q by E"), "k", [],
+         r"taking E, the catalyst of row 'z', one molecule in two roles"),
+        (("a: A1 -> B1", "x: B1 activates E", "p: B1 -> C1 by E"), "k/(1+obj_from_0_0/K)", [],
+         r"by row 'a', 'x', A1 raises the reaction of row 'p', but its net rate falls"),
+        (("x: S{pS5} inhibits K", "p: K phosphorylates S at S1"),
+         "k*enz_1*(subj_0**2 - (subj_0 - 1)*(subj_0 + 1))",
+         [("q: Q phosphorylates S at S5", "indra_default")],
+         r"S\{pS5\}, an input of it, is in the reaction too"),
+      ]],
+    # round thirty-one: a molecule named as a parameter its binding mints.
+    (*_folded(("x: D inhibits K", "p: K phosphorylates x_p_k at S1"), "k*enz/(1+subj_0)"),
+     ModelUpdateError, r"`x_p_k` names two components of the model"),
 ])
 def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definitions, error, match):
     with pytest.raises(error, match=match):
@@ -3609,6 +3665,49 @@ def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definit
               "enz_2() + sub_2(mod_2='off') >> enz_2() + sub_2(mod_2='on') "
               "@ k*(1+amount(enz_0))/(1+amount(subj))", policy="joint"),
      {"implied": {"modulated_by": ["J"]}}),
+    # round thirty-one: an autophosphorylation docked on, a row fed with no subject, a scheme of
+    # the composite, a binding's target, a catalyst binding its substrate and a co-product, each
+    # signed by its rows; an input of a step mass action carries, its read unclaimed.
+    *[(*_folded(rows, law, policy=policy), {"implied": implied, "derived": {}, "ways": ways})
+      for rows, law, policy, implied, ways in [
+        (("a: EGF binds EGFR", "t: EGFR{!EGF} autophosphorylates at Y1068",
+          "g: GRB2 binds EGFR{pY1068}", "r: GRB2{!EGFR} phosphorylates SOS at S1"),
+         "k*members_0_0", "fold", {"activated_by": ["EGF"]}, {}),
+        (("a: AGT -> ANG1 by REN", "b: ANG1 -> ANG2", "x: ANG2 activates AGTR1",
+          "p: AGTR1 phosphorylates JAK2 at Y1007"), "k*enz*subj_0", "fold",
+         {"activated_by": ["REN", "AGTR1"]}, {}),
+        (("a: G6P + NADP -> PGL + NADPH by G6PD", "b: GSSG + NADPH -> GSH + NADP by GSR"),
+         "subj_0() + subj_1() + obj_from_0_0() + obj_from_0_1() >> subj_0() + subj_1() + "
+         "obj_to_0_0() + obj_to_0_1() @ k", "joint", {"activated_by": ["G6PD"]}, {}),
+        (("i: IKBA binds NFKB", "k: IKK phosphorylates IKBA{!NFKB} at S32",
+          "d: IKBA{pS32} is degraded", "m: NFKB{~IKBA} moves from cytoplasm to nucleus"),
+         "k*enz_1/(1+members_0_0/K)", "fold", {"inhibited_by": ["IKBA"], "activated_by": ["IKK"]},
+         {}),
+        (("a: A1 -> B1", "x: B1 activates E", "p: B1 -> C1 by E"), "k*(1+obj_from_0_0/K)", "fold",
+         {}, {"A1": 1}),
+        (("p: IKK phosphorylates IKB at S32", "d: IKB{pS32} is degraded"),
+         "enz(sub_0=None) + sub_0(mod_0='off', enz=None) | "
+         "enz(sub_0=1) % sub_0(mod_0='off', enz=1) @ kon, koff\n"
+         "enz(sub_0=1) % sub_0(mod_0='off', enz=1) >> enz(sub_0=None) @ k", "joint",
+         {"activated_by": ["IKK"]}, {}),
+        (("a: GLC + ATP -> G6P + ADP by HK1", "c: G6P -> F6P by GPI"),
+         "subj_0() + subj_1() + obj_from_0_0() + obj_from_1_0() >> subj_0() + subj_1() + "
+         "obj_to_0_1() + obj_to_1_0() @ k", "joint", {"activated_by": ["HK1"]}, {}),
+        (("a: E + S -> ES", "b: ES -> E + P", "z: P -> Q by F"), "k", "fold", {}, {}),
+        (("a: X -> Y", "b: Y -> Z by E"), "subj_1() + obj_from_0() >> subj_1() + obj_to_1() @ k",
+         "joint", {}, {}),
+      ]],
+    # round thirty-one: a substrate read beside the input among its forms, and a scheme making no
+    # rule of the claim: neither signed, so said.
+    (*_folded(("x: S{pS5} inhibits K", "p: K phosphorylates S at S1"),
+              "k*enz_1*sub_1/(1 + subj_0/K)",
+              apart=[("q: Q phosphorylates S at S5", "indra_default")]),
+     {"ways": {"S{pS5}": None}}),
+    *[(*_folded((f"x: S {verb} K", "p: K phosphorylates S at S1"),
+                "enz_1(sub_1=None) + sub_1(mod_1='off', enz_1=None) >> "
+                f"sub_1(mod_1='on', enz_1=None) @ {law}", policy="joint"), {"ways": {"S": None}})
+      for verb, law in [("inhibits", "k*(1+amount(subj_0))"),
+                        ("activates", "k/(1+amount(subj_0))")]],
 ])
 def test_a_chain_builds_as_a_fuzz_round_found_it_should(rows, definitions, expect):
     """Its last row records the inputs ``implied``, the kinds ``derived`` and the readings' ``ways``
