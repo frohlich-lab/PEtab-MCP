@@ -4,11 +4,11 @@ read off each row's own rules, no network expanded.
 Each row is built alone by mass action (the library's own entry where it has one, else INDRA's
 default, else a basal step), its rules read as ways (:mod:`overlap`). A row changing a site the
 last row changes drives it by direct effect: up turning the site as the last row does, or making
-the molecule new as it does, down putting it back. Any other row drives it along paths through the
-rows, each once: what a way leaves drives a way that reads it in a state it refutes, or is carried
-through one taking it unread, until the path meets the last row or a row of direct effect; each
-signs the row by the product of its steps. What a way leaves is no way into one putting it back as
-it was, and a way leaves no less of a molecule whose supply drives it.
+the molecule new or taking it away as it does, down putting it back. Every row drives it along
+paths through the rows too, each row once: what a way leaves drives a way that reads it in a state
+it refutes, or is carried through one taking it unread, to the last row or a row's direct effect;
+each signs the row by the product of its steps. What a way leaves is no way into one putting it
+back as it was, and a way leaves no less of a molecule whose supply drives it.
 One path of a sign supports that sign, as INDRA's model checker holds a statement supported by one
 path; a row with paths of both is unsigned."""
 
@@ -26,7 +26,7 @@ from indra.statements import (
 
 from .errors import MechanismError
 from .overlap import (
-    Action, Token, actions, agree, carry, drives, glue, partners, reaches, tokens,
+    UNSTATED, Action, Token, actions, agree, carry, drives, glue, partners, reaches, tokens,
 )
 from .statements import JOIN
 
@@ -45,11 +45,18 @@ def member_signs(over: tuple[Statement, ...], rows: list[str]) -> dict[tuple[int
     return _signed(over, rows)[1]
 
 
+def supplied_signs(over: tuple[Statement, ...], rows: list[str]) -> tuple[frozenset[int], ...]:
+    """:func:`signs` of what each row uses up, by what the row makes of it alone (A of ``A -> B by
+    U``, by B)."""
+    return _signed(over, rows)[3]
+
+
 def fed(over: tuple[Statement, ...], rows: list[str]) -> tuple[frozenset[str], ...]:
     """The molecules each of ``over``'s rows takes that another row but the last makes or changes
     into what it takes, or that it carries on to the last row so changed (a move of what a kinase
     phosphorylated): steps on the way, not sources. Only from a row with a source of its own, a
-    subject, a binding or a molecule not fed (``A becomes B``, ``B becomes A``: neither)."""
+    subject, a binding or a molecule not fed, other than the row fed (``E + S -> ES`` is fed no E
+    by ``ES -> E + P``)."""
     return _signed(over, rows)[2]
 
 
@@ -113,20 +120,18 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
     def walk(frontier: list[Token], seen: frozenset[int]) -> set[int]:
         """The signs of the paths from ``frontier`` to the last row, each through a row once:
         into a row reading a token, on from what that row leaves, or carried through a row taking
-        it unread; ending in the last row, or by its direct effect in a row changing what the last
-        row changes."""
+        it unread; ending in the last row, or, going on too, by its direct effect in a row
+        changing what the last row changes."""
         found = set()
         for j in set(range(len(over))) - seen:
-            for way, t in product(forward[j], frontier):
-                if read := drives(t, way):
-                    entered = frozenset(at for at, whole in read.items() if whole)
+            for t in frontier:
+                read = [drives(t, way) for way in forward[j]]
+                if any(read):
                     after = {1} if j == end else direct[j] | walk(
-                        [x for w in forward[j] for x in tokens(
-                            w, entered if w is way else frozenset())], seen | {j})
+                        [x for way, r in zip(forward[j], read) for x in tokens(way, r)], seen | {j})
                     found |= {t.sign * y for y in after}
-                elif j != end:
-                    for carried in carry(t, way):
-                        found |= walk([carried], seen | {j})
+                if j != end:
+                    found |= walk([x for way in forward[j] for x in carry(t, way)], seen | {j})
         return found
 
     rows_found = tuple(frozenset({1}) if i == end else direct[i] | frozenset(
@@ -143,15 +148,22 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
                                for t in tokens(v) if t.sign > 0 for name in reaches(t, w) or {
         t.complex[p][0] for p, _ in t.marks if walk(carry(t, w), frozenset({j, k}))})
              for j in range(end) for k in range(len(over)) if j != k}
-    sources = {k for k, s in enumerate(over) if isinstance(s, Complex) or _subject(s) is not None}
-    while grew := {k for k in set(range(end)) - sources if any(
-            (j, k) in feeds and feeds[(j, k)] for j in sources) or {
-            m[0] for w in forward[k] for cp in w.takes for m in cp} - set().union(
-            *(feeds[(j, k)] for j in range(end) if j != k))}:
-        sources |= grew
-    fed = tuple(frozenset().union(*(feeds[(j, k)] for j in sources if j != k and j != end))
-                for k in range(len(over)))
-    return rows_found, members, fed
+
+    def sources(but: int) -> set[int]:
+        """The rows with a source of their own (:func:`fed`) that row ``but`` is not."""
+        out = {k for k, s in enumerate(over[:-1]) if isinstance(s, Complex)
+               or _subject(s) is not None} - {but}
+        while grew := {k for k in set(range(end)) - out - {but} if any(
+                feeds[(j, k)] for j in out) or {
+                m[0] for w in forward[k] for cp in w.takes for m in cp} - set().union(
+                *(feeds[(j, k)] for j in range(end) if j != k))}:
+            out |= grew
+        return out
+
+    fed = tuple(frozenset().union(*(feeds[(j, k)] for j in sources(k))) for k in range(len(over)))
+    made = tuple(direct[i] | frozenset(walk([t for w in forward[i] for t in tokens(w) if t.sign > 0],
+                                            frozenset({i}))) for i in range(len(over)))
+    return rows_found, members, fed, made
 
 
 def _claimed(stmt: Statement) -> tuple:
@@ -188,7 +200,7 @@ def _direct(mine: list[Action], last: list[Action]) -> frozenset[int]:
                 turned = {s: v for (f, k, s), v in o.changes.items() if (f, k) == (e, n)}
                 have = w.makes[c][m][2]
                 if turned and glue(w.makes[c], cp, m, n) is not None and all(
-                        agree(x := have.get(s, (None, pysb.WILD)), after) and not agree(x, before)
+                        agree(x := have.get(s, UNSTATED), after) and not agree(x, before)
                         for s, (before, after) in turned.items()):
                     out.add(1)
         for (c, m, site), (before, after) in w.changed.items():
@@ -275,8 +287,12 @@ def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
                     values |= {k: v for k, v in forms[0].items() if all(f.get(k) == v for f in forms)}
             fed = set(values)
             # Bound away from a partner it is asked free of, as degraded (YAP1{pS127} held by
-            # 14-3-3 is not the YAP1{~YWHAB} moving).
-            free = {b.agent.name for b in agent.bound_conditions if not b.is_bound}
+            # 14-3-3 is not the YAP1{~YWHAB} moving), itself or by the row that makes it so
+            # (nor the YAP1 so moved into the nucleus).
+            free = {b.agent.name for x in [agent, *(
+                t for i in others for t in taken_and_made(over[i])[0] if t.name == name and any(
+                    turns[i].get(name, {}).get(key) == value for key, value in stated.items()))]
+                for b in x.bound_conditions if not b.is_bound}
             sequestered = {(t.name, key, value) for s in over if isinstance(s, Complex)
                            and free & {m.name for m in s.members} - {name}
                            for t in s.members if t.name == name

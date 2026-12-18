@@ -110,7 +110,7 @@ def test_a_complex_given_back_changed_is_not_undone():
 
 def test_a_way_leaves_no_less_of_what_drives_it():
     degrade = _way("degrade", M() >> None)
-    assert tokens(degrade) and not tokens(degrade, frozenset({(0, 0)}))
+    assert tokens(degrade) and not tokens(degrade, {(0, 0): None})
 
 
 def test_a_molecule_taken_away_drives_a_way_taking_it_otherwise_not_one_taking_it_alike():

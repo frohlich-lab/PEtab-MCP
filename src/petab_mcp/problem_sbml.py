@@ -177,6 +177,7 @@ def to_antimony(
         rows, emissions,
         {f"seed {name!r}": agent for name, agent, _ in seeds},
         {f"species {sid!r}": agent for sid, agent in entities.items()}, model,
+        frozenset(f"seed {name!r}" for name, _, amount in seeds if _names(amount) & targets),
     )
     made, synthesised = set(), set()
     for rule in model.rules:
@@ -998,6 +999,12 @@ def _stateless_catalysts(rows, emissions, constant: set[str]) -> list[str]:
     return out
 
 
+def _names(amount: float | str) -> set[str]:
+    """The ids a seed's ``amount`` reads."""
+    return {n.getName() for n in _ast_nodes(_parse(amount)) if n.isName()} if isinstance(
+        amount, str) else set()
+
+
 def _input_free_readouts(
     model: pysb.Model, amounts: dict, set_: set[str], targets, seeds
 ) -> list[str]:
@@ -1011,9 +1018,7 @@ def _input_free_readouts(
     if not (set_ or targets):
         return []
     declared = {
-        f"{name}_init": {n.getName() for n in _ast_nodes(_parse(amount)) if n.isName()}
-        for name, _, amount in seeds
-        if isinstance(amount, str)
+        f"{name}_init": _names(amount) for name, _, amount in seeds if isinstance(amount, str)
     }
     starts = {
         model.get_species_index(initial.pattern): {

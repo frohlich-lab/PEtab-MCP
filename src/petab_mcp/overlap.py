@@ -19,7 +19,7 @@ of that site only competes for what both make the same."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import product
 
 import pysb
@@ -27,6 +27,8 @@ import pysb
 #: A site as one molecule of a pattern states it: its state (``None``: any) and bond: ``None``
 #: free, ``pysb.ANY``, ``pysb.WILD``, or ``(molecule, site)`` its partner in the pattern.
 Site = tuple[str | None, object]
+#: A site a pattern leaves out.
+UNSTATED: Site = (None, pysb.WILD)
 #: A molecule of a pattern: its monomer, its compartment (``None``: any) and its sites.
 Molecule = tuple[str, str | None, dict[str, Site]]
 
@@ -149,7 +151,7 @@ class Action:
     def undoes(self, other: Action) -> bool:
         """Whether this way puts back all ``other`` changes, as it found it, and only that (a
         dissociation; not ``ES -> E + S{pS1}`` after ``E + S -> ES``)."""
-        return self.sets <= other.holds and self.turns == frozenset(
+        return self.sets == other.holds and self.turns == frozenset(
             (t[0], -t[1]) if len(t) == 2 else (*t[:2], t[3], t[2]) for t in other.turns)
 
 
@@ -180,7 +182,7 @@ def _action(name: str, takes: tuple, makes: tuple, starts: dict[str, dict]) -> A
     for (c, m), (d, n) in kept.items():
         old, new = takes[d][n], makes[c][m]
         for site in old[2].keys() | new[2].keys():
-            x, y = old[2].get(site, (None, pysb.WILD)), new[2].get(site, (None, pysb.WILD))
+            x, y = old[2].get(site, UNSTATED), new[2].get(site, UNSTATED)
             if (carried := (_carried(x, takes[d]), _carried(y, makes[c])))[0] != carried[1]:
                 changed[(d, n, site)] = changes[(c, m, site)] = (x, y)
                 turns.add((old[0], site, *carried))
@@ -207,38 +209,50 @@ class Token:
     """What one way of a rule (``origin``) leaves that another may read: a complex as the way
     makes it (``sign`` 1) or as it found it (``-1``), with the value each site it changes holds on
     the other side (``marks``, by molecule and site), and the molecules it makes new or takes away
-    (``whole``)."""
+    (``whole``). ``supplied``: of each molecule the path to it changed before, the states on the
+    other side of those changes, ``None`` where made new or taken away whole."""
 
     sign: int
     complex: list[Molecule]
     marks: dict[tuple[int, str], Site]
     whole: frozenset[int]
     origin: Action
+    supplied: dict[int, dict[str, str] | None] = field(default_factory=dict)
 
 
-def tokens(way: Action, entered: frozenset[tuple[int, int]] = frozenset()) -> list[Token]:
+def tokens(way: Action, entered: dict[tuple[int, int], dict[str, str] | None] = {}) -> list[Token]:
     """What ``way`` leaves: each complex it makes, and each it takes, holding a change. A way
-    driven by the molecules ``entered`` it takes, made new or taken away whole, leaves no less of
-    them: what supplies them is used up, never more than supplied."""
+    driven by the molecules ``entered`` it takes (:func:`drives`) leaves no less of them: what
+    supplies them is used up, never more than supplied. Driven by the state a molecule is in, what
+    it leaves less of is that molecule in the state it was supplied from: IkB, phosphorylated to be
+    degraded, not the active K an inhibitor turns off and a protease degrades."""
+    whole = {at for at, states in entered.items() if states is None}
     out = [Token(1, cp, {(m, s): v[0] for (e, m, s), v in way.changes.items() if e == c},
-                 frozenset(m for e, m in way.new if e == c), way) for c, cp in enumerate(way.makes)]
-    out += [Token(-1, cp, {(n, s): v[1] for (e, n, s), v in way.changed.items()
-                           if e == d and (e, n) not in entered},
-                  frozenset(n for e, n in way.gone - entered if e == d), way)
-            for d, cp in enumerate(way.takes)]
+                 frozenset(m for e, m in way.new if e == c), way,
+                 {m: entered[was] for (e, m), was in way.kept.items() if e == c and was in entered})
+           for c, cp in enumerate(way.makes)]
+    for d, cp in enumerate(way.takes):
+        before = [(name, where, sites | {s: (state, sites.get(s, UNSTATED)[1]) for s, state in (
+            entered.get((d, n)) or {}).items()}) for n, (name, where, sites) in enumerate(cp)]
+        out.append(Token(-1, before, {(n, s): v[1] for (e, n, s), v in way.changed.items()
+                                      if e == d and (e, n) not in whole},
+                         frozenset(n for e, n in way.gone - whole if e == d), way,
+                         {n: {s: v[0] for s, v in cp[n][2].items() if s in states and v[0]}
+                          for (e, n), states in entered.items() if e == d and states}))
     return [t for t in out if t.marks or t.whole]
 
 
-def drives(t: Token, way: Action) -> dict[tuple[int, int], bool]:
-    """The molecules ``way`` takes that it reads ``t`` in, each whether as one of ``t``'s
-    ``whole``: some glueing of ``t``'s complex with one ``way`` takes holds a molecule of its
-    ``whole``, or a marked site ``way`` reads in a value its mark refutes, unless ``way`` turns it
-    to the mark itself: putting back what made it, or making it alike. A molecule made new is no
+def drives(t: Token, way: Action) -> dict[tuple[int, int], dict[str, str] | None]:
+    """The molecules ``way`` takes that it reads ``t`` in, each ``None`` as one of ``t``'s
+    ``whole``, else every state ``t`` knows of it, on the other side of what the path changed: some
+    glueing of ``t``'s complex with one ``way`` takes holds a molecule of its ``whole``, or a
+    marked site ``way`` reads in a value its mark refutes, unless ``way`` turns it to the mark
+    itself: putting back what made it, or making it alike. A molecule made new is no
     way into a way undoing the one that made it (``T increases M``, then ``M is degraded``), nor
     one taken away into a way taking it away alike: to make what the other makes of it (two
     converters), or both nothing (two degradations)."""
-    return {(d, q): whole for d, pairs in _glueings(t.complex, way)
-            for q, whole in _reads(t, way, d, pairs).items()}
+    return {(d, q): states for d, pairs in _glueings(t.complex, way)
+            for q, states in _reads(t, way, d, pairs).items()}
 
 
 def carry(t: Token, way: Action) -> list[Token]:
@@ -270,14 +284,18 @@ def reaches(t: Token, way: Action) -> set[str]:
             if p in t.whole or any(at == p and s in way.takes[d][q][2] for at, s in t.marks)}
 
 
-def _reads(t: Token, way: Action, d: int, pairs: dict[int, int]) -> dict[int, bool]:
+def _reads(t: Token, way: Action, d: int, pairs: dict[int, int]) -> dict[int, dict | None]:
     taken = way.takes[d]
     mine, theirs = ({w.makes[c][m][0] for c, m in w.new} for w in (way, t.origin))
-    out = {q: False for p, q in pairs.items() if any(
-        at == p and s in taken[q][2] and not agree(mark, taken[q][2][s]) and not (
-            (d, q, s) in way.changed and agree(way.changed[(d, q, s)][1], mark))
-        for (at, s), mark in t.marks.items())}
-    return out | {q: True for p, q in pairs.items() if p in t.whole and not (
+    read = {q: {s: mark for (at, s), mark in t.marks.items() if at == p and s in taken[q][2]
+                and not agree(mark, taken[q][2][s]) and not (
+                    (d, q, s) in way.changed and agree(way.changed[(d, q, s)][1], mark))}
+            for p, q in pairs.items()}
+    out = {q: None if (was := t.supplied.get(p, {})) is None else {
+        s: state for s, (state, _) in [*t.complex[p][2].items(), *(
+            (s, mark) for (at, s), mark in t.marks.items() if at == p)] if state} | was
+        for p, q in pairs.items() if read[q]}
+    return out | {q: None for p, q in pairs.items() if p in t.whole and not (
         (d, q) in way.gone and (way.undoes(t.origin) if t.sign > 0 else mine & theirs or not (
             mine | theirs | way.changed.keys() | t.origin.changed.keys())))}
 
@@ -325,5 +343,6 @@ def _rewrite(t: Token, way: Action, d: int, pairs: dict[int, int]) -> list[Token
             v[1], tuple) else v[1]) for s, v in sites[k].items()}) for k in order]
         out.append(Token(t.sign, cp, {(at[key[p]], s): v for (p, s), v in t.marks.items()
                                       if key[p] in at},
-                         frozenset(at[key[p]] for p in t.whole if key[p] in at), t.origin))
+                         frozenset(at[key[p]] for p in t.whole if key[p] in at), t.origin,
+                         {at[key[p]]: was for p, was in t.supplied.items() if key[p] in at}))
     return out

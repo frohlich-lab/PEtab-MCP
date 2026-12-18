@@ -1573,31 +1573,32 @@ def refuse_reversed_chains(record: dict) -> None:
     (:attr:`mechanisms.Emission.implied`, :func:`influence.signs`), or whose reactions move against
     its chain on the version's bounds (:func:`regulation.read_coefficients`). A direction the
     rate cannot show stays ``modulated by``."""
+    from indra.statements import Agent, stmts_from_json
+
     from . import regulation
-    from .statements import REGULATORS
+    from .mechanisms import _agent_said, _as_read, _role_of
+    from .schemes import _agents
+    from .statements import REGULATORS, with_defaults
 
     opposite = {"inhibited_by": "activated_by", "activated_by": "inhibited_by"}
-    emissions = {row["prefix"]: row.get("emission") or {} for row in record.get("rows", [])}
+    statements = {row["prefix"]: row.get("statement") for row in record.get("rows", [])}
 
-    def role(emission: dict, agent: str) -> str:
-        """The role the joint rate reads ``agent`` by: its folded row's, by that row's place."""
-        joint = emission.get("joint") or []
-        for at, prefix in enumerate(joint[:-1]):
-            for found, names in (emissions.get(prefix, {}).get("roles") or {}).items():
-                if agent in (held := names.split(",")):  # a list role by member: members_0_1
-                    return f"{found}_{held.index(agent)}_{at}" if len(held) > 1 else f"{found}_{at}"
-        return "subj_0"
+    def role(emission: dict, agent: Agent) -> str:
+        """The role the joint rate or scheme reads ``agent`` by, as its rows or the chain write it."""
+        over = stmts_from_json([with_defaults(statements[p]) for p in emission["joint"]])
+        read = tuple(_as_read(s, tuple(over[:-1])) for s in over)
+        return _role_of([*_agents(read).items(), *_agents(tuple(over)).items()], agent)
 
     for row in record.get("rows", []):
         emission = row.get("emission") or {}
         for reading in (emission.get("rate") or {}).get("coefficients") or ():
-            if reading.get("way") and reading["way"] == -reading["want"]:  # no way refuses nothing
+            if reading["way"] == -reading["want"]:
                 raise MechanismError(regulation.against(reading))
         for name, shown in (emission.get("derived") or {}).items():
             kind, _, i = name.rpartition("_")
             if emission.get("implied") and opposite.get(kind) == shown:
-                agent = emission["implied"][kind][int(i)]["name"]
-                r = role(emission, agent)
+                agent = Agent._from_json(emission["implied"][kind][int(i)])
+                r, agent = role(emission, agent), _agent_said(agent)
                 raise MechanismError(
                     f"row {row['prefix']!r}: the rows folded into its rate (`"
                     f"{'`, `'.join(emission['folded'])}`) support only `{REGULATORS[kind]} "
@@ -1641,12 +1642,14 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
         """What ``row``'s chain readings whose sign cannot be shown, or whose rate can go negative,
         say, each once."""
         return dict.fromkeys(
-            f"`{row['prefix']}`: {reading['says']}, but {regulation.rate_of(reading)} "
-            + (f"cannot be shown to move one way as {reading['agent']} rises, so that is not "
-               "checked" if not reading.get("way") else
-               "can go negative, or pass a pole, for values of its names within their ranges")
+            f"`{row['prefix']}`: {reading['says']}, but "
+            + (reading["why"] if "why" in reading else regulation.rate_of(reading) + (
+                " can go negative, or pass a pole, for values of its names within their ranges"
+                if reading.get("ill_posed") else
+                f" cannot be shown to move one way as {reading['agent']} rises"))
+            + ", so that is not checked"
             for reading in ((row.get("emission") or {}).get("rate") or {}).get("coefficients") or ()
-            if not reading.get("way") or reading.get("ill_posed"))
+            if not reading["way"])
 
     before = {row["prefix"]: row for row in (base or {}).get("rows", [])}
     now = {row["prefix"]: row for row in record.get("rows", [])}
