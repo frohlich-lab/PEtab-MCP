@@ -23,6 +23,14 @@ def test_a_period_says_what_its_condition_changed(viz_store):
     assert list(table["changed"]) == ["A: 1 → 3"]
 
 
+def test_an_experiment_the_problem_lacks_has_no_periods(viz_store):
+    """A store scored against a blinded copy of the problem names experiments the original lacks:
+    an empty table, not a row of NaNs the period bands failed on."""
+    table, preeq = F.periods(WorkingProblem.from_yaml(viz_store[1]), "experiment_001", 8.0)
+    assert table.empty and preeq is None
+    assert F.period_bands(table, preeq, []).empty
+
+
 def test_a_title_names_only_what_sets_an_experiment_apart(monkeypatch):
     """Brannmark's experiments all name a second dose and its time, and only the two-step one sets
     them: naming every varying target put both in every title."""

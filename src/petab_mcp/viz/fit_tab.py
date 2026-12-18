@@ -177,10 +177,10 @@ def periods(problem, experiment_id: str, t_end: float) -> tuple[pd.DataFrame, st
                 "changed": "; ".join(changed) or "nothing",
             }
         )
+    if not out:  # an experiment the problem does not have: a store scored against another
+        return empty, preeq
     df = pd.DataFrame(out, columns=["start", "condition", "sets", "changed"])
-    df["end"] = list(df["start"].iloc[1:]) + [
-        max(t_end, df["start"].iloc[-1] if len(df) else 0) + 1e-9
-    ]
+    df["end"] = list(df["start"].iloc[1:]) + [max(t_end, df["start"].iloc[-1]) + 1e-9]
     return df, preeq
 
 
