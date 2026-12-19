@@ -322,6 +322,13 @@ class MechanismDef(BaseModel):
         "never rises, activated where it never falls, else modulated; one it does not change with "
         "is refused, and one moving the way no path of the rows does too."
     )
+    reaction: str | None = Field(
+        default=None,
+        description="for a joint `rate`, the reaction it re-rates, as a row writes one ('EGFR -> "
+        "EGFR{pY1068}'): one its rows admit, by default the one they compose into, every row "
+        "on its way a step; else with a binding feeding it driving it instead, its partner then "
+        "read. A reaction the rows do not admit is refused, naming those they do.",
+    )
     parameters: list[str] = Field(
         default_factory=list,
         description="every constant the `scheme` or `rate` names; each becomes "
@@ -1657,6 +1664,7 @@ def _statements_text(session, version: int | None) -> str:
         lines.append(
             f"mechanism {d['policy']}: {d['statement_type']} like "
             f"{d.get('based_on', mechanisms.INDRA_DEFAULT)}, rate {d['rate']}{declared}"
+            + (f", reaction {d['reaction']}" if d.get("reaction") else "")
         )
     for row in record["rows"]:
         bare = {"prefix": row["prefix"], "statement": row["statement"]}

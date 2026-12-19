@@ -139,8 +139,7 @@
   "verdict": "accepted"
  },
  "review128b/kept/p0": {
-  "kind": "build",
-  "verdict": "refused"
+  "verdict": "accepted"
  },
  "review128b/problem/difference": {
   "verdict": "accepted"

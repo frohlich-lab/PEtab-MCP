@@ -1171,7 +1171,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
 
     from .constraints import _subject
     from .mechanisms import (
-        _agent_said, _as_read, _chain_links, _fits, _form, _input_signs, _inputs, _steps, _target,
+        _agent_said, _as_read, _chain_links, _fits, _form, _input_signs, _inputs, _target,
     )
     from .statements import taken_and_made
 
@@ -1184,8 +1184,8 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
         over = tuple(stmts[p] for p in key)
         own = _model_of(model, emission, models)
         links, _, signs = _chain_links(over, list(key))
-        on = _steps(over, links, signs)
-        steps_of = {key[j] for j in on}
+        on = {key.index(p) for p in emission.steps}
+        steps_of = set(emission.steps)
         claim = _reaction_of(over[-1], emission, stmts)
         effects = _claim(own, claim)
         # Each folded row's subject, as the chain reads it, and a binding's members but what it

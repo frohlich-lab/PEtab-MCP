@@ -593,14 +593,18 @@ _U, _P = "'u'", "'p'"
         ((Conversion(Agent("E"), [_A], [_B]), Conversion(None, [_B], [_C])), "k",
          "A() + E() >> C() + E()", {"activated_by": ["E"]}),
         # Two phosphorylations of one molecule, one step; MEK catalyses it, no input.
-        ((Phosphorylation(_MEK, _ERK, "T", "185"), Phosphorylation(_MEK, _ERK, "Y", "187")), "k",
+        ((Phosphorylation(_MEK, _ERK, "T", "185"), Phosphorylation(_MEK, _P_ERK, "Y", "187")), "k",
          f"MEK() + ERK(T185={_U}, Y187={_U}) >> MEK() + ERK(T185={_P}, Y187={_P})", {}),
         # Their removal composes alike.
-        ((Dephosphorylation(_PP, _ERK, "T", "185"), Dephosphorylation(_PP, _ERK, "Y", "187")), "k",
-         f"PP() + ERK(T185={_P}, Y187={_P}) >> PP() + ERK(T185={_U}, Y187={_U})", {}),
+        ((Dephosphorylation(_PP, Agent("ERK", mods=[ModCondition("phosphorylation", "Y", "187")]),
+                            "T", "185"),
+          Dephosphorylation(_PP, Agent("ERK", mods=[
+              ModCondition("phosphorylation", "T", "185", False)]), "Y", "187")), "k",
+         f"PP() + ERK(Y187={_P}, T185={_P}) >> PP() + ERK(Y187={_U}, T185={_U})", {}),
         # A phosphatase on the path speeds it too, the kinase of the step before an input.
-        ((Phosphorylation(_MEK, _ERK, "T", "185"), Dephosphorylation(_PP, _ERK, "Y", "187")), "k",
-         f"PP() + ERK(T185={_U}, Y187={_P}) + MEK() >> PP() + ERK(T185={_P}, Y187={_U}) + MEK()",
+        ((Phosphorylation(_MEK, Agent("ERK", mods=[ModCondition("phosphorylation", "Y", "187")]),
+                          "T", "185"), Dephosphorylation(_PP, _P_ERK, "Y", "187")), "k",
+         f"PP() + ERK(Y187={_P}, T185={_U}) + MEK() >> PP() + ERK(Y187={_U}, T185={_P}) + MEK()",
          {"activated_by": ["MEK"]}),
         # A control row composes nothing: D0 inhibiting A is an input of A's conversion.
         ((Inhibition(Agent("D0"), _A), Conversion(None, [_A], [_B])), "k/(1 + subj_0/K)",
@@ -632,10 +636,10 @@ def test_a_chain_records_the_forms_its_conversions_fold_away():
     assert [(Agent._from_json(f["agent"]).name, f["any"]) for f in end.folded_forms] == [
         ("B", True)]
     _, (_, end) = _joint(None, Phosphorylation(_MEK, _ERK, "T", "185"),
-                         Phosphorylation(_MEK, _ERK, "Y", "187"), parameters=["k"], rate="k")
+                         Phosphorylation(_MEK, _P_ERK, "Y", "187"), parameters=["k"], rate="k")
     (form,) = end.folded_forms
-    assert str(Agent._from_json(form["agent"])) == "ERK(mods: (phosphorylation, Y, 187, False), " \
-        "(phosphorylation, T, 185))"
+    assert str(Agent._from_json(form["agent"])) == "ERK(mods: (phosphorylation, T, 185), " \
+        "(phosphorylation, Y, 187, False))"
     _, (_, end) = _joint(None, _RAF_MEK, _MEK_ERK, parameters=["k"], rate="k")
     form, amount = end.folded_forms
     assert (str(Agent._from_json(form["agent"])), form["any"]) == (
@@ -681,13 +685,13 @@ def test_a_reversible_line_making_a_molecule_its_left_writes_in_part_is_refused(
                    {}, library)
 
 
-def test_a_step_given_back_by_the_last_stays_a_catalyst_of_the_composite():
-    """E + S -> ES then ES -> E + P composes to E + S -> E + P: E, taken and given back, stays."""
+def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
+    """E + S -> ES then ES -> E + P composes to S -> P: E, taken and given back, goes round."""
     model, _ = _joint(None, Conversion(None, [Agent("E"), Agent("S")], [Agent("ES")]),
                       Conversion(None, [Agent("ES")], [Agent("E"), Agent("P")]),
                       parameters=["kcat", "Km"], rate="kcat/(Km + obj_from_1_0)")
     (rule,) = model.rules
-    assert str(rule.rule_expression) == "E() + S() >> E() + P()"
+    assert str(rule.rule_expression) == "S() >> P()"
 
 
 @pytest.mark.parametrize(
@@ -706,27 +710,20 @@ def test_a_step_given_back_by_the_last_stays_a_catalyst_of_the_composite():
          r"row 'r1' folds into the rate of row 'r2' with nothing carrying .*`members_1_0`"),
         # ...and a step into a binding.
         (None, (Conversion(None, [_A], [_B]), Complex([_B, _C])), {"rate": "kcat"},
-         r"compose into a reaction that takes or makes a complex"),
+         r"builds 2 reaction\(s\) for this statement"),
         # A binding the last row's molecule need not be free of, or a step making what a row takes
         # only bound to a partner nothing binds, drives nothing.
         (None, (Complex([_A, _B]), Conversion(None, [_A], [_C])), {"rate": "kcat"},
-         r"row 'r2' takes `A`, and row 'r1' makes `A\{!B\}`.* Write it \(`A\{~B\}`\)"),
+         r"no path leads from \['r1'\] to what row 'r2' makes"),
         (None, (Conversion(None, [_A], [_B]),
                 DecreaseAmount(None, Agent("B", bound_conditions=[BoundCondition(_C)]))),
          {"rate": "kcat"}, r"no path leads from \['r1'\]"),
-        # Which of two A a step feeds is no rate's to guess.
-        (None, (Conversion(None, [Agent("X")], [_A]), Conversion(None, [_A, _A], [_C])),
-         {"rate": "kcat"}, r"row 'r1' makes `A`, which the chain's last steps take twice"),
         (None, (DecreaseAmount(None, Agent("E")), Phosphorylation(Agent("E"), _A, "S", "2")),
          {"rate": "kcat"}, r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
         # The input the last row changes, multiplied in as its reactant, carries nothing of the
         # row it drives: RAF -> MEK -> RAF{pS338} at `kcat` is MEK held constant.
         (None, (_RAF_MEK, Phosphorylation(_MEK, _RAF, "S", "338")), {"rate": "kcat"},
          r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
-        # One molecule both enzyme and substrate of the last row: which one a folded step changes
-        # is no rate's to guess.
-        (None, (Phosphorylation(_MEK, _ERK, "T", "185"), Phosphorylation(_P_ERK, _ERK, "Y", "187")),
-         {"rate": "kcat"}, r"row 'r1' changes ERK, both the catalyst and what row 'r2' takes"),
         # What the reaction makes acts on it only with the product present, which J holds absent.
         (None, (Inhibition(_B, _A), Conversion(None, [_A], [_B])), {"rate": "kcat"},
          r"B, which row 'r2' makes, drives its reaction through row 'r1'.*Product "
@@ -740,9 +737,9 @@ def test_a_step_given_back_by_the_last_stays_a_catalyst_of_the_composite():
         (None, (Conversion(None, [_A], [_C]), Conversion(None, [Agent("D")], [_C]),
                 Conversion(None, [_C], [_B])), {"rate": "kcat"},
          r"make the reaction of row 'r3' two ways, `A -> B` by rows 'r1', 'r3' and `D -> B`"),
-        # A way back uncatalysed is the product's own feedback.
+        # A way back uncatalysed drives the reaction with nothing to read.
         (None, (Conversion(None, [_A], [_B]), Conversion(None, [_B], [_A])), {"rate": "kcat"},
-         r"A, which row 'r2' makes, drives its reaction .* Product inhibition needs no row"),
+         r"row 'r1' turns back what row 'r2' turns, with no subject"),
     ],
 )
 def test_a_chain_is_refused_where_its_rows_do_not_drive_its_end(scheme, stmts, written, match):
