@@ -81,12 +81,13 @@ Principles to hold onto when extending this package.
   drives unless that row is farther from the last, nor a form another row degrades or binds away
   from a partner the reader is free of, as 14-3-3 holds YAP1{pS127}). A row changing what the last
   row changes drives it by direct effect: up turning a site the same way, making new what it makes
-  new, or, the last row making nothing new, taking away what it takes away (a second source: `J
+  new, or, neither making anything new, taking away what it takes away (a second source: `J
   phosphorylates S at S1` beside `K phosphorylates S at S1`, `X inhibits EGFR` beside `EGF inhibits
   EGFR`, `T increases B` beside `U increases B`, two degradations of M), down putting it back (a
   phosphatase beside its kinase, a GEF beside a GAP, an inhibitor beside an activator of one
-  target, a conversion back, PTEN's beside PI3K's). Every row drives it along paths through the
-  rows too, each once: what a rule leaves (a
+  target, a conversion back, PTEN's beside PI3K's, or beside a step, each spelt as its row writes
+  it, a state left unwritten the one the molecule starts in). Every row drives it along paths
+  through the rows too, each once: what a rule leaves (a
   form it makes or takes, a molecule made new or taken away, a bound partner with it) drives a rule
   reading it in a state it refutes, or is carried through a rule taking it unread (a move of what a
   kinase primed), never into one putting it back as it was (T's new M drives no degradation of it),
@@ -122,16 +123,22 @@ Principles to hold onto when extending this package.
   entering twice or in two roles (a feedback row acting as the form the last row's catalyst folds
   from, a catalyst of a step or the last row that the steps take or make), a catalyst a row takes
   and gives back alike, or that rows take and give back and a step makes or a binding forms
-  (written `by` it, the chain reads it as one), steps going round a loop (two each the other's way
-  back), or a loop beside a row with no subject (constants alone would split it),
+  (written `by` it, the chain reads it as one), two steps each the other's way back (a loop), two
+  rows with no subject each the other's way back (constants alone would split them), two
+  catalysed conversions each the other's way back but for molecules only one writes (`F6P + ATP ->
+  F16BP + ADP by PFK` beside `F16BP -> F6P by FBP1`: a way back, or a cycle using ATP up), a
+  conversion of a molecule into itself from any state (`A -> A{pS1}`) beside a row turning that
+  state back,
   a row feeding back through the reaction's own product, by its subject or
   by what it takes (read the product in the last row's rate instead); a row putting back what
   another makes (a phosphatase beside its kinase, an inhibitor beside an activator) acts on the
   substrate, and only the states it does not put back count. A folded catalyst stands for the form
   its making rows take it in (`M{pS1}` that only `K phosphorylates M{mut:V600E}` makes is read as
   `M{mut:V600E}`), and a step makes in the composite the states it makes a molecule new in. A joint
-  binding takes a rate, never a scheme: the reaction it re-rates is the one the server composes,
-  so each refusal above is checked once, on that; a scheme writes one row. Each input
+  binding takes a rate, never a scheme, nor one based on a scheme: the reaction it re-rates is the
+  one the server composes, so each refusal above is checked once, on that; a scheme writes one
+  row. Its base builds a reaction turning what the last row turns (not a binding alone, as
+  `indra_interactions_only` builds a phosphorylation). Each input
   is signed on the net rate of the last row's reaction, one standing for the folded enzyme at its
   conserved total, as an enzyme is (MEK folded away, BRAF a drug binds, only free BRAF
   phosphorylating ERK), as is one another input binds apart from it (held at an amount of its own,

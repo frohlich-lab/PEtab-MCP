@@ -1484,6 +1484,18 @@ def test_a_move_writing_its_molecule_elsewhere_than_from_is_refused(tmp_path):
             "write `A moves from nucleus to mitochondria`") in out["error"]
 
 
+def test_a_move_to_where_its_molecule_is_written_is_refused(tmp_path):
+    """Round thirty-four: `A{@nucleus} moves to nucleus` was told to write `A moves from nucleus to
+    nucleus`, which changes nothing."""
+    out = _call(_statements_server(tmp_path), "make_changes", {
+        "justification": "x",
+        "statements": ["conv: A becomes B", "t: A{@nucleus} moves to nucleus"],
+        "bindings": {"conv": "mass_action", "t": "default"}})
+    assert out["applied"] is False
+    assert ("`t` moves A to the nucleus, where it writes it already: a move from a place to itself "
+            "changes nothing") in out["error"]
+
+
 def test_a_type_the_library_lacks_is_a_library_gap(tmp_path):
     """INDRA's own types are statement types whether or not the library has a mechanism for them:
     refused as no statement type, RegulateAmount was neither counted as a gap nor pointed at
@@ -2302,6 +2314,20 @@ def test_a_joint_binding_takes_a_rate_not_a_scheme(tmp_path):
     assert out["applied"] is False
     assert ("'rev' gives a scheme for PopulationTransition+PopulationTransition, but a binding "
             "joining rows folds them into a `rate`") in out["error"]
+
+
+def test_a_joint_rate_based_on_a_scheme_is_refused(tmp_path):
+    """Round thirty-four: based on a lone scheme the agent wrote, the joint rate re-rated that
+    scheme's own rule (`K + S >> P`, the catalyst used up)."""
+    eat = {"statement_type": "Conversion", "policy": "eat", "parameters": ["kc"],
+           "scheme": "subj() + obj_from() >> obj_to() @ kc"}
+    joint = {"statement_type": "Inhibition+Conversion", "policy": "j", "based_on": "eat",
+             "parameters": ["k", "K"], "rate": "k/(1+subj_0/K)"}
+    out = _call(_statements_server(tmp_path), "make_changes", {
+        "justification": "x", "statements": ["x: D inhibits K", "p: S -> P by K"],
+        "bindings": {"x+p": "j"}, "mechanisms": [eat, joint]})
+    assert out["applied"] is False
+    assert "'j' is based on 'eat', a scheme, but a binding joining rows" in out["error"]
 
 
 def test_a_joint_binding_names_distinct_rows_each_bound_once(tmp_path):

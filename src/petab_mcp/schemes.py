@@ -240,12 +240,15 @@ def _role_names(over: tuple[Statement, ...]) -> dict[str, list[Agent]]:
     statement's roles (:func:`role_agents`); for the statements a joint binding joins, each role
     by its statement's position (``sub_1``), bare for every statement filling it, and a list
     role's agent by its own position, then its statement's (``obj_from_0_1``), so a position
-    alone (``obj_from_0``) is always its statement's."""
+    alone (``obj_from_0``) is always its statement's; bare, a list role holding several stands for
+    each."""
     names: dict[str, list[Agent]] = {}
     for i, stmt in enumerate(over):
-        for role, agent in role_agents(stmt).items():
+        for role, agent in (filled := role_agents(stmt)).items():
             if len(over) == 1 or role in stmt._agent_order:
                 names.setdefault(role, []).append(agent)
+            elif (base := role.rpartition("_")[0]) not in filled:
+                names.setdefault(base, []).append(agent)
             if len(over) > 1:
                 names.setdefault(f"{role}_{i}", []).append(agent)
     return names
@@ -463,8 +466,7 @@ def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
 
     stmt_type, policy = definition["statement_type"], definition["policy"]
     lines = parse(definition["scheme"])
-    types = stmt_type.split(JOIN)
-    known_roles = [r for t in types for r in roles(t)]
+    known_roles = roles(stmt_type)
     rates = [[_rate(r) for r in line.rates] for line in lines]
     declared = list(definition.get("parameters") or [])
     for line, line_rates in zip(lines, rates):

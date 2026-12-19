@@ -1332,7 +1332,12 @@ def statements_to_antimony(
         except InvalidStatement as exc:
             invalid.append(f"`{row['prefix']}`: {str(exc).rstrip('.')}")
         # A move builds from `from` alone, the cytoplasm where it has none.
-        if isinstance(stmt, Translocation) and stmt.agent.location not in (
+        if isinstance(stmt, Translocation) and stmt.from_location is None and (
+                stmt.agent.location is not None and stmt.agent.location == stmt.to_location):
+            invalid.append(
+                f"`{row['prefix']}` moves {stmt.agent.name} to the {stmt.to_location}, where it "
+                "writes it already: a move from a place to itself changes nothing")
+        elif isinstance(stmt, Translocation) and stmt.agent.location not in (
                 None, stmt.from_location or "cytoplasm"):
             moved = {**row["statement"], "agent": {**row["statement"]["agent"], "location": None},
                      "from_location": stmt.from_location or stmt.agent.location}

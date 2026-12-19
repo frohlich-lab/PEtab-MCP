@@ -519,10 +519,12 @@ def _declare(
                 f"seed {name!r} seeds {agent.name} under the name of molecule {name}, whose own "
                 f"seed is `{_n(name)}_init` too: name the seed apart"
             )
-        if f"{name}_init" in _taken(model):
+        if (init := f"{name}_init") in _taken(model):
             raise ModelUpdateError(
-                f"seed {name!r} starts at `{name}_init`, which a row mints too (`<prefix>_<name>`):"
-                " name the seed apart"
+                f"seed {name!r} starts at `{init}`, "
+                + ("the name of a molecule a row names" if init in model.monomers.keys()
+                   else "which a row mints too (`<prefix>_<name>`)")
+                + ": name the seed apart"
             )
         if read := sorted(_names(amount) & computed):
             raise ModelUpdateError(

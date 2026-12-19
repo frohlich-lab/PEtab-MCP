@@ -1505,7 +1505,7 @@ def _make_changes_statements_doc(bound: bool = True, held: dict[str, Any] | None
         "input is recorded as the kind the rate shows within its parameters' bounds, again "
         "whenever a row or a bound changes, and one moving the way no path of the rows does is "
         "refused; "
-        "a `scheme` folds the rows it writes no step for. "
+        "such a binding takes a `rate`, never a `scheme`, which writes one row. "
         + (
             "The species the observables read are bound by the problem's entity map: name agents "
             "as it does. " + _HELD_INPUTS + " "

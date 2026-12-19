@@ -1358,9 +1358,13 @@ def _consuming(model: pysb.Model, emission, stmt, stated: dict) -> dict[str, lis
     """For each regulator ``stated`` (kind to agents), by position, the steps of the row that read
     it (:func:`_reading`) or bind it and take a product away (a degradation of what a synthesis
     makes), each as ``before >> after``."""
+    from .statements import taken_and_made
+
     inputs = {f"{kind}_{i}": _containing(model, [agent], alone=True)
               for kind, agents in stated.items() for i, agent in enumerate(agents)}
-    products = {i for i, effect in _claim(model, stmt).items() if effect > 0}
+    # Not what it takes, its products inside (`A{!B} -> A + B` takes no product away).
+    products = {i for i, effect in _claim(model, stmt).items() if effect > 0} - _containing(
+        model, taken_and_made(stmt)[0])
     out: dict[str, list[str]] = {}
     for rx in model.reactions:
         if not set(rx["rule"]) & set(emission.rules) or not any(

@@ -19,6 +19,7 @@ of that site only competes for what both make the same."""
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from itertools import product
 
@@ -150,9 +151,12 @@ class Action:
 
     def undoes(self, other: Action) -> bool:
         """Whether this way puts back all ``other`` changes, as it found it, and only that (a
-        dissociation; not ``ES -> E + S{pS1}`` after ``E + S -> ES``)."""
+        dissociation; not ``ES -> E + S{pS1}`` after ``E + S -> ES``, nor `B -> A` after `A + A ->
+        B`)."""
         return self.sets == other.holds and self.turns == frozenset(
-            (t[0], -t[1]) if len(t) == 2 else (*t[:2], t[3], t[2]) for t in other.turns)
+            (t[0], -t[1]) if len(t) == 2 else (*t[:2], t[3], t[2]) for t in other.turns) and all(
+            Counter(a.takes[c][m][0] for c, m in a.gone) == Counter(
+                b.makes[c][m][0] for c, m in b.new) for a, b in ((self, other), (other, self)))
 
 
 def actions(rule: pysb.Rule) -> list[Action]:

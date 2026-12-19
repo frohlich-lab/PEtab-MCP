@@ -204,8 +204,8 @@ def _forward(ways: list[Action]) -> list[Action]:
 
 def _direct(mine: list[Action], last: list[Action]) -> frozenset[int]:
     """The ways a row whose ``mine`` change what the last row's ``last`` change drives that
-    change: ``1`` changing a site as they do, making the molecule new as they make it, or, they
-    making nothing new, taking it away as they do, a second source; ``-1`` putting it back, a site
+    change: ``1`` changing a site as they do, making the molecule new as they make it, or, neither
+    making anything new, taking it away as they do, a second source; ``-1`` putting it back, a site
     turned back or the molecules they make taken back into those they take (PTEN's `PIP3 -> PIP2`
     beside `PIP2 -> PIP3`)."""
     out = set()
@@ -216,7 +216,7 @@ def _direct(mine: list[Action], last: list[Action]) -> frozenset[int]:
                 for d, n in o.gone):
             out.add(-1)
         if any(glue(w.makes[c], o.makes[e], m, n) is not None
-               for (c, m), (e, n) in product(w.new, o.new)) or not o.new and any(
+               for (c, m), (e, n) in product(w.new, o.new)) or not o.new and not w.new and any(
                 glue(w.takes[c], o.takes[d], m, n) is not None
                 for (c, m), (d, n) in product(w.gone, o.gone)):
             out.add(1)
