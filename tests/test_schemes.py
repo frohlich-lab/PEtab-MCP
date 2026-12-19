@@ -710,7 +710,7 @@ def test_a_step_given_back_by_the_last_stays_a_catalyst_of_the_composite():
         # A binding the last row's molecule need not be free of, or a step making what a row takes
         # only bound to a partner nothing binds, drives nothing.
         (None, (Complex([_A, _B]), Conversion(None, [_A], [_C])), {"rate": "kcat"},
-         r"no path leads from \['r1'\]"),
+         r"row 'r2' takes `A`, and row 'r1' makes `A\{!B\}`.* Write it \(`A\{~B\}`\)"),
         (None, (Conversion(None, [_A], [_B]),
                 DecreaseAmount(None, Agent("B", bound_conditions=[BoundCondition(_C)]))),
          {"rate": "kcat"}, r"no path leads from \['r1'\]"),
@@ -729,7 +729,7 @@ def test_a_step_given_back_by_the_last_stays_a_catalyst_of_the_composite():
          {"rate": "kcat"}, r"row 'r1' changes ERK, both the catalyst and what row 'r2' takes"),
         # What the reaction makes acts on it only with the product present, which J holds absent.
         (None, (Inhibition(_B, _A), Conversion(None, [_A], [_B])), {"rate": "kcat"},
-         r"B, which row 'r2' makes, drives its reaction through the chain.*Product "
+         r"B, which row 'r2' makes, drives its reaction through row 'r1'.*Product "
          r"inhibition needs no row"),
         # Two forms of one molecule entering would be multiplied in twice.
         (None, (Activation(Agent("D"), Agent("E")),

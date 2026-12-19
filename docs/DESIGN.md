@@ -81,13 +81,14 @@ Principles to hold onto when extending this package.
   drives unless that row is farther from the last, nor a form another row degrades or binds away
   from a partner the reader is free of, as 14-3-3 holds YAP1{pS127}). A row changing what the last
   row changes drives it by direct effect: up turning a site the same way, making new what it makes
-  new, or, neither making anything new, taking away what it takes away (a second source: `J
-  phosphorylates S at S1` beside `K phosphorylates S at S1`, `X inhibits EGFR` beside `EGF inhibits
-  EGFR`, `T increases B` beside `U increases B`, two degradations of M), down putting it back (a
+  new, or, neither making anything new nor another molecule, taking away what it takes away (a
+  second source: `J phosphorylates S at S1` beside `K phosphorylates S at S1`, `X inhibits EGFR`
+  beside `EGF inhibits EGFR`, `T increases B` beside `U increases B`, two degradations of M; not
+  `M -> N by E` beside `M is degraded`), down putting it back (a
   phosphatase beside its kinase, a GEF beside a GAP, an inhibitor beside an activator of one
   target, a conversion back, PTEN's beside PI3K's, or beside a step, each spelt as its row writes
-  it, a state left unwritten the one the molecule starts in). Every row drives it along paths
-  through the rows too, each once: what a rule leaves (a
+  it, a state or partner left unwritten the one the molecule starts in). Every row drives it along
+  paths through the rows too, each once: what a rule leaves (a
   form it makes or takes, a molecule made new or taken away, a bound partner with it) drives a rule
   reading it in a state it refutes, or is carried through a rule taking it unread (a move of what a
   kinase primed), never into one putting it back as it was (T's new M drives no degradation of it),
@@ -123,14 +124,22 @@ Principles to hold onto when extending this package.
   entering twice or in two roles (a feedback row acting as the form the last row's catalyst folds
   from, a catalyst of a step or the last row that the steps take or make), a catalyst a row takes
   and gives back alike, or that rows take and give back and a step makes or a binding forms
-  (written `by` it, the chain reads it as one), two steps each the other's way back (a loop), two
-  rows with no subject each the other's way back (constants alone would split them), two
-  catalysed conversions each the other's way back but for molecules only one writes (`F6P + ATP ->
-  F16BP + ADP by PFK` beside `F16BP -> F6P by FBP1`: a way back, or a cycle using ATP up), a
-  conversion of a molecule into itself from any state (`A -> A{pS1}`) beside a row turning that
-  state back,
-  a row feeding back through the reaction's own product, by its subject or
-  by what it takes (read the product in the last row's rate instead); a row putting back what
+  (written `by` it, the chain reads it as one), two steps each the other's way back, steps going
+  round a loop giving back what they take, a molecule another row takes from it too or nothing
+  used up (`A -> B + X by E`, `B -> C by F`, `C -> A by G` before `A -> P by K`: write what a turn
+  makes in rows of their own; a catalyst going round, E of `E + S -> ES`, `ES -> EP`, `EP -> E +
+  P`, composes), two ways in (`GLC -> G6P` by HK1 and by HK2) whose catalysts the rate does not
+  each read (mass action would multiply them), two rows with no subject each
+  the other's way back (constants alone would split them), two catalysed conversions each the
+  other's way back but for molecules one writes (`F6P + ATP -> F16BP + ADP by PFK` beside `F16BP
+  -> F6P by FBP1`, `S{-pS1} + ATP -> S{pS1} + ADP by K` beside `S{pS1} -> S{-pS1} by PP`: a way
+  back, or a cycle using ATP up), a state the binding turns left unwritten (a row turning a state
+  or partner on a molecule it makes back writes it on what it takes, `A{-pS1} -> A{pS1}`, `EGF +
+  EGFR{~EGF} -> EGFR{!EGF}`; one using a molecule up writes each state another row makes it in,
+  `A{-pS1} -> X by P` before `X -> A{pS1} by K`; a mutation no spelling takes the wild type of
+  is bound apart), a row making its catalyst new (`X -> Y + E by E{pS1}`), a row feeding
+  back through the reaction's own product, by its subject or by what it takes (read the product
+  in a conversion's rate instead; no role of a modification reads it); a row putting back what
   another makes (a phosphatase beside its kinase, an inhibitor beside an activator) acts on the
   substrate, and only the states it does not put back count. A folded catalyst stands for the form
   its making rows take it in (`M{pS1}` that only `K phosphorylates M{mut:V600E}` makes is read as
