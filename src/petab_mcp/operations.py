@@ -1293,6 +1293,7 @@ def statements_to_antimony(
             cause="unreadable_statement",
         ) from exc
     _check_readouts_are_read(session, readouts)
+    _check_amount_names(session, amounts)
     # Read here, each problem named, rather than by INDRA's reader, which skips a field it does not
     # know, leaves a missing one None, and drops a statement it cannot build with a logged warning.
     unread = [
@@ -1742,6 +1743,23 @@ def _readout_amounts(readouts, amounts):
             cause="unread_amount",
         )
     return readouts, amounts
+
+
+def _check_amount_names(session, amounts) -> None:
+    """Refuse an amount named as a name Antimony or SBML reserves (``pi``, ``time``) or as an id
+    of the problem (:func:`_problem_ids`): its species took the name, and the readout read the
+    constant, or the noise parameter of that name was dropped as the species'
+    (:func:`problem_sbml.to_antimony` refuses the ids the build itself mints)."""
+    from .model_edits import _PROTECTED_SYMBOLS
+
+    reserved = dict.fromkeys(_PROTECTED_SYMBOLS, "a reserved Antimony/SBML name")
+    taken = {**reserved, **_problem_ids(session)}
+    if clash := [f"`{name}` is {taken[name]}" for name in amounts if name in taken]:
+        raise OperationError(
+            f"make_changes: `amounts` {', '.join(clash)}; name the amount apart. NOTHING was "
+            "applied.",
+            cause="amount_name_taken",
+        )
 
 
 def _check_readouts_are_read(session, readouts) -> None:

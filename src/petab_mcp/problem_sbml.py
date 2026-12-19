@@ -220,7 +220,7 @@ def to_antimony(
             expression.expr = M.over(model.expressions[expression.name].expr, components)
     reduced = reduction.reduce(model, whole) if reduce else reduction.Reduction()
     # A readout over blocks of a split monomer is their product, so it is made after the split.
-    amounts = {
+    readings = {
         name: reduction.amount(model, reduced, pattern, name) for name, pattern in patterns.items()
     }
     _expand(model)
@@ -287,7 +287,7 @@ def to_antimony(
             + (f" (nothing forms {'; '.join(f'{p}: {n}' for p, n in needs.items())})" if needs else "")
         )
     unread = sorted(
-        sp for name, sp in readouts.items() if not reduction.reads(amounts[name], present)
+        sp for name, sp in readouts.items() if not reduction.reads(readings[name], present)
     )
     if unread:
         unformed = "; ".join(f"{sp}: {patterns[f'readout_{sp}']}" for sp in unread)
@@ -330,7 +330,7 @@ def to_antimony(
             )
         }
         notes.extend(_stateless_catalysts(rows, emissions, constant))
-        read = {readouts[k]: amount for k, amount in amounts.items()}
+        read = {readouts[k]: amount for k, amount in readings.items()}
         if free := _input_free_readouts(model, read, whole, targets, seeds):
             notes.append(
                 f"No input reaches the readouts {', '.join(f'`{r}`' for r in free)}: nothing "
@@ -360,6 +360,16 @@ def to_antimony(
         # species, `time` too, which no species is: the SBML did not read.
         while reaction.removeModifier("time") is not None:
             pass
+    # An amount takes the id of the species or rule it reads (below), so an id the export holds
+    # already (a row's `z_k`, a seed's `A_init`, `default`, `__s1`), or the model's name, which
+    # Antimony names its module after, failed in libSBML raw.
+    ids = {e.getIdAttribute(): e.getElementName() for e in document.getListOfAllElements()}
+    ids[sbml_model.getName()] = "model"
+    if clash := [f"`{name}` is its {ids[name]}" for name in amounts or {} if name in ids]:
+        raise ModelUpdateError(
+            "amounts name what the model these statements build holds already: "
+            f"{', '.join(clash)}; name the amount apart"
+        )
     species_named = {sp.getName(): sp for sp in sbml_model.getListOfSpecies()}
     base = {base_names[n]: sp for n, sp in species_named.items() if n in base_names}
     # An input a seed maps is the state that seed writes, whatever other states of it start.

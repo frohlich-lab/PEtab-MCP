@@ -1033,7 +1033,7 @@ def assemble(
     """
     rows = [(*row, *[None] * (5 - len(row))) for row in rows]
     model, emissions, agents, added = _emit(rows, entities, library)
-    _refuse_ruleless(rows, emissions, library)
+    _refuse_ruleless(rows, emissions, library, model)
     _refuse_unchanging(rows, emissions, model)
     # Bound once every row has minted its own: bound as each row was built, a row sharing a LATER
     # row's `back_k` made it a new shared id, and that row's own `back_k` then clashed with it.
@@ -1125,26 +1125,42 @@ def _monomer_policy(policy: str, library: dict[tuple[str, str], Policy]) -> str:
     return getattr(entries[0], "indra_policy", "default") if entries else "default"
 
 
-def _refuse_ruleless(rows: list[tuple], emissions: list[Emission], library) -> None:
+def _refuse_ruleless(
+    rows: list[tuple], emissions: list[Emission], library, model: pysb.Model
+) -> None:
     """Refuse a row whose entry built no rule: the model would not contain what it asserts, and a
     constant it minted would be fitted to nothing. INDRA builds a rule once, so the same statement
     in a second row built nothing beside an orphan ``kf``, and it builds none for an ActiveForm.
     The same statement is the same by name (:func:`statements.name_key`), as INDRA names its rules:
     one agent grounded in one row and not in the other was told to take a policy that builds one.
     Any other is told the rows that build its rules' names already, where alone it builds them,
-    and which other entries of ``library`` build a rule for its statement."""
+    and which other entries of ``library`` build a rule for its statement. So is a row that built
+    only some of them, met by a constant it minted that no rate reads: INDRA names a dissociation
+    by its agents alone, so ``A binds B{pS1}`` beside ``A binds B`` built no ``A_B_dissociate``,
+    and its ``kr`` was fitted to nothing."""
+    rates = [r for rule in model.rules for r in (rule.rate_forward, rule.rate_reverse)]
+    read = {
+        s.name
+        for r in rates
+        if r is not None
+        for s in (r.expand_expr() if isinstance(r, pysb.Expression) else r).free_symbols
+    }
     for i, (row, emission) in enumerate(zip(rows, emissions)):
-        if emission.rules:
+        if emission.rules and read.issuperset(emission.parameters):
             continue
         stmt, policy, prefix = row[:3]
         key = name_key(_state_unwritten(stmt))
         twin = next((r[2] for r in rows[:i] if name_key(_state_unwritten(r[0])) == key), None)
-        if twin is not None:
+        if twin is not None and not emission.rules:
             raise MechanismError(
                 f"row {prefix!r} asserts the statement of row {twin!r} again, and INDRA builds its "
                 "rule once, so this row builds nothing: merge the two rows, or give one another "
                 "policy"
             )
+        taken = [r for r in _rules_alone(stmt, policy, library) if r not in emission.rules]
+        clash = sorted({e.prefix for e in emissions if e is not emission and {*e.rules} & {*taken}})
+        if emission.rules and not clash:
+            continue
         stmt_type = type(stmt).__name__
         alone = {p: _rules_alone(stmt, p, library) for t, p in sorted(library) if t == stmt_type}
         others = [f"`{p}`" for p, rules in alone.items() if rules and p != policy]
@@ -1153,12 +1169,12 @@ def _refuse_ruleless(rows: list[tuple], emissions: list[Emission], library) -> N
             "`mechanisms`" if others else "No other library entry builds one for it: write one "
             "with `mechanisms`, a `scheme` of its own rules"
         )
-        if clash := sorted({e.prefix for e in emissions if set(e.rules) & set(alone[policy])}):
+        if clash:
             raise MechanismError(
-                f"row {prefix!r}: {stmt_type} under {policy!r} builds {list(alone[policy])}, "
-                f"which rows {clash} build already: INDRA builds a rule of one name once, and "
-                "names it by its agents' tags but not their `-` (`B{-pS10}` as `B{pS10}`). "
-                + instead
+                f"row {prefix!r}: {stmt_type} under {policy!r} builds {taken}, which rows {clash} "
+                "build already: INDRA builds a rule of one name once, and names it by its agents' "
+                "tags but not their `-` (`B{-pS10}` as `B{pS10}`), a dissociation by its agents "
+                "alone (`A_B_dissociate`). " + instead
             )
         raise MechanismError(
             f"row {prefix!r}: {stmt_type} under {policy!r} builds no rule, so the model would "
