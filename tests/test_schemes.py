@@ -736,10 +736,10 @@ def test_a_step_given_back_by_the_last_stays_a_catalyst_of_the_composite():
                 Inhibition(Agent("D", mods=[ModCondition("phosphorylation", "S", "1")]),
                            Agent("E")), Conversion(Agent("E"), [_A], [_B])), {"rate": "kcat"},
          r"D would enter the reaction twice"),
-        # Two rows making what the last steps take once: composing one would drop the other.
+        # Two rows making what the last steps take, of two molecules: two reactions.
         (None, (Conversion(None, [_A], [_C]), Conversion(None, [Agent("D")], [_C]),
                 Conversion(None, [_C], [_B])), {"rate": "kcat"},
-         r"rows 'r1' and 'r2' both make `C`, which the chain's last steps take once"),
+         r"make the reaction of row 'r3' two ways, `A -> B` by rows 'r1', 'r3' and `D -> B`"),
         # A way back uncatalysed is the product's own feedback.
         (None, (Conversion(None, [_A], [_B]), Conversion(None, [_B], [_A])), {"rate": "kcat"},
          r"A, which row 'r2' makes, drives its reaction .* Product inhibition needs no row"),

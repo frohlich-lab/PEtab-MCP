@@ -115,21 +115,24 @@ Principles to hold onto when extending this package.
   phosphorylates S`, read in any step as an amount apart from the S taken; an input of several rows
   by the signs of all; one only steps feed, a catalyst too, on the whole reaction, mass action and
   all: E of `E + S -> ES`, `ES -> E + P`, S saturating), a composite's
-  rate reading what its steps make and use up, a folded row taking away a molecule the reaction
-  takes, makes or goes through, or making the reaction's product from another substrate, unless it
-  changes what the reaction has just as the reaction does (folded, it would no longer be lost:
+  rate reading what its steps make and use up, a folded row taking away a molecule the rate reads
+  that a row outside the binding makes (it would only build up), rows that are not one reaction,
+  followed from what the composed reaction takes (every way through the last row gives one net
+  reaction of whole molecules: isozymes add up, ALDO's and TPI's G3P before GAPDH, half an F16BP a
+  turn, are bound apart; every row lies on one, or beside them makes only what the reaction makes,
+  `J increases P`, or changes its molecules as it does, `GLC + ATP -> G6P + ADP` by HK1 beside
+  HK2's `GLC -> G6P`; refused so a folded row taking away what the reaction takes, makes or goes
+  through, or making its product from another substrate, which folded would no longer be lost,
   `S{-pS1} is degraded` beside `K phosphorylates S`, `A -> P by J` beside `S -> P by K` or `K
-  increases P`; not `J increases P`, which uses nothing up), or one
-  the rate reads that a row outside the binding makes (it would only build up), one molecule
+  increases P`, and steps going round a loop on their own, `A -> B + X by E`, `B -> C by F`, `C ->
+  A by G` before `A -> P by K`: write what a turn makes in rows of their own; a catalyst going
+  round, E of `E + S -> ES`, `ES -> EP`, `EP -> E + P`, composes), one molecule
   entering twice or in two roles (a feedback row acting as the form the last row's catalyst folds
   from, a catalyst of a step or the last row that the steps take or make), a catalyst a row takes
   and gives back alike, or that rows take and give back and a step makes or a binding forms
-  (written `by` it, the chain reads it as one), two steps each the other's way back, steps going
-  round a loop giving back what they take, a molecule another row takes from it too or nothing
-  used up (`A -> B + X by E`, `B -> C by F`, `C -> A by G` before `A -> P by K`: write what a turn
-  makes in rows of their own; a catalyst going round, E of `E + S -> ES`, `ES -> EP`, `EP -> E +
-  P`, composes), two ways in (`GLC -> G6P` by HK1 and by HK2) whose catalysts the rate does not
-  each read (mass action would multiply them), two rows with no subject each
+  (written `by` it, the chain reads it as one), two ways in (`GLC -> G6P` by HK1 and by HK2) whose
+  catalysts the rate does not each read (mass action would multiply them), two rows with no
+  subject each
   the other's way back (constants alone would split them), two catalysed conversions each the
   other's way back but for molecules one writes (`F6P + ATP -> F16BP + ADP by PFK` beside `F16BP
   -> F6P by FBP1`, `S{-pS1} + ATP -> S{pS1} + ADP by K` beside `S{pS1} -> S{-pS1} by PP`: a way

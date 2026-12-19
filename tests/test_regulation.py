@@ -1913,7 +1913,8 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
         (("a: A -> S", "p: K phosphorylates S at S1"), "k*sub_1",
          r"its rate reads S, which its steps compose away: the reaction makes S and takes A"),
         *[(("q: P dephosphorylates S at S1", drain, "p: K phosphorylates S at S1"), "k/(1+enz_0)",
-           rf"row '{drain[0]}' takes S\{{-pS1\}} away, which the reaction of row 'p' has")
+           rf"row '{drain[0]}' \(`S\{{-pS1\}} -> .*`\) is on no way through the reaction of row "
+          r"'p' \(`S\{-pS1\} -> S\{pS1\}`\)")
           for drain in ("d: S{-pS1} is degraded", "c: S{-pS1} -> W")],
         (("b: S binds S", "r: K phosphorylates S{~S} at S1"), "k*members_0_0",
          r"by row 'b', S lowers the reaction of row 'r', but its net rate rises as S "
@@ -1932,20 +1933,20 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
     # round twenty-nine: a folded row taking away what the reaction has or goes through, not as it
     # does.
     (*_folded(("d: X decreases S", "p: S -> P by K"), "k/(1+subj_0)"), MechanismError,
-     r"takes S away"),
+     r"row 'd' \(`S -> nothing`\) is on no way.* 'p' \(`S -> P`\)"),
     (*_folded(("d: S -> P by J", "p: S -> P + Q by K"), "k*(1+subj_0/subj_1)"), MechanismError,
-     r"takes S away"),
+     r"row 'd' \(`S -> P`\) is on no way.* 'p' \(`S -> P \+ Q`\)"),
     (*_folded(("d: X decreases B", "a: A -> B by U", "p: B becomes C"), "k*subj_1/(1+subj_0)"),
-     MechanismError, r"takes B away"),
+     MechanismError, r"row 'd' \(`B -> nothing`\) is on no way.* 'p' \(`A -> C`\)"),
     (*_folded(("d: B -> W by X", "a: A -> B by U", "p: B becomes C"), "k*subj_1/(1+subj_0)"),
-     MechanismError, r"takes B away"),
+     MechanismError, r"row 'd' \(`B -> W`\) is on no way.* 'p' \(`A -> C`\)"),
     (*_folded(("b: X binds K", "d: D decreases X{!K}", "p: X{!K} autophosphorylates at Y1"),
-     "k*members_1_0/(1+subj/K)"), MechanismError, r"takes"),
+     "k*members_1_0/(1+subj/K)"), MechanismError, r"row 'd' \(`X\{-pY1, !K\} -> nothing`\)"),
     (*_folded(("b: X binds K", "d: D decreases K{!X}", "p: X{!K} autophosphorylates at Y1"),
-     "k*members_1_0/(1+subj/K)"), MechanismError, r"takes"),
+     "k*members_1_0/(1+subj/K)"), MechanismError, r"row 'd' \(`K\{!X\} -> nothing`\)"),
     (*_folded(("d: X -> Y by D", "i: Y inhibits J", "p: J phosphorylates K{!X} at S1"),
      "k/(1+subj_1*obj_from_0)", apart=[("b: X binds K", "indra_default")]), MechanismError,
-     r"takes X away"),
+     r"row 'd' \(`X -> Y`\) is on no way.* 'p'"),
     (*_folded(("d: X decreases M", "p: M phosphorylates E at S1"), "k*enz_1/(1+subj_0)",
      apart=[("t: T increases M", "indra_default")]), MechanismError,
      r"takes? M away|taking M away"),
@@ -2003,11 +2004,12 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
             (("a: A increases A",), "d: A becomes B"),
             (("a: A increases A",), "d: P phosphorylates A at S1")]],
         # A molecule made twice over, once on its way to itself.
-        *[(rows, "k", "fold", "both make `P`") for rows in [
+        *[(rows, "k", "fold", r"each turn of row 'c' is `1/2 Q -> .*`, part of a molecule.* end "
+           r"the binding before row 'c'") for rows in [
             ("a: Q -> P + S", "b: S -> P", "c: P -> Z"), ("b: S -> P", "a: Q -> P + S", "c: P -> Z"),
             ("a: Q -> P + S", "b: S becomes P", "c: P is degraded")]],
-        # What makes the molecule already turned composes under no kinase turning it, in any order.
-        *[(rows, "k", "fold", "which it does not make") for a, b, c in [
+        # What makes the molecule already turned is a second way, from another, in any order.
+        *[(rows, "k", "fold", "make the reaction of row 'c' two ways") for a, b, c in [
             ("a: Y phosphorylates X at S5", "b: Z becomes X{pS5}", "c: X{pS5} becomes L"),
             ("a: X moves from cytoplasm to nucleus", "b: T increases X{@nucleus}",
              "c: K phosphorylates X{@nucleus} at S1")] for rows in [(a, b, c), (b, a, c)]],
@@ -2025,13 +2027,14 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
          "fold", "rises as A rises"),
     ]],
     (*_folded(("a: A -> P by J", "x: A inhibits K", "b: S -> P by K"), "k*(1+subj_0)/(1+subj_1)"),
-     MechanismError, "makes P from A"),
+     MechanismError, r"row 'a' \(`A -> P`\) is on no way.* 'b' \(`S -> P`\)"),
     *[(*_folded(("c: A -> S{pS1}", "p: K phosphorylates S at S1"), law, policy=policy),
-       MechanismError, r"row 'c' makes S\{pS1\} from A") for policy, law in [
+       MechanismError, r"row 'c' \(`A -> S\{pS1\}`\) is on no way.* 'p'") for policy, law in [
         ("fold", "k*enz_1"), ("fold", "k*enz_1*(1+obj_from)"),
 ]],
     *[(*_folded((f"a: S{{{mine}}} -> P by J", f"b: S{{{own}}} -> P by K"), "k*(1+subj_0)",
-                apart=[(apart, "indra_default")]), MechanismError, r"row 'a' takes S\{.*\} away")
+                apart=[(apart, "indra_default")]), MechanismError,
+      r"row 'a' \(`S\{.*\} -> P`\) is on no way.* 'b' \(`S\{.*\} -> P`\)")
       for mine, own, apart in [("pS5", "-pS5", "f: F phosphorylates S at S5"),
                                ("!D", "~D", "f: S binds D")]],
     # A step whose own enzyme is the form the last row makes.
@@ -2053,9 +2056,10 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
         (("a: S -> P + W by J", "p: S -> P by K"), "k*(1+subj_0)", "fold",
          "w: W phosphorylates T at S1", "folds `W` away"),
         (("a: S -> W by J", "p: K decreases S"), "k*(1+subj_0)", "fold",
-         "w: W phosphorylates T at S1", "row 'a' takes S away"),
+         "w: W phosphorylates T at S1",
+         r"row 'a' \(`S -> W`\) is on no way.* 'p' \(`S -> nothing`\)"),
         (("a: T becomes L", "c: L is produced"), "k*source_0", "fold", "q: U increases T",
-         "row 'a' makes L from T, which the reaction of row 'c' does not take"),
+         r"row 'a' \(`T -> L`\) is on no way.* 'c' \(`nothing -> L`\)"),
         (("x: L activates K", "p: K phosphorylates S{!L} at S1"), "k/(1+subj_0)", "fold",
          "b: L binds S", "falls as L rises"),
         *[(("x: D binds RAF", "p: RAF{~D} phosphorylates MEK at S218"), law, policy,
@@ -2110,7 +2114,7 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
         (("a: Y -> B + C", "b: C -> A", "z: A + B -> D"), "k", "fold", [],
          r"row 'a' makes `B`, which the chain's last steps take with what else it makes"),
         (("a: A -> P by J", "z: K increases P"), "k", "fold", [],
-         r"makes P from A, .* folded, A would not be used up, and nothing in the rate stands"),
+         r"row 'a' \(`A -> P`\) is on no way.* 'z' \(`nothing -> P`\)"),
         (("a: S{pS1} -> S{pT2}", "z: S{-pS1, pT2} -> P"), "k", "fold",
          [("q: K phosphorylates S at S1", "indra_default")],
          r"row 'a' turns `S\{pS1\}` into `S\{pT2\}`, which leaves unwritten 1 state.*"
@@ -2123,9 +2127,9 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
         (("a: E + S -> ES", "b: ES -> E + B", "x: E inhibits K", "p: K phosphorylates B at S2"),
          "k*enz_3", "fold", [], r"E, an input of it, is in the reaction too"),
         (("a: A -> B by U", "b: T increases B"), "k*(1+subj_0)*(1+obj_from_0)", "fold", [],
-         r"row 'a' makes B from A, which the reaction of row 'b' does not take"),
+         r"row 'a' \(`A -> B`\) is on no way.* 'b' \(`nothing -> B`\)"),
         (("a: S -> P{@nucleus} by K", "t: P moves to nucleus"), "k", "fold", [],
-         r"row 'a' makes P\{@nucleus\} from S, which the reaction of row 't' does not"),
+         r"row 'a' \(`S -> P\{@nucleus\}`\) is on no way.* 't'"),
       ]],
     *[(*_folded(rows, law), MechanismError, match) for rows, law, match in [
         (("a: K phosphorylates S at S1", "p: P dephosphorylates S at S1"), "k*enz_1",
@@ -2159,7 +2163,8 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
          MechanismError, r"rows 'a' and 'b' are each other's way back, and neither has a"),
         (("a: F16BP -> DHAP + G3P by ALDO", "t: DHAP -> G3P by TPI",
           "g: G3P + NAD -> BPG + NADH by GAPDH"), "k*subj_0*subj_1", "fold", [], MechanismError,
-         r"both make `G3P`, .* end the binding before the row taking it"),
+         r"each turn of row 'g' is `1/2 F16BP \+ NAD -> BPG \+ NADH`, part of a molecule.* end "
+         r"the binding before row 'g'"),
         (("p: JAK1 phosphorylates STAT3 at Y705", "d: STAT3{pY705} binds STAT3{pY705}"), "k*enz_0",
          "fold", [], MechanismError, r"no rate's to guess: bind the row apart"),
         (("c: S -> M by E{pS1}", "x: M + E{-pS1} -> ME"), "k*subj_0", "fold", [], MechanismError,
@@ -2256,12 +2261,13 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
          r"rows 'a', 'b', 'c' go round a loop, giving back what they take, `A` too, which row 'd' "
          r"takes from it.* Write what each turn makes \(`X`\) in rows of their own"),
         (("a: A -> B + X by E", "b: B -> C by F", "c: C -> A by G", "d: X is degraded"), "k",
-         r"giving back what they take, using nothing up"),
+         r"composed into a reaction that changes nothing"),
         (("a: A + ATP -> B + ADP by E", "b: B -> C by F", "c: C -> A by G", "d: A -> P by K"), "k",
          r"`A` too, which row 'd' takes from it.* Write what each turn uses up \(`ATP`\) and "
          r"makes \(`ADP`\) in rows of their own"),
         # A converter is no second source of a degradation.
-        *[(rows, "k/(1+subj_0)", r"row 'c' takes M away") for rows in [
+        *[(rows, "k/(1+subj_0)", r"row 'c' \(`M -> N`\) is on no way.* 'd' \(`M -> nothing`\)")
+          for rows in [
             ("c: M -> N by E", "d: M is degraded"), ("c: M -> N by E", "d: D decreases M")]],
         # A catalyst made new by its own row; steps going round a loop.
         (("b: X -> Y + E by E{pS1}", "z: Y -> P"), "k*(1+subj_0)",
@@ -2283,10 +2289,9 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
          r"binding 'x\+p'.*which row 'x' leaves empty.*`obj_from_0_1`, `obj_from_1_1`"),
         (("c: S -> SP by K", "r: SP -> S by E", "d: SP -> Q by E"), "k*subj_0",
          r"the last row's own catalyst, which the rate reads as that alone: bind the rows apart"),
-        # Feedback through the product of a row no role of which reads it: the row named.
+        # A degradation beside a synthesis composed with what it feeds.
         (("s: TF increases S", "d: S is degraded", "p: K phosphorylates S at S1"), "k*subj_0",
-         r"drives its reaction through row 'd'.* no role of row 'p' reads its product: bind row "
-         r"'d' apart"),
+         r"row 'd' \(`S\{-pS1\} -> nothing`\) is on no way.* 'p' \(`nothing -> S\{pS1\}`\)"),
         (("f: S{pS1} inhibits K", "p: K phosphorylates S at S1"), "k/(1+subj_0/K)",
          r"no role of row 'p' reads its product: bind row 'f' apart"),
       ]],
