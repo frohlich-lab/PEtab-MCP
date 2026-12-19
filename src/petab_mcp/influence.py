@@ -74,7 +74,7 @@ def _signed(over: tuple[Statement, ...], rows: list[str]) -> tuple:
 
 def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
     from .constraints import _subject
-    from .mechanisms import BASAL, INDRA_DEFAULT, MASS_ACTION, REGISTRY, _state_unwritten, assemble
+    from .mechanisms import BASAL, INDRA_DEFAULT, MASS_ACTION, REGISTRY, _emit, _state_unwritten
 
     binding = JOIN.join(rows)
     over = _chained(tuple(deepcopy(stmt) for stmt in over))  # rows may share an agent
@@ -110,7 +110,9 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
             )
         built.append((s, policy, rows[i]))
         named |= {r: (rows[i], e) for r, e in alone[policy].items() if r not in named}
-    model, emissions = assemble(built)
+    # Built, not assembled: a rule two rows build alike is built once (:func:`_alone`), where a
+    # model would refuse the later row's constant as read by nothing.
+    model, emissions, *_ = _emit([(*b, None, None) for b in built], {}, REGISTRY)
     _complete(model)
     _whole(model)
     end = len(over) - 1
