@@ -1011,7 +1011,9 @@ def test_no_unavailable_status_in_the_priority_table_is_unreachable():
 
     Counting the EMITTER call, not the bare string: counting occurrences of the name made the guard
     satisfiable by mentioning the dead status in a comment, which is how a dead entry gets kept."""
-    src = "".join(p.read_text() for p in (Path(data_access.__file__).parent).glob("*.py"))
+    src = "".join(
+        p.read_text(encoding="utf-8") for p in Path(data_access.__file__).parent.glob("*.py")
+    )
     emitter = r'replicate_lof_unavailable\(\s*"%s"'
     orphans = [
         s for s in data_access._LOF_STATUS_PRIORITY if not re.search(emitter % re.escape(s), src)

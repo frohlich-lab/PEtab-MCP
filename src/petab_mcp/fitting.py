@@ -50,6 +50,7 @@ from .constants import (
     NOISE_SIGMA_MIN_POINTS,
     OVERFIT_GOF_PVALUE,
     PARAMETER_AT_BOUND_RELATIVE_TOL,
+    WARM_START_FRACTION,
 )
 from .engine import build_lock
 from .errors import ModelUpdateError, PetabMcpError, ValidationError, disk_full_error
@@ -200,22 +201,6 @@ def _apply_amici_solver_defaults(problem) -> None:
         setter = next((getattr(solver, s) for s in setters if hasattr(solver, s)), None)
         if setter is not None and value is not None:
             setter(value)
-
-
-# -- warm starts (see `warm_start_guesses`) ---------------------------------
-# At most this fraction of the multistart re-enters the PREVIOUS fit's optima — its best one (which
-# the write-back left in the nominal values) and then one start per other basin, each remapped
-# onto this problem's parameter vector. For a NESTED edit (a new parameter added at a neutral
-# value) the best one reproduces the parent's likelihood exactly, so a fit that starts there cannot
-# converge WORSE than its parent unless the added structure genuinely cannot help. That is the
-# whole point: an "adding this term made the fit worse" result is otherwise indistinguishable
-# from an under-converged multistart that never found the parent's basin (see :mod:`nesting`),
-# and an agent has read the latter as the former. Re-entering the OTHER basins matters for the
-# same reason one notch down: they are the local optima the parent's own multistart paid to find,
-# and an additive edit does not destroy them.
-# The rest stays FRESH random: an added parameter can create new local optima that none of the
-# parent's basins contain, and only an unbiased sample finds those.
-WARM_START_FRACTION = 0.5
 
 
 def _fides_maxtime_options(per_start_timeout: float) -> dict[str, Any]:
@@ -2110,6 +2095,19 @@ def fit_and_simulate(session, engine, *, do_fit: bool, n_starts: int) -> dict[st
     ``session.optimization`` (``None`` on a simulate-only pass).
     """
     with session.lock:
+        n_estimated = int(session.problem.n_estimated)
+        constants = _literals.hardcoded_constants(session.model.sbml_model)
+        from .multistart import PROGRESS
+
+        criterion = getattr(session, "criterion", None)
+        if do_fit and (progress := PROGRESS.get()) is not None and criterion is not None:
+            # A viewer of the running fit ranks its best start as this fit will be ranked: n is
+            # one record per measurement, as engine.residuals counts them.
+            progress.criterion = criterion.name
+            progress.penalty = criterion.penalty(
+                complexity_k({"n_estimated": n_estimated, "hardcoded_constants": constants}),
+                len(session.problem.measurement_df),
+            )
         fit = _run_fit(session, engine, n_starts) if do_fit else None
         # The effective parameter count at the optimum the fit just froze (see
         # identifiability.effective_parameter_count). It reaches a client through the stored
@@ -2118,8 +2116,6 @@ def fit_and_simulate(session, engine, *, do_fit: bool, n_starts: int) -> dict[st
         # ranks THIS payload, and under TIC it needs the count to rank at all. None on a
         # simulate-only pass: no optimum of its own. `k` is complexity_k, so the literals reach
         # the count as the inner-solved parameters do, one unit each: TIC prices them too.
-        n_estimated = int(session.problem.n_estimated)
-        constants = _literals.hardcoded_constants(session.model.sbml_model)
         k_eff = None
         if fit is not None:
             from .identifiability import effective_parameter_count
