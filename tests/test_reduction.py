@@ -25,6 +25,7 @@ from indra.statements import (
     Dephosphorylation,
     Gef,
     IncreaseAmount,
+    Inhibition,
     ModCondition,
     Phosphorylation,
 )
@@ -306,26 +307,21 @@ def test_every_one_step_shape_reduces_exactly(rows, entities):
 
 
 def test_a_written_rate_keeps_its_regulator_and_its_catalyst():
-    """A rate the agent wrote, reading a regulator the statement states, is multiplied by the
-    catalyst's amount."""
+    """A rate the agent wrote, reading an input joined to its row (I inhibiting the substrate), is
+    multiplied by the catalyst's amount."""
     library = dict(M.REGISTRY)
-    library[("Phosphorylation", "inhibited")] = M.written(
+    library[("Inhibition+Phosphorylation", "inhibited")] = M.written(
         {
-            "statement_type": "Phosphorylation",
+            "statement_type": "Inhibition+Phosphorylation",
             "policy": "inhibited",
-            "rate": "kc / (1 + inhibited_by / Ki)",
+            "rate": "kc / (1 + subj / Ki)",
             "parameters": ["kc", "Ki"],
         },
         library,
     )
     rows = [
-        (
-            Phosphorylation(_p("E", "Y1"), Agent("S"), "S", "2"),
-            "inhibited",
-            "s2",
-            None,
-            {"inhibited_by": [Agent("I")]},
-        ),
+        (Inhibition(Agent("I"), Agent("S")), "inhibited", "i", None, "i+s2"),
+        (Phosphorylation(_p("E", "Y1"), Agent("S"), "S", "2"), "inhibited", "s2", None, "i+s2"),
         (Phosphorylation(Agent("K"), Agent("E"), "Y", "1"), INDRA_DEFAULT, "y1"),
         (Phosphorylation(Agent("K"), Agent("E"), "S", "3"), INDRA_DEFAULT, "s3"),
         (Phosphorylation(Agent("K"), Agent("I"), "S", "4"), INDRA_DEFAULT, "i4"),

@@ -69,6 +69,7 @@ downstream has to know where a model came from.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from copy import deepcopy
 
 import libsbml
@@ -173,6 +174,12 @@ def to_antimony(
         targets - entities.keys(),
     )
     _refuse_chains(model, emissions)
+    M.refuse_unfolded(
+        rows, emissions,
+        {f"seed {name!r}": agent for name, agent, _ in seeds},
+        {f"species {sid!r}": agent for sid, agent in entities.items()}, model,
+        frozenset(f"seed {name!r}" for name, _, amount in seeds if _names(amount) & targets),
+    )
     made, synthesised = set(), set()
     for rule in model.rules:
         reactants = _monomer_names(rule.reactant_pattern)
@@ -190,34 +197,48 @@ def to_antimony(
     # name; the SBML export numbers observables anyway, and the rename below restores them.
     readouts = {f"readout_{species}": species for species in entities}
     patterns = {name: get_monomer_pattern(model, entities[s]) for name, s in readouts.items()}
-    declared = _declare(model, seeds, set(held))
+    declared = _declare(model, seeds, set(held), (set(entities) - targets) | {
+        e.name for e in model.expressions if not e.is_constant_expression()} | {
+        o.name for o in model.observables})
+    # What only a chain's folded rows name, no rule makes or takes and nothing reads, is no
+    # species: seeded, it would sit inert, and be reported pruned on every build.
+    ruled = {mp.monomer.name for rule in model.rules
+             for side in (rule.reactant_pattern, rule.product_pattern)
+             for cp in side.complex_patterns if cp is not None for mp in cp.monomer_patterns}
+    ruled |= {mp.monomer.name for rule in model.rules
+              for o in regulation._observables(rule.rate_forward)
+              | regulation._observables(rule.rate_reverse)
+              for cp in o.reaction_pattern.complex_patterns for mp in cp.monomer_patterns}
+    folded_only = {
+        _n(a.name) for (stmt, _, prefix, *_), e in zip(rows, emissions)
+        if e.joint and prefix != e.joint[-1] for a in M.named_agents(stmt)
+    } - ruled - {_n(a.name) for a in entities.values()} - set(declared) - set(held)
+    # Nor is what a chain folds away in every form (B of A -> B -> C): read, it reads nothing.
+    folded_only |= {_n(Agent._from_json(f["agent"]).name) for e in emissions
+                    for f in e.folded_forms if f["any"] and not f.get("amount")} - set(held)
     _seed(
         model,
-        [m for m in model.monomers if (m.name not in made or m.name in held) and m.name not in declared],
+        [m for m in model.monomers if (m.name not in made or m.name in held)
+         and m.name not in declared and m.name not in folded_only],
     )
     if seeded:
         return model, emissions
+    if twice := sorted(n for n, k in Counter(c.name for kind in (
+            model.monomers, model.parameters, model.expressions, model.observables, model.rules)
+            for c in kind).items() if k > 1):
+        raise ModelUpdateError(_named_twice(twice[0]))
     # Read before the reduction rewrites the rules: what a row that never fires is told.
     sites = _site_states(model, emissions)
     # What the experiment sets stays whole (:mod:`reduction`): a form the conditions or a protocol
     # set.
     whole = set(set_keys.values())
-    # A row's regulators are checked on its reactions as BioNetGen expands the rules as written
-    # (:mod:`regulation`): reduced, a catalyst is out of its rule and a monomer is blocks, no
-    # longer the statement's agents.
-    # `time` kept itself: BioNetGen's export knows it by identity, and sympy's cache, once full,
-    # copies it.
+    # A row's regulators are checked on its binding's rules as written (:mod:`regulation`):
+    # reduced, a catalyst is out of its rule and a monomer is blocks, no longer the statement's
+    # agents.
     as_written = (
-        deepcopy(model, {id(time): time})
-        if reduce and any(row[4:5] and row[4] for row in rows) else None
+        regulation.copied(model) if reduce and any(e.implied or e.joint for e in emissions)
+        else None
     )
-    if as_written is not None:
-        # The copy builds each expression again, evaluated, over parameters sympy takes as
-        # positive from their seeded values: a gate's `ko > 0` became True. Each is the original
-        # over the copy's components, every comparison as written.
-        components = {c.name: c for c in as_written.components}
-        for expression in as_written.expressions:
-            expression.expr = M.over(model.expressions[expression.name].expr, components)
     reduced = reduction.reduce(model, whole) if reduce else reduction.Reduction()
     # A readout over blocks of a split monomer is their product, so it is made after the split.
     readings = {
@@ -227,9 +248,16 @@ def to_antimony(
     present = reduction.reached(model, reduced)
     reached = {mp.monomer.name for i in present for mp in model.species[i].monomer_patterns}
     unreached = [
-        m for m in model.monomers if m.name in made - held.keys() - reached - declared
+        m for m in model.monomers
+        if m.name in made - held.keys() - reached - declared and m.name not in folded_only
     ]
     if unreached:
+        # Seeded in its default state, as a seed is (:func:`mechanisms.refuse_unfolded`), beside
+        # the declared seeds.
+        M.refuse_unfolded(rows, emissions, {
+            **{f"seed {name!r}": agent for name, agent, _ in seeds},
+            **{f"seed {m.name!r} (nothing forms it from what the model starts with)": Agent(m.name)
+               for m in unreached}}, {}, as_written or model)
         _seed(model, unreached)
         model.reset_equations()
         _expand(model)
@@ -257,17 +285,21 @@ def to_antimony(
             chosen.append(f"{name} in {pattern.site_conditions['loc']} of {sorted(locations)}")
         if chosen:
             notes.append(
-                f"These start in the first of their locations by name, since no statement puts "
-                f"them in the cytoplasm: {'; '.join(chosen)}. To seed one elsewhere, declare it "
+                f"These start where a move takes them from, else in the first of their "
+                f"locations by name, since no statement puts them in the cytoplasm: "
+                f"{'; '.join(chosen)}. To seed one elsewhere, declare it "
                 "in `seeds`."
             )
     fired = reduction.fired(model, reduced, present)
     never = []
-    stuck = sorted({e.prefix for e in emissions if not fired.issuperset(e.rules)})
+    # A joint binding's rows share its rules: it is named once, by its last row.
+    stuck = sorted({e.prefix for e in emissions if not fired.issuperset(e.rules)
+                    and (not e.joint or e.prefix == e.joint[-1])})
+    # A chain's composite reads the states its steps start from, which is no site misnamed.
     misnamed = {
         e.prefix: hint
         for e in emissions
-        if e.prefix in stuck
+        if e.prefix in stuck and not e.folded
         and (hint := _misnamed(
             f"Row {e.prefix!r}", set().union(*(sites[0][r] for r in e.rules if r not in fired)),
             sites[1],
@@ -314,10 +346,43 @@ def to_antimony(
                 ]
             )
         )
+    # An amount a rate reads that nothing forms is 0 throughout: a scheme's `amount(...)`, a role a
+    # written rate reads, or an input a chain implies, whether or not its net rate can be read.
     for e in emissions:
-        for name, written in e.amounts.items():
-            observable = model.observables[name]
-            if not reduction.reads(reduced.amounts.get(observable, observable), present):
+        if e.joint and e.prefix != e.joint[-1]:  # its binding's rules, read by its last row
+            continue
+        stated = {kind: [Agent._from_json(a) for a in given] for kind, given in e.implied.items()}
+        for rule in (model.rules[r] for r in e.rules if r in model.rules.keys()):
+            for observable in (regulation._observables(rule.rate_forward)
+                               | regulation._observables(rule.rate_reverse)):
+                if reduction.reads(reduced.amounts.get(observable, observable), present):
+                    continue
+                found = regulation._READ.search(observable.name)
+                if (s := found and regulation.position(found.group(1))) and (
+                    s.rpartition("_")[0] in stated
+                ):
+                    kind, _, i = s.rpartition("_")
+                    if _folded_away(model, e, observable):
+                        raise MechanismError(
+                            f"row {e.prefix!r}: its rate reads `{regulation._said(s, stated)}`, "
+                            "which its binding folds away as a step of its reaction, so no rule "
+                            "makes it: read what the reaction takes, or bind the row making it "
+                            "apart"
+                        )
+                    raise MechanismError(
+                        f"row {e.prefix!r}: its rate reads `{regulation._said(s, stated)}`, but "
+                        f"nothing in the model forms {regulation._agent(stated, s)}, so the rate "
+                        "does not change with it. Add the statement that forms it, declare it "
+                        "present in `seeds`, or rewrite the rows folded into its rate "
+                        f"({', '.join(e.folded)})"
+                    )
+                written = e.amounts.get(observable.name, str(observable.reaction_pattern))
+                if _folded_away(model, e, observable):
+                    raise MechanismError(
+                        f"row {e.prefix!r}: its rate reads `amount({written})`, which its binding "
+                        "folds away as a step of its reaction, so no rule makes it: read what the "
+                        "reaction takes, or bind the row making it apart"
+                    )
                 raise MechanismError(_unformed(e, observable, written))
     if notes is not None:
         # On the reduced rules' expansion, where a catalyst is its amount (:mod:`reduction`).
@@ -339,11 +404,6 @@ def to_antimony(
             )
     if network is not None:
         network.update(reduction.sizes(model, reduced, present))
-    if as_written is not None:
-        if unreached:
-            _seed(as_written, [as_written.monomers[m.name] for m in unreached
-                               if m.name in as_written.monomers.keys()])
-        _expand(as_written)
     emissions = regulation.record(as_written or model, rows, emissions, times)
     sbml = export(model, "sbml")  # from the expansion above; BioNetGen does not run again
     base_names = {
@@ -453,12 +513,35 @@ def _numeric(amount):
 
 
 def _declare(
-    model: pysb.Model, seeds: list[tuple[str, Agent, float | str]], held: set[str]
+    model: pysb.Model, seeds: list[tuple[str, Agent, float | str]], held: set[str],
+    computed: set[str] = frozenset(),
 ) -> set[str]:
     """Seed each declared species at ``<name>_init``, in the state its Agent writes; returns the
-    monomers the declarations name, which :func:`_seed` then leaves alone."""
+    monomers the declarations name, which :func:`_seed` then leaves alone. Refused: a seed named
+    as another molecule, whose own seed takes that name, or whose ``<name>_init`` a row mints, and
+    an amount reading what the model computes from its species (``computed``: a readout, a rate),
+    which is no starting amount."""
     named: set[str] = set()
     for name, agent, amount in seeds:
+        if _n(name) in model.monomers.keys() and _n(name) not in {_n(agent.name), *(
+                _n(bc.agent.name) for bc in agent.bound_conditions if bc.is_bound)}:
+            raise ModelUpdateError(
+                f"seed {name!r} seeds {agent.name} under the name of molecule {name}, whose own "
+                f"seed is `{_n(name)}_init` too: name the seed apart"
+            )
+        if (init := f"{name}_init") in _taken(model):
+            raise ModelUpdateError(
+                f"seed {name!r} starts at `{init}`, "
+                + ("the name of a molecule a row names" if init in model.monomers.keys()
+                   else "which a row mints too (`<prefix>_<name>`)")
+                + ": name the seed apart"
+            )
+        if read := sorted(_names(amount) & computed):
+            raise ModelUpdateError(
+                f"seed {name!r} starts at `{amount}`, which reads `{read[0]}`, a quantity the "
+                "model computes from its species as it runs: a seed starts at a number or an "
+                "expression over parameter ids"
+            )
         if _n(agent.name) in held:
             raise ModelUpdateError(
                 f"seed {name!r}: {agent.name} is an input, held to its protocol, so it has no "
@@ -474,7 +557,7 @@ def _declare(
             raise ModelUpdateError(f"seed {name!r}: {exc}") from exc
         pattern = pysb.ComplexPattern(molecules, None)
         value = float(amount) if not isinstance(amount, str) else SEED_INITIAL_VALUE
-        parameter = pysb.Parameter(f"{name}_init", value, _export=False)
+        parameter = pysb.Parameter(f"{name}_init", value, nonnegative=value >= 0, _export=False)
         model.add_component(parameter)
         twin = next(
             (i.value.name.removesuffix("_init") for i in model.initials
@@ -621,9 +704,33 @@ def _free_form(model: pysb.Model, sbml_model, base: dict, monomer: str):
     found = [sp for sp in sbml_model.getListOfSpecies() if sp.getName() in names]
     return found[0] if len(found) == 1 else None
 
+def _named_twice(name: str) -> str:
+    """The refusal of a molecule named as another component of the model."""
+    return (
+        f"`{name}` names two components of the model, a molecule and a constant or rate a row "
+        "mints (`<prefix>_<name>`) or the seed the server gives a molecule (`<molecule>_init`): "
+        "rename the molecule"
+    )
+
+
+def _taken(model: pysb.Model) -> set[str]:
+    """The names ``model``'s components hold, looked up kind by kind (``model.components`` itself
+    fails on a name two components share)."""
+    return {c.name for kind in (model.monomers, model.parameters, model.expressions,
+                                model.observables, model.rules) for c in kind}
+
+
 def _seed(model: pysb.Model, monomers: list[pysb.Monomer]) -> None:
-    """Seed each of ``monomers`` present, as assumption 1 of the module docstring sets out."""
+    """Seed each of ``monomers`` present, as assumption 1 of the module docstring sets out.
+    Refused: a molecule named as another's seed."""
+    taken = _taken(model)
     for monomer in monomers:
+        if (init := f"{monomer.name}_init") in model.monomers.keys():
+            raise ModelUpdateError(_named_twice(init))
+        if init in taken:
+            raise ModelUpdateError(
+                f"`{init}`, the seed the server gives molecule {monomer.name}, is a constant or "
+                "rate a row mints too (`<prefix>_<name>`): rename the row or its parameter")
         # Not INDRA's `set_base_initial_condition` itself, whose state this is but for the location
         # (:func:`mechanisms.default_state`): its `<monomer>_0` silently skips a monomer whose name
         # is taken, and a condition column may already be named `<monomer>_0`.
@@ -773,6 +880,24 @@ def _refuse_chains(model: pysb.Model, emissions: list[M.Emission]) -> None:
         "one site still free to bind on another. Require each partner to be free of its other "
         "partners where it binds: `A{~B} binds A{~B}`, `A{~A} binds B{~B}`, `B{~A} binds B{~A}`."
     )
+
+
+def _folded_away(model: pysb.Model, emission: M.Emission, observable: pysb.Observable) -> bool:
+    """Whether ``observable`` reads a form ``emission``'s binding folds away
+    (:attr:`mechanisms.Emission.folded_forms`): a molecule folded away in every form, or in the
+    states a step turns it to (MEK{pS218} of RAF -> MEK -> ERK)."""
+    from .overlap import _split
+
+    for f in emission.folded_forms:
+        if f.get("amount") or f.get("need") or f.get("beside"):
+            continue
+        agent = Agent._from_json(f["agent"])
+        written = get_monomer_pattern(model, agent).site_conditions if not f["any"] else {}
+        if any(mp.monomer.name == _n(agent.name) and all(
+                _split(mp.site_conditions.get(s))[0] == _split(v)[0] for s, v in written.items())
+               for mp in _molecules(observable.reaction_pattern)):
+            return True
+    return False
 
 
 def _unformed(emission: M.Emission, observable: pysb.Observable, written: str) -> str:
@@ -932,7 +1057,8 @@ def _stateless_catalysts(rows, emissions, constant: set[str]) -> list[str]:
         for other in rows:
             taken = [a for a in _reactants(other[0]) if _n(a.name) == name]
             given = [a for a, effect in _products(other[0]) if effect > 0 and _n(a.name) == name]
-            if other[2] != e.prefix and taken and given:
+            # A row of its own joint binding makes no state apart from it (:mod:`mechanisms`).
+            if other[2] != e.prefix and other[2] not in e.joint and taken and given:
                 writers.append(other[2])
                 forms |= {agent_text(a.to_json()): a for a in taken + given}
         if not writers:
@@ -953,9 +1079,8 @@ def _stateless_catalysts(rows, emissions, constant: set[str]) -> list[str]:
             named.mods, named.activity = list(active.mods), active.activity
             written = deepcopy(stmt)
             setattr(written, next(k for k, v in vars(stmt).items() if v is enzyme), named)
-            regulators = {k: [a.to_json() for a in v] for k, v in (row[4:5] or [{}])[0].items()}
             try:
-                example = f": `{statement_text({**written.to_json(), **regulators})}`"
+                example = f": `{statement_text(written.to_json())}`"
             except ValueError:
                 example = f": `{agent_text(named.to_json())}`"
         text = (
@@ -973,6 +1098,12 @@ def _stateless_catalysts(rows, emissions, constant: set[str]) -> list[str]:
     return out
 
 
+def _names(amount: float | str) -> set[str]:
+    """The ids a seed's ``amount`` reads."""
+    return {n.getName() for n in _ast_nodes(_parse(amount)) if n.isName()} if isinstance(
+        amount, str) else set()
+
+
 def _input_free_readouts(
     model: pysb.Model, amounts: dict, set_: set[str], targets, seeds
 ) -> list[str]:
@@ -986,9 +1117,7 @@ def _input_free_readouts(
     if not (set_ or targets):
         return []
     declared = {
-        f"{name}_init": {n.getName() for n in _ast_nodes(_parse(amount)) if n.isName()}
-        for name, _, amount in seeds
-        if isinstance(amount, str)
+        f"{name}_init": _names(amount) for name, _, amount in seeds if isinstance(amount, str)
     }
     starts = {
         model.get_species_index(initial.pattern): {

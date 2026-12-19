@@ -17,8 +17,10 @@ network forms them. Each rule keeps its untagged form and gets one variant per d
   catalytic subunit; L's receptor autophosphorylating);
 - a regulator a rate reads by an observable, which no pattern holds, joins the variant's pattern
   and hands ``s`` times the kind its row records (:attr:`mechanisms.Emission.derived`, as
-  :func:`regulation.resign` signed it): ``inhibited_by`` flips it. ``modulated_by`` claims no
-  direction, so its variant exists only where any effect counts (``unsigned``).
+  :func:`regulation.resign` signed it): ``inhibited_by`` flips it. Those are the drivers a chain
+  folded into one rate reads (:attr:`mechanisms.Emission.implied`); an input it takes as a
+  reactant is a catalyst of the rule. ``modulated_by`` claims no direction, so its variant
+  exists only where any effect counts (``unsigned``).
 
 Which tagged species and reactions exist is then what BioNetGen's matching allows, never a
 hand-written reading of the rows. A form is RAISED where a variant driven at ``p`` makes more of
@@ -341,7 +343,8 @@ class _Tagger:
 
         named = re.compile(rf"_({REGULATOR_NAME.pattern})$")
         out: dict[str, list] = {}
-        for e in self.emissions:
+        # A joint binding's rows share its rules, the regulators its last row's.
+        for e in (e for e in self.emissions if not e.joint or e.prefix == e.joint[-1]):
             derived = self.derived.get(e.prefix) or {}
             for name in e.rules:
                 rule = self.src.rules[name]
