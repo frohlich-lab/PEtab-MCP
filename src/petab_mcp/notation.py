@@ -381,6 +381,8 @@ class _Reader:
                 {"agent": self.agent(), "is_bound": c == "!"}
             )
         elif c == "@":
+            if "location" in agent:
+                self.fail("a second location", "an agent is in one location")
             self.pos += 1
             agent["location"] = self.name()
         elif self.text.startswith("mut:", self.pos):
@@ -403,6 +405,8 @@ class _Reader:
             word = m.group(0)
             after = self.pos + m.end()
             if not unmodified and self.text.startswith(":", after):
+                if "activity" in agent:
+                    self.fail("a second activity", "an agent states one activity, on or off")
                 self.pos = after + 1
                 state = self.name()
                 if state not in ("on", "off"):

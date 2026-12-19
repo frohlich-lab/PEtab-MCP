@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import inspect
 import re
+from collections import Counter
 from collections.abc import Callable, Collection
 from copy import deepcopy
 from dataclasses import dataclass
@@ -208,7 +209,24 @@ def problems(statement: Any) -> list[str]:
     for field in ("obj_activity", "activity"):
         if field in given and statement.get(field) is not None:
             out += _activity(statement[field], f"`{field}`")
+    if issubclass(cls, Complex) and not out:
+        out += _bound_to_a_member(statement["members"])
     return out
+
+
+def _bound_to_a_member(members: list[dict]) -> list[str]:
+    """A Complex member written bound to another of its members (``A{!B} binds B``): the rule
+    binds them from free, so the bond written was dropped and the free binding built."""
+    names = [member["name"] for member in members]
+    return [
+        f"`members[{i}]` ({names[i]}) is written bound to {partner}, which it binds in this "
+        f"statement: a Complex forms the bond between its members, so write {names[i]} without "
+        f"`!{partner}`"
+        for i, member in enumerate(members)
+        for condition in member.get("bound_conditions") or []
+        if condition.get("is_bound", True)
+        and (partner := condition["agent"]["name"]) in names[:i] + names[i + 1 :]
+    ]
 
 
 def agent_problems(agent: Any, where: str) -> list[str]:
@@ -248,7 +266,31 @@ def agent_problems(agent: Any, where: str) -> list[str]:
         out += _unknown(activity, _ACTIVITY, f"`{where}.activity`", "it")
         if activity.get("activity_type") is not None:
             out += _activity(activity["activity_type"], f"`{where}.activity.activity_type`")
-    return out
+    return out or _one_per_site(agent, where)
+
+
+def _one_per_site(agent: dict, where: str) -> list[str]:
+    """Two of ``agent``'s conditions on one of its sites, as INDRA names them: a modification's or
+    a mutation's residue and position, a partner's name. INDRA's pattern keeps the last of them and
+    each mechanism read them its own way, and ``A{!B, !B}`` crashed the assembly raw."""
+    from indra.assemblers.pysb.sites import get_mod_site_name
+
+    name = agent["name"]
+    sites = Counter(
+        [get_mod_site_name(ModCondition(m["mod_type"], m.get("residue"), m.get("position")))
+         for m in agent.get("mods") or []]
+        + [f"{m.get('residue_from') or 'mut'}{m.get('position') or ''}"
+           for m in agent.get("mutations") or []]
+    )
+    partners = Counter(c["agent"]["name"] for c in agent.get("bound_conditions") or [])
+    return [
+        f"`{where}` writes {name}'s site {site} {n} times: a site holds one state, so write it once"
+        for site, n in sites.items() if n > 1
+    ] + [
+        f"`{where}` writes {name}'s partner {partner} {n} times: INDRA gives {name} one site per "
+        f"partner name, so it binds one {partner} and is bound to it or not; write it once"
+        for partner, n in partners.items() if n > 1
+    ]
 
 
 def with_defaults(statement: dict) -> dict:

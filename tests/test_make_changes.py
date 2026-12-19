@@ -3153,6 +3153,73 @@ def test_translocates_is_moves():
     assert row["statement"]["to_location"] == "nucleus"
 
 
+# -- spellings and names a build cannot hold ---------------------------------------------------
+def _refusal(mcp, rows, bindings, **args):
+    args = {"justification": "x", "statements": rows, "bindings": bindings, **args}
+    out = _call(mcp, "make_changes", args)
+    assert out["applied"] is False, out
+    return out["error"]
+
+
+def test_an_agent_writes_each_of_its_sites_once(tmp_path):
+    """INDRA gives an agent one site per residue and per partner name. `A{!B, !B}` crashed the
+    assembly raw (PySB's DanglingBondError), `A{!B, ~B}` failed in BioNetGen, `A{mut:V600E,
+    mut:V600K}` was told nothing forms it, and `A{pS1, -pS1}`, `A{kinase:on, kinase:off}` and
+    `A{@nucleus, @cytoplasm}` built one of the two without a word."""
+    mcp = _statements_server(tmp_path)
+    for agent, said in [
+        ("A{!B, !B}", "writes A's partner B 2 times"),
+        ("A{!B, ~B}", "writes A's partner B 2 times"),
+        ("A{pS1, -pS1}", "writes A's site S1 2 times"),
+        ("A{mut:V600E, mut:V600K}", "writes A's site V600 2 times"),
+        ("A{kinase:on, kinase:off}", "a second activity"),
+        ("A{@nucleus, @cytoplasm}", "a second location"),
+    ]:
+        rows = [f"z: {agent} -> A + B + B", "q: A binds B"]
+        assert said in _refusal(mcp, rows, {"z": "mass_action", "q": "indra_default"}), agent
+
+
+def test_a_complex_member_written_bound_to_its_partner_is_refused(tmp_path):
+    """`A{!B} binds B` built the free binding and dropped the `!B`."""
+    mcp = _statements_server(tmp_path)
+    for row, partner in [("q: A{!B} binds B", "B"), ("q: A{!A} binds A", "A")]:
+        said = f"`members[0]` (A) is written bound to {partner}, which it binds"
+        assert said in _refusal(mcp, [row], {"q": "indra_default"})
+
+
+def test_two_rows_binding_one_pair_in_two_forms_are_refused(tmp_path):
+    """INDRA names a dissociation by its agents alone, so the later of `A binds B` and
+    `A binds B{pS1}` built no `A_B_dissociate`, and its `kr` was dropped: which row kept the
+    off-rate depended on their order."""
+    mcp = _statements_server(tmp_path)
+    rows = ["q: A binds B", "z: A binds B{pS1}", "k: K phosphorylates B at S1"]
+    bindings = dict.fromkeys(["q", "z", "k"], "indra_default")
+    for later, first in [("z", "q"), ("q", "z")]:
+        said = f"row '{later}': Complex under 'indra_default' builds ['A_B_dissociate'], which rows"
+        assert f"{said} ['{first}'] build already" in _refusal(mcp, rows, bindings)
+        rows = [rows[1], rows[0], rows[2]]
+
+
+def test_an_amount_is_named_apart_from_what_the_model_and_the_problem_hold(tmp_path):
+    """An amount takes the id of the species it reads. Named as an id the build holds (a row's
+    `z_k`, the compartment, a species, the model), it failed in libSBML raw; as a parameter the
+    problem ships (`sigma_B`) or a name Antimony reserves (`pi`), it applied, and the noise
+    parameter was dropped or the readout read the constant."""
+    mcp = _readout_server(tmp_path)
+    for name, said in [
+        ("z_k", "`z_k` is its parameter"),
+        ("default", "`default` is its compartment"),
+        ("__s1", "`__s1` is its species"),
+        ("statements", "`statements` is its model"),
+        ("inf", "`inf` is a reserved Antimony/SBML name"),
+        ("pi", "`pi` is a reserved Antimony/SBML name"),
+        ("sigma_B", "`sigma_B` is a parameter the problem ships"),
+    ]:
+        error = _refusal(mcp, ["z: A -> X"], {"z": "mass_action"}, amounts={name: {"name": "A"}},
+                         readouts={"readout_B": f"2*{name}"})
+        assert said in error and "name the amount apart" in error, error
+
+
 def test_an_empty_map_names_the_held_inputs_and_binds_nothing_else(tmp_path):
     """With an empty map the server holds an input to its protocol, and the route's paragraph
     says so, without claiming the map binds the observables."""
