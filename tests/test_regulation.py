@@ -2319,6 +2319,16 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
          r"ATP, an input of it, is read nowhere"),
         (("b: S{pT5} -> S{pS1, -pT5} by K", "c: L phosphorylates S{pS1} at T5"), "k", [],
          r"row 'c' needs `S\{pS1\}`, which only row 'b' forms"),
+        # round forty: a way back feeds nothing, so what the row it turns back converts on is
+        # its input still.
+        (("m: Y -> K", "n: K -> Y by E", "p: K phosphorylates S at S2"), "k/(1+subj_1)", [],
+         r"Y, an input of it"),
+        (("m: K{-pS1} -> K{pS1}", "n: PP dephosphorylates K at S1",
+          "p: K{pS1} phosphorylates S at S2"), "k/(1+enz_1)", [], r"K\{-pS1\}, an input of it"),
+        (("b: X binds K", "u: K{!X} -> K{~X} + X{~K}", "p: K{~X} phosphorylates S at S1"), "k", [],
+         r"K\{!X\}, an input of it"),
+        (("a: E binds S", "d: E{!S} -> E{~S} + S{~E}", "p: E{~S} phosphorylates M at S1"), "k",
+         [], r"E\{!S\}, an input of it"),
       ]],
 ])
 def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definitions, error, match):
@@ -3284,6 +3294,17 @@ def test_a_chain_on_a_seeded_molecule_builds(rows, law, seed, implied):
         (("a: E{-pS1} + A -> E{pS1} + P by Z", "x: E{pS1} + P -> E{-pS1} + A",
           "c: E{pS1} + B -> E{-pS1} + Q"), "k*subj_0", [], {"activated_by": ["Z"]}),
       ]],
+    # round forty: a catalyst a step gives back, read after it; a way back with no subject driving
+    # nothing a rate reads; a catalyst given back only in a form the row feeding it takes.
+    *[(*_folded(rows, law), expect) for rows, law, expect in [
+        (("a: E + S -> ES", "d: ES -> E + P", "r: P -> Q"), "k*obj_from_0_0",
+         {"implied": {"activated_by": ["E"]}}),
+        (("a: E binds S", "d: E{!S} -> E{~S} + S{~E}", "p: E{~S} + S{~E} -> P"),
+         "k/(1+obj_from_0_2/K)", {"implied": {}, "ways": {}}),
+        (("k: A + X{-pS1} -> B", "j: B + C -> D + X{pS1}", "x: X{pS1} activates Y",
+          "p: Y phosphorylates M at S1"), "k*obj_from_0_0*obj_from_1_0*obj_from_1_1",
+         {"implied": {"activated_by": ["A", "X", "C"]}}),
+    ]],
     ([(("a: EGFR binds EGF", "z: EGFR{!EGF} binds EGFR{!EGF}"), "fold")],
      [_rate_of("Complex", "k", "k", based_on="assembly")], {}),
 ])
@@ -3341,6 +3362,15 @@ def test_a_degradation_takes_its_partners_and_feeds_nothing():
     rows = ("d: D decreases A", "c: A -> K", "r: K phosphorylates E at S1")
     assert [set(s) for s in influence.signs(over(*rows), ["d", "c", "r"])] == [{-1}, {1}, {1}]
     assert influence.fed(over(*rows), ["d", "c", "r"]) == (set(), set(), {"K"})
+
+
+@pytest.mark.parametrize("last, given", [
+    ("u: P2 -> Z", {(1, 0): {"E"}}), ("u: P1 + P2 -> Z", {(1, 0): {"E"}})])
+def test_a_ping_pong_gives_its_catalyst_back_whichever_product_the_last_row_takes(last, given):
+    """Round forty: halves as far from the last row as each other give back as the farther."""
+    rows = ("a: E + S1 -> EP + P1", "b: EP + S2 -> E + P2", last)
+    over = tuple(stmts_from_json([with_defaults(_row(r)["statement"]) for r in rows]))
+    assert influence.given_back(over, ["a", "b", "u"]) == given
 
 
 _E9, _J10 = "e: E phosphorylates K at S9", "j: J phosphorylates K{pS9} at S10"

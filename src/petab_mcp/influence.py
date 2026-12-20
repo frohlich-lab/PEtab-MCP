@@ -14,7 +14,6 @@ path; a row with paths of both is unsigned."""
 
 from __future__ import annotations
 
-import json
 from copy import deepcopy
 from itertools import count, product
 
@@ -28,7 +27,7 @@ from .errors import MechanismError
 from .overlap import (
     UNSTATED, Action, Token, _split, actions, agree, carry, drives, glue, partners, reaches, tokens,
 )
-from .statements import JOIN
+from .statements import JOIN, rows_key
 
 _known: dict[tuple, tuple] = {}
 
@@ -69,8 +68,7 @@ def given_back(over: tuple[Statement, ...], rows: list[str]) -> dict[tuple[int, 
 
 
 def _signed(over: tuple[Statement, ...], rows: list[str]) -> tuple:
-    key = tuple(json.dumps({k: v for k, v in s.to_json().items() if k not in ("id", "evidence")},
-                           sort_keys=True) for s in over)
+    key = rows_key(over)
     if key not in _known:
         if len(_known) > 256:
             _known.clear()
@@ -80,9 +78,13 @@ def _signed(over: tuple[Statement, ...], rows: list[str]) -> tuple:
 
 def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
     from .constraints import _subject
-    from .mechanisms import BASAL, INDRA_DEFAULT, MASS_ACTION, REGISTRY, _emit, _state_unwritten
+    from .mechanisms import (
+        BASAL, INDRA_DEFAULT, MASS_ACTION, REGISTRY, _compatible, _emit, _roles,
+        _state_unwritten,
+    )
 
     binding = JOIN.join(rows)
+    back = _roles(over)[0]
     over = _chained(tuple(deepcopy(stmt) for stmt in over))  # rows may share an agent
     keys = [_claimed(_state_unwritten(s)) for s in over]
     if twins := next(((rows[keys.index(k)], rows[i]) for i, k in enumerate(keys)
@@ -144,19 +146,24 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
                     found |= walk([x for way in forward[j] for x in carry(t, way)], seen | {j})
         return found
 
+    def start(i: int) -> frozenset[int]:  # a way back walks into no row it turns back but the last
+        return frozenset({i, *back.get(i, ())} - {end})
+
     rows_found = tuple(frozenset({1}) if i == end else direct[i] | frozenset(
-        walk([t for w in forward[i] for t in tokens(w)], frozenset({i})))
+        walk([t for w in forward[i] for t in tokens(w)], start(i)))
         for i in range(len(over)))
     # A binding's members each by the ways binding it: Y of `X binds K binds Y` drives what takes
     # K free of X no way.
     members = {(i, member.name): direct[i] | frozenset(walk([
         t for w in forward[i] if any(w.makes[c][m][0] == _n(member.name) and new[1] is not None
                                      for (c, m, _), (_, new) in w.changes.items())
-        for t in tokens(w)], frozenset({i})))
+        for t in tokens(w)], start(i)))
         for i, stmt in enumerate(over[:-1]) if isinstance(stmt, Complex) for member in stmt.members}
-    feeds = {(j, k): frozenset(name for v, w in product(forward[j], forward[k])
-                               for t in tokens(v) if t.sign > 0 for name in reaches(t, w) or {
-        t.complex[p][0] for p, _ in t.marks if walk(carry(t, w), frozenset({j, k}))})
+    # A way back feeds no row it turns back (:func:`mechanisms._roles`).
+    feeds = {(j, k): frozenset() if k in back.get(j, ()) else frozenset(
+        name for v, w in product(forward[j], forward[k]) for t in tokens(v) if t.sign > 0
+        for name in reaches(t, w) or {
+            t.complex[p][0] for p, _ in t.marks if walk(carry(t, w), frozenset({j, k}))})
              for j in range(end) for k in range(len(over)) if j != k}
 
     def sources(but: int) -> set[int]:
@@ -179,19 +186,22 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
         near |= grew
 
     def carried(j: int, k: int) -> set[str]:
-        """What row ``j`` gives back to row ``k`` feeding it, a catalyst of theirs (:func:`fed`)."""
-        if k == end or not feeds[(k, j)] or near.get(k, end + 1) <= near.get(j, end + 1):
+        """What row ``j`` gives back to row ``k`` feeding it, a catalyst of theirs (:func:`fed`),
+        in a form ``k`` takes; ``k`` farther from the last row, or as far and written first."""
+        far = (near.get(k, end + 1), -k) > (near.get(j, end + 1), -j)
+        if k == end or not feeds[(k, j)] or not far:
             return set()
         if len(sides[k][0]) < 2 or sum(e > 0 for _, e in sides[j][1]) < 2:
             return set()
-        return {_n(x.name) for x, e in sides[j][1] if e > 0} & {_n(t.name) for t in sides[k][0]}
+        return {_n(x.name) for x, e in sides[j][1] if e > 0 and any(
+            _compatible(x, t, set()) for t in sides[k][0] if t.name == x.name)}
 
     given = {(j, k): names for j in range(len(over)) for k in range(end) if j != k
              if (names := carried(j, k))}
     fed = tuple(frozenset().union(*(feeds[(j, k)] - given.get((j, k), set())
                                     for j in sources(k))) for k in range(len(over)))
     made = tuple(direct[i] | frozenset(walk([t for w in forward[i] for t in tokens(w) if t.sign > 0],
-                                            frozenset({i}))) for i in range(len(over)))
+                                            start(i))) for i in range(len(over)))
     return rows_found, members, fed, made, given
 
 

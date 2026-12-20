@@ -1200,10 +1200,11 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
         # Each folded row's subject, as the chain reads it, and a binding's members but what it
         # acts on (S of `S binds S` too, its only cause), by every row it drives; a binding on
         # the way through by its own sign, as the reaction takes them (K and S of `K binds S`,
-        # `K{!S} -> K{~S} + S{pS1, ~K}`).
+        # `K{!S} -> K{~S} + S{pS1, ~K}`); not a way back's with no subject, left to the constant.
         causes: dict[tuple, tuple[list[str], object, set[int]]] = {}
         for j, p in enumerate(key[:-1]):
-            c = _subject(read[j])
+            if (c := _subject(read[j])) is None and j in back:
+                continue
             for x, found in [(c, signs[j])] if c is not None else [
                     (m, signs[j] if j in on else _input_signs(over, list(key), j, m, signs))
                     for m in over[j].members if not _target(over, j, m)

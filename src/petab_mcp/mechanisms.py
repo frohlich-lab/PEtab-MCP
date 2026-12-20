@@ -102,6 +102,7 @@ from .statements import (
     PopulationTransition,
     name_key,
     named_agents,
+    rows_key,
 )
 from .statements import roles as statement_roles
 
@@ -2610,7 +2611,20 @@ def _as_model_starts(a: Agent, starts: dict[str, str]) -> bool:
                for k, v in _states(a).items())
 
 
+_known_roles: dict[tuple, tuple] = {}
+
+
 def _roles(over: tuple[Statement, ...]) -> tuple[dict[int, set[int]], set[int]]:
+    """:func:`_found_roles`, found once per chain."""
+    if (key := rows_key(over)) not in _known_roles:
+        if len(_known_roles) > 256:
+            _known_roles.clear()
+        _known_roles[key] = _found_roles(over)
+    back, driving = _known_roles[key]
+    return {i: set(k) for i, k in back.items()}, set(driving)
+
+
+def _found_roles(over: tuple[Statement, ...]) -> tuple[dict[int, set[int]], set[int]]:
     """The rows of a chain ``over`` turning another back, and those but the last driving another
     row on (:func:`_links`: RAF's phosphorylation of MEK before MEK's of ERK; `D binds RAF` before
     `RAF{~D}` acts), read as driving it (control rows left off what they turn, :func:`_as_read`).
@@ -2673,7 +2687,7 @@ def _roles(over: tuple[Statement, ...]) -> tuple[dict[int, set[int]], set[int]]:
         return any(x in t for t, _ in each.get(j, ())) or reads(j, x)
 
     for i, k in ((i, k) for i in sorted(set(route) - on) for k in route if k != i and each[i]):
-        if all(any(m == t2 and not Counter(t) - Counter(m2) for t2, m2 in each[k])
+        if all(t and any(m == t2 and not Counter(t) - Counter(m2) for t2, m2 in each[k])
                for t, m in each[i]) and not any(used(j, x) for j in range(end + 1)
                                                 if j not in (i, k) for _, m in each[i] for x in m):
             out.setdefault(i, set()).add(k)
@@ -3176,7 +3190,10 @@ def _folded_forms(over: tuple[Statement, ...], out: tuple[Statement, ...], rows:
         for a in made:
             before = next((x for x in taken if x.name == a.name), None)
             if before is None:
-                forms.append({"agent": a.to_json(), "any": True, "fed": True})
+                # A catalyst a step gives back goes round (``kept``), but a molecule it joins
+                # others into (ES of `E + S -> ES`).
+                if not (i in steps and a.name in kept and len(taken) <= len(made)):
+                    forms.append({"agent": a.to_json(), "any": True, "fed": True})
             elif isinstance(over[i], Complex):  # read as driving, its bond is made in no state
                 forms.append({"agent": (started(a) if i in steps else a).to_json(),
                               "any": False})

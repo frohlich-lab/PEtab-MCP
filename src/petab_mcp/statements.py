@@ -39,6 +39,7 @@ where it never falls, modulated where neither can be shown.
 from __future__ import annotations
 
 import inspect
+import json
 import re
 from collections import Counter
 from collections.abc import Callable, Collection
@@ -300,6 +301,12 @@ def with_defaults(statement: dict) -> dict:
         if statement.get("obj_activity") is None:
             return {**statement, "obj_activity": "activity"}
     return statement
+
+
+def rows_key(over: tuple[Statement, ...]) -> tuple[str, ...]:
+    """``over``'s statements as their JSON but ids and evidence: one chain however built."""
+    return tuple(json.dumps({k: v for k, v in s.to_json().items() if k not in ("id", "evidence")},
+                            sort_keys=True) for s in over)
 
 
 def bound_by(row: dict) -> str:
