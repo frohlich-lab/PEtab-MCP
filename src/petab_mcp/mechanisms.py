@@ -1015,6 +1015,7 @@ def written(
                     _form(x) == _form(a) for x, e in composed.makes if e > 0)}
             _fold(rule, folded)
         from .constraints import _subject
+        from .influence import given_back
         from .statements import taken_and_made
 
         rows = prefix.split(JOIN)
@@ -1048,8 +1049,9 @@ def written(
             return (f"read it by its role (`{r}`), or bind the row apart" if (r := role(x)) else
                     "no role holds it: bind the row apart")
 
+        given = given_back(written_rows, rows)
         _refuse_fed_back(prefix, [(i, x) for i, s_ in enumerate(chain[:-1]) for x in (
-            _subject(s_), *([] if i in back else _feeding(s_, chain))) if x is not None],
+            _subject(s_), *([] if i in back else _feeding(i, chain, given))) if x is not None],
             takes, makes, own, chain[-1])
         # An input the reaction takes leaves a trace where its read moves the rate (its sign is
         # read on the reactions, :func:`regulation.read_coefficients`).
@@ -1487,23 +1489,6 @@ def _links(a: Statement, b: Statement, starts: dict | None = None) -> set[str]:
     return out
 
 
-def _undoes(a: Statement, b: Statement) -> bool:
-    """Whether step ``a`` puts back what ``b`` changes (a phosphatase after its kinase), making
-    nothing else ``b`` asks for (``S{pT5} -> S{pS1}`` before ``S{pS1}`` is phosphorylated at T5):
-    it acts beside ``b``, its way back."""
-    from .statements import taken_and_made
-
-    taken, given = taken_and_made(a)
-    made = [x for x, e in given if e > 0] + (list(a.members) if isinstance(a, Complex) else [])
-    return not isinstance(a, _CONTROL) and any(
-        x.name == u.name and all(_facets(v).get(k) == _facets(x).get(k) for k in keys)
-        and not any(_facets(u).get(k) == _facets(y).get(k) for k in _changed(x, y) - keys)
-        for x, y in ((x, y) for y in made for x in taken if x.name == y.name)
-        for u, v in ((u, v) for v, e in taken_and_made(b)[1] if e > 0
-                     for u in taken_and_made(b)[0] if u.name == v.name)
-        if (keys := _changed(x, y) & _changed(u, v)))
-
-
 def _far(links: dict, end: int) -> list[int]:
     """How far each row of a chain is from its last row, ``end``, over its ``links``
     (:func:`_links`), whatever order they are written in: 1 for a row driving the last, 2 for one
@@ -1763,7 +1748,7 @@ def _inputs(written: tuple[Statement, ...], read: tuple[Statement, ...], folded:
     ANG1 by REN`, `ANG1 -> ANG2`). A catalyst rows give back alike, as a row feeding them took it,
     is a source too (E of ``E + S -> ES``, ``ES -> E + P``, which ``E inhibits K`` names)."""
     from .constraints import _subject
-    from .influence import fed
+    from .influence import fed, given_back
     from .statements import taken_and_made
 
     def states(x: Agent) -> set:
@@ -1779,33 +1764,18 @@ def _inputs(written: tuple[Statement, ...], read: tuple[Statement, ...], folded:
     made = [(i, x, next((t for t in takes if t.name == x.name), None))
             for i, s in enumerate(written[:-1]) for takes, makes in [taken_and_made(s)]
             for m, e in makes if e > 0 for x in [m, *bound(m, takes)]]
-
-    def feeding(i: int) -> set[int]:
-        """The rows feeding row ``i`` what it takes, and those feeding them."""
-        out, todo = set(), [i]
-        while todo:
-            taken = {t.name for t in taken_and_made(written[todo.pop()])[0]}
-            new = {h for h, x, _ in made if x.name in taken} - out - {i}
-            out |= new
-            todo += new
-        return out
-
+    given = given_back(written, rows)
 
     def makers(a: Agent, j: int) -> set[int]:
         """The rows but ``j`` and ways back making ``a`` in a state it is named in, but a catalyst
-        of theirs: one they give back as a row feeding them took it, beside another molecule (E of
-        `E + S -> ES`, `ES -> E + P`; not ES, nor PIP3 of `PIP2 -> PIP3`, `PIP3 -> PIP2`); a way
-        back (``back``, :func:`_roles`) makes what it puts back no intermediate (S of PP's `SP
-        -> S` beside K's `S -> SP` before `SP -> R`)."""
-        def beside(s: Statement) -> int:
-            return len(taken_and_made(s)[0])
-
+        they give back (:func:`influence.given_back`: E of `E + S -> ES`, `ES -> E + P`; not ES,
+        nor PIP3 of `PIP2 -> PIP3`, `PIP3 -> PIP2`); a way back (``back``, :func:`_roles`) makes
+        what it puts back no intermediate (S of PP's `SP -> S` beside K's `S -> SP` before `SP ->
+        R`)."""
         return {i for i, x, t in made if i != j and i not in back and x.name == a.name
                 and _compatible(x, a, set())
                 and (t is None or states(a) & states(x) - states(t))
-                and not (all(u.name != x.name for u in taken_and_made(written[i])[0]) and any(
-                    u.name == x.name and not _changed(u, x) and beside(written[h]) > 1
-                    for h in feeding(i) for u in taken_and_made(written[h])[0]))}
+                and not any(g == i and _n(x.name) in v for (g, _), v in given.items())}
 
     def causes(stmt: Statement) -> list[Agent] | None:
         """What ``stmt`` names as a cause: its subject, or a binding's members."""
@@ -2266,20 +2236,22 @@ def _refuse_two_roles(key: str, over, read, rows: list[str], folded) -> None:
         )
 
 
-def _feeding(stmt: Statement, over: tuple[Statement, ...]) -> list[Agent]:
-    """What row ``stmt`` of a chain ``over`` takes, without the states it puts back for another
-    row (:func:`_without_made`): a phosphatase beside its kinase, an inhibitor beside an
-    activator, acts on the substrate, not on the product as the other row makes it."""
+def _feeding(i: int, over: tuple[Statement, ...], given: dict) -> list[Agent]:
+    """What row ``i`` of a chain ``over`` takes but the catalysts given back to it (``given``,
+    :func:`influence.given_back`), a control row without the states it turns back for another
+    (:func:`_without_made`): an inhibitor beside an activator acts on the substrate, not on the
+    product as the other row makes it."""
     from .statements import taken_and_made
 
-    back = [o for o in over if o is not stmt and _puts_back(stmt, o)]
-    return [_without_made(x, back) for x in taken_and_made(stmt)[0]]
+    back = [o for o in over if o is not over[i] and _puts_back(over[i], o)]
+    return [_without_made(x, back) for x in taken_and_made(over[i])[0]
+            if not any(k == i and _n(x.name) in v for (_, k), v in given.items())]
 
 
 def _puts_back(stmt: Statement, o: Statement) -> bool:
-    """Whether ``stmt`` turns back what ``o`` changes: a step undoing it (:func:`_undoes`), or a
-    control row turning a state ``o`` turns to another value (an inhibitor beside an activator)."""
-    return _undoes(stmt, o) or isinstance(stmt, _CONTROL) and any(
+    """Whether control row ``stmt`` turns a state ``o`` turns to another value (an inhibitor
+    beside an activator)."""
+    return isinstance(stmt, _CONTROL) and any(
         k in (t := _turns(o).get(n, {})) and t[k] != v
         for n, ks in _turns(stmt).items() for k, v in ks.items())
 

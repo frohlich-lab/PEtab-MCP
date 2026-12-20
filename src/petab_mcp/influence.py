@@ -62,6 +62,12 @@ def fed(over: tuple[Statement, ...], rows: list[str]) -> tuple[frozenset[str], .
     return _signed(over, rows)[2]
 
 
+def given_back(over: tuple[Statement, ...], rows: list[str]) -> dict[tuple[int, int], set[str]]:
+    """The catalysts a row of ``over`` gives back to a row feeding it, by ``(giver, taker)``
+    positions: taken and given back each beside another molecule (:func:`fed`)."""
+    return _signed(over, rows)[4]
+
+
 def _signed(over: tuple[Statement, ...], rows: list[str]) -> tuple:
     key = tuple(json.dumps({k: v for k, v in s.to_json().items() if k not in ("id", "evidence")},
                            sort_keys=True) for s in over)
@@ -180,11 +186,13 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
             return set()
         return {_n(x.name) for x, e in sides[j][1] if e > 0} & {_n(t.name) for t in sides[k][0]}
 
-    fed = tuple(frozenset().union(*(feeds[(j, k)] - carried(j, k) for j in sources(k)))
-                for k in range(len(over)))
+    given = {(j, k): names for j in range(len(over)) for k in range(end) if j != k
+             if (names := carried(j, k))}
+    fed = tuple(frozenset().union(*(feeds[(j, k)] - given.get((j, k), set())
+                                    for j in sources(k))) for k in range(len(over)))
     made = tuple(direct[i] | frozenset(walk([t for w in forward[i] for t in tokens(w) if t.sign > 0],
                                             frozenset({i}))) for i in range(len(over)))
-    return rows_found, members, fed, made
+    return rows_found, members, fed, made, given
 
 
 def _claimed(stmt: Statement) -> tuple:
