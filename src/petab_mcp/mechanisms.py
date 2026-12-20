@@ -1475,8 +1475,6 @@ def _links(a: Statement, b: Statement, starts: dict | None = None) -> set[str]:
     taken, given = taken_and_made(a)
     made = [x for x, e in given if e > 0] + (list(a.members) if isinstance(a, Complex) else [])
     turned = {k for x in taken for y in made for k in _changed(x, y)}
-    if _undoes(a, b):
-        return out
     # A control row turns one state, so the row it drives may write the other; a step feeds a row
     # only with what it makes as made (two kinases of one site act side by side).
     new = {x.name for x in made} - {x.name for x in taken}

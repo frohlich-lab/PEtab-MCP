@@ -273,12 +273,12 @@ def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
     molecule it makes new (``X increases M``), nor a row turning the molecule itself but the last.
     A molecule made new that control rows only turn off is made active (``XIAP inhibits CASP3``)."""
     from .constraints import _subject
-    from .mechanisms import _CONTROL, _facets, _far, _links, _start_locations, _turns
+    from .mechanisms import _CONTROL, _facets, _far, _links, _roles, _start_locations, _turns
     from .statements import taken_and_made
 
-    end, starts = len(over) - 1, _start_locations(over)
-    links = {(i, j): _links(over[i], over[j], starts) for i in range(end) for j in range(end + 1)
-             if i != j}
+    end, starts, back = len(over) - 1, _start_locations(over), _roles(over)[0]
+    links = {(i, j): set() if i in back else _links(over[i], over[j], starts)
+             for i in range(end) for j in range(end + 1) if i != j}
     far = _far(links, end)
     turns = [_turns(s) for s in over]
     made = [[(m.name, _facets(m)) for m, e in given if e > 0 and (
