@@ -878,7 +878,7 @@ def _refuse_chains(model: pysb.Model, emissions: list[M.Emission]) -> None:
 
 
 def _folded_away(model: pysb.Model, emission: M.Emission, observable: pysb.Observable,
-                 whole: bool = False) -> bool:
+                 whole: bool) -> bool:
     """Whether ``observable`` reads a form ``emission``'s binding folds away
     (:attr:`mechanisms.Emission.folded_forms`): a molecule folded away in every form, or, but
     ``whole``, in the states a step turns it to (MEK{pS218} of RAF -> MEK -> ERK)."""

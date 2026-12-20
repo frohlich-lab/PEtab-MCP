@@ -48,7 +48,8 @@ Principles to hold onto when extending this package.
   (from the one the model starts a molecule in, where no row makes it new) are a stoichiometric
   matrix, and every elementary flux vector through the last row gives the one net reaction they
   compose into, per turn of it, scaled to whole molecules, what goes round left out to drive it (E
-  of `E + S -> ES`, `ES -> E + P`), each molecule in every state the rows write it in. What the
+  of `E + S -> ES`, `ES -> E + P`), each molecule in every state the rows write it in but one the
+  forms it stands for differ in (S of `S -> P by K` beside `S{pS5} -> P by J`). What the
   last row makes is its own (a row taking it after is downstream); a complex is used up whole, a
   partner its row names let go (`A binds B`, `A{!B} -> X + B` compose into `A -> X`). A step turns
   with the reaction, so drives it up. Every other row drives that reaction, an input: a row that
@@ -56,7 +57,10 @@ Principles to hold onto when extending this package.
   acts on the reaction's enzyme or on what the reaction takes (activated as its activators write
   it: `X activates K{pS5}` leaves `K{pS5}`); a way back of a step (a phosphatase beside its
   kinase; both, cycling what the last row takes, before `S{-pS1} is degraded`; with no subject,
-  RAS turning itself off, left to the constant); a drain or a competitor of what a step takes. "RAF
+  RAS turning itself off, left to the constant); a drain or a competitor of what a step takes; a
+  source of what goes round, as of the catalyst `by K` names (`X increases K` beside `K + S -> KS`,
+  `KS -> K + P`); a row turning only on a detour, a way through making what one with fewer of its
+  rows makes (K's phosphorylation of S, undone before J's). "RAF
   phosphorylates MEK" and "MEK phosphorylates ERK" coarse-grain into ERK's phosphorylation, MEK
   folded away, read in the rate or not at all, RAF in the rate or a reactant; "A becomes B" and "B
   becomes C" into A becoming C; two phosphorylations of one molecule into one step; ALDO's `F16BP ->

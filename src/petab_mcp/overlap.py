@@ -149,14 +149,23 @@ class Action:
     sets: frozenset[tuple[str, str, str]]
     holds: frozenset[tuple[str, str, str]]
 
-    def undoes(self, other: Action) -> bool:
+    def undoes(self, other: Action, beside: bool = False) -> bool:
         """Whether this way puts back all ``other`` changes, as it found it, and only that (a
         dissociation; not ``ES -> E + S{pS1}`` after ``E + S -> ES``, nor `B -> A` after `A + A ->
-        B`)."""
-        return self.sets == other.holds and self.turns == frozenset(
-            (t[0], -t[1]) if len(t) == 2 else (*t[:2], t[3], t[2]) for t in other.turns) and all(
-            Counter(a.takes[c][m][0] for c, m in a.gone) == Counter(
-                b.makes[c][m][0] for c, m in b.new) for a, b in ((self, other), (other, self)))
+        B`), or, ``beside``, making more beside (PI3K's `PIP2 -> PIP3 + H` after PTEN's `PIP3 ->
+        PIP2`)."""
+        def gone(a: Action) -> Counter:
+            return Counter(a.takes[c][m][0] for c, m in a.gone)
+
+        def new(a: Action) -> Counter:
+            return Counter(a.makes[c][m][0] for c, m in a.new)
+
+        back = frozenset((t[0], -t[1]) if len(t) == 2 else (*t[:2], t[3], t[2])
+                         for t in other.turns)
+        more = self.turns - back
+        return self.sets == other.holds and back <= self.turns and gone(self) == new(other) and (
+            all(len(t) == 2 and t[1] > 0 for t in more) and gone(other) <= new(self) if beside
+            else not more and gone(other) == new(self))
 
 
 def actions(rule: pysb.Rule) -> list[Action]:
@@ -291,6 +300,10 @@ def reaches(t: Token, way: Action) -> set[str]:
             if p in t.whole or any(at == p and s in way.takes[d][q][2] for at, s in t.marks)}
 
 
+def _changed_names(way: Action) -> set[str]:
+    return {way.takes[c][m][0] for c, m, _ in way.changed}
+
+
 def _reads(t: Token, way: Action, d: int, pairs: dict[int, int], last: bool = True
            ) -> dict[int, dict | None]:
     taken = way.takes[d]
@@ -298,14 +311,14 @@ def _reads(t: Token, way: Action, d: int, pairs: dict[int, int], last: bool = Tr
     read = {q: {s: mark for (at, s), mark in t.marks.items() if at == p and s in taken[q][2]
                 and not agree(mark, taken[q][2][s]) and not (
                     (d, q, s) in way.changed and agree(way.changed[(d, q, s)][1], mark)
-                    and (last or all(k[:2] == (d, q) for k in way.changed)))}
+                    and (last or t.sign < 0 or not _changed_names(way) - _changed_names(t.origin)))}
             for p, q in pairs.items()}
     out = {q: None if (was := t.supplied.get(p, {})) is None else {
         s: state for s, (state, _) in [*t.complex[p][2].items(), *(
             (s, mark) for (at, s), mark in t.marks.items() if at == p)] if state} | was
         for p, q in pairs.items() if read[q]}
     return out | {q: None for p, q in pairs.items() if p in t.whole and not (
-        (d, q) in way.gone and (way.undoes(t.origin) if t.sign > 0 else mine & theirs or not (
+        (d, q) in way.gone and (way.undoes(t.origin, True) if t.sign > 0 else mine & theirs or not (
             mine | theirs | way.changed.keys() | t.origin.changed.keys())))}
 
 
