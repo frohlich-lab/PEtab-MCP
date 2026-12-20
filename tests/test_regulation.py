@@ -2312,7 +2312,7 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
          r"row 'a' folds .* A, an input of it, is read nowhere"),
         (("a: HK{-pH1} + ATP -> HK{pH1} + ADP", "b: HK{pH1} + RR{-pD1} -> HK{-pH1} + RR{pD1}",
           "p: RR{pD1} phosphorylates S at S1"), "k", [],
-         r"RR\{-pD1\}, an input of it, is read nowhere"),
+         r"ATP, an input of it, is read nowhere"),
         (("b: S{pT5} -> S{pS1, -pT5} by K", "c: L phosphorylates S{pS1} at T5"), "k", [],
          r"row 'c' needs `S\{pS1\}`, which only row 'b' forms"),
       ]],
@@ -3276,6 +3276,9 @@ def test_a_chain_on_a_seeded_molecule_builds(rows, law, seed, implied):
         # A bond the last row leaves unwritten, so taking the form its way back makes.
         (("q: B -> A{!X} by P", "p: A -> B by K"), "k/(1+subj_0)", [],
          {"modulated_by": ["P"]}),
+        # A catalyst's way back with no subject, beside its step, left to the constant.
+        (("a: E{-pS1} + A -> E{pS1} + P by Z", "x: E{pS1} + P -> E{-pS1} + A",
+          "c: E{pS1} + B -> E{-pS1} + Q"), "k*subj_0", [], {"activated_by": ["Z"]}),
       ]],
     ([(("a: EGFR binds EGF", "z: EGFR{!EGF} binds EGFR{!EGF}"), "fold")],
      [_rate_of("Complex", "k", "k", based_on="assembly")], {}),

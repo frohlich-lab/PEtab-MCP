@@ -1591,7 +1591,7 @@ def refuse_reversed_chains(record: dict) -> None:
     from indra.statements import Agent, stmts_from_json
 
     from . import regulation
-    from .mechanisms import _agent_said, _as_read, _role_of
+    from .mechanisms import _agent_said, _read, _role_of, _roles
     from .schemes import _agents
     from .statements import REGULATORS, with_defaults
 
@@ -1601,7 +1601,7 @@ def refuse_reversed_chains(record: dict) -> None:
     def role(emission: dict, agent: Agent) -> str:
         """The role the joint rate reads ``agent`` by, as its rows or the chain write it."""
         over = stmts_from_json([with_defaults(statements[p]) for p in emission["joint"]])
-        read = tuple(_as_read(s, tuple(over[:-1])) for s in over)
+        read = _read(over, _roles(over)[0])
         return _role_of([*_agents(read).items(), *_agents(tuple(over)).items()], agent) or (
             _agent_said(agent))
 

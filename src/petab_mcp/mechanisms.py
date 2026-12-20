@@ -1506,14 +1506,6 @@ def _undoes(a: Statement, b: Statement) -> bool:
         if (keys := _changed(x, y) & _changed(u, v)))
 
 
-def _restores(stmt: Statement, starts: dict[str, str]) -> bool:
-    """Whether ``stmt`` only turns a molecule back to the states it starts in (``starts``,
-    :func:`_start_locations`)."""
-    turned = [(n, k, v) for n, ks in _turns(stmt).items() for k, v in ks.items()]
-    return bool(turned) and all(v == starts.get(n) if k == ("location",) else not v
-                                for n, k, v in turned)
-
-
 def _far(links: dict, end: int) -> list[int]:
     """How far each row of a chain is from its last row, ``end``, over its ``links``
     (:func:`_links`), whatever order they are written in: 1 for a row driving the last, 2 for one
@@ -1612,8 +1604,8 @@ def _coarse_grained(
     _refuse_twin(over, rows)
     _refuse_half_written(over, rows)
     _refuse_placed_apart(over, rows, model)
-    aside, driving = _roles(over)
-    signs = signs_of(over, rows)
+    back, driving = _roles(over)
+    aside, signs = set(back), signs_of(over, rows)
     if reaction is None:
         route, composed, kept = _reading(over, rows, aside)
     else:
@@ -1653,7 +1645,7 @@ def _coarse_grained(
             "them apart"
         )
     signs = tuple(frozenset({1}) if i in steps else s for i, s in enumerate(signs))
-    out = tuple(_as_read(stmt, over[:-1]) for stmt in over)
+    out = _read(over, back)
     composed = composed if steps else None
     forms = _folded_forms(over, out, rows, model, driving, steps, aside, composed, kept)
 
@@ -1909,8 +1901,9 @@ def _standing(over: tuple[Statement, ...], rows: list[str]) -> set[str]:
 
     if (own := _subject(over[-1])) is None:
         return set()
-    found = [c for _, c in _inputs(over, tuple(_as_read(s, over[:-1]) for s in over),
-                                   {len(over) - 1}, rows, _roles(over)[0]) if c is not None]
+    back = _roles(over)[0]
+    found = [c for _, c in _inputs(over, _read(over, back), {len(over) - 1}, rows, set(back))
+             if c is not None]
     return {c.name for c in found if _form(c) != _form(own)}
 
 
@@ -2647,7 +2640,7 @@ def _as_model_starts(a: Agent, starts: dict[str, str]) -> bool:
                for k, v in _states(a).items())
 
 
-def _roles(over: tuple[Statement, ...]) -> tuple[set[int], set[int]]:
+def _roles(over: tuple[Statement, ...]) -> tuple[dict[int, set[int]], set[int]]:
     """The rows of a chain ``over`` turning another back, and those but the last driving another
     row on (:func:`_links`: RAF's phosphorylation of MEK before MEK's of ERK; `D binds RAF` before
     `RAF{~D}` acts), read as driving it (control rows left off what they turn, :func:`_as_read`).
@@ -2668,7 +2661,7 @@ def _roles(over: tuple[Statement, ...]) -> tuple[set[int], set[int]]:
     route = [*(i for i in range(end) if i not in controls), end]
     driving = {i for i in route[:-1] if any(
         _links(read[i], read[j], starts) for j in range(end + 1) if j != i)}
-    out: set[int] = set()
+    out: dict[int, set[int]] = {}
     if (found := _ways_through(read, [*sorted(on - {end}), end])) is not None:
         cols = {i: {(r[1], r[2]) for r in found[0] if r[0] == i} for i in on}
         def spelt(i: int, k: int) -> bool:  # what ``k`` makes new, ``i`` takes as written
@@ -2697,7 +2690,7 @@ def _roles(over: tuple[Statement, ...]) -> tuple[set[int], set[int]]:
                         through |= {r[0] for n, r in zip(w, reactions) if n}
                 if i in through:
                     continue
-            out.add(i)
+            out[i] = set(partners)
     if (got := _expanded(read, route)) is None:
         return out, driving
     reactions, agents = got
@@ -2709,10 +2702,11 @@ def _roles(over: tuple[Statement, ...]) -> tuple[set[int], set[int]]:
     def used(j: int, x: tuple) -> bool:
         return any(x in t for t, _ in each.get(j, ())) or reads(j, x)
 
-    out |= {i for i in set(route) - on for k in route if k != i and each[i] and all(
-        any(m == t2 and not Counter(t) - Counter(m2) for t2, m2 in each[k]) for t, m in each[i])
-        and not any(used(j, x) for j in range(end + 1) if j not in (i, k)
-                    for _, m in each[i] for x in m)}
+    for i, k in ((i, k) for i in sorted(set(route) - on) for k in route if k != i and each[i]):
+        if all(any(m == t2 and not Counter(t) - Counter(m2) for t2, m2 in each[k])
+               for t, m in each[i]) and not any(used(j, x) for j in range(end + 1)
+                                                if j not in (i, k) for _, m in each[i] for x in m):
+            out.setdefault(i, set()).add(k)
     return out, driving
 
 
@@ -3567,6 +3561,14 @@ def _enter(rule: pysb.Rule, entering) -> None:
     rule.rule_expression = RuleExpression(lhs, rhs, False)
 
 
+def _read(over: tuple[Statement, ...], back: dict[int, set[int]]) -> tuple[Statement, ...]:
+    """Each row of a chain ``over`` as it reads it (:func:`_as_read`) through the rows but the last:
+    not through a way back (``back``, :func:`_roles`), nor a way back through what it turns
+    back."""
+    return tuple(_as_read(s, [o for j, o in enumerate(over[:-1]) if j not in back
+                              and j not in back.get(i, ())]) for i, s in enumerate(over))
+
+
 def _as_read(stmt: Statement, made) -> Statement:
     """``stmt`` as a chain reads it: without each state another statement of ``made`` makes on its
     agents (:func:`_without_made`), but one ``stmt`` turns too (an input of it, :func:`_links`) or
@@ -3575,9 +3577,7 @@ def _as_read(stmt: Statement, made) -> Statement:
     in the states it writes."""
     from .statements import taken_and_made
 
-    # Nor one putting back what ``stmt`` makes, beside it (a kinase beside `A{pS1} becomes A`).
-    made = [m for m in made if m is not stmt and "input" not in _links(m, stmt)
-            and not _undoes(m, stmt)]
+    made = [m for m in made if m is not stmt and "input" not in _links(m, stmt)]
     taken = {a.name for a in taken_and_made(stmt)[0]}
     new = {a.name for a, e in taken_and_made(stmt)[1] if e > 0} - taken
 
@@ -3608,13 +3608,11 @@ def _without_made(agent: Agent, made: tuple[Statement, ...]) -> Agent:
     conversion) or makes it new in, a bond to a partner it binds; an activity a control row turns
     either way, its input. The form the rows making it so take it in, as read, as far as they agree, is
     kept: `M{pS1}` that only `K phosphorylates M{mut:V600E}` makes is `M{mut:V600E}`, the active K
-    of `X activates K{pS5}` is `K{pS5}`. A statement putting back to its start what another makes
-    (:func:`_restores`) makes nothing."""
+    of `X activates K{pS5}` is `K{pS5}`."""
     from .statements import taken_and_made
 
     froms, stripped = [], set()
-    starts = _start_locations(tuple(made))
-    for stmt in (s for s in made if not (_restores(s, starts) and any(_undoes(s, o) for o in made))):
+    for stmt in made:
         has = _facets(agent)
         strip = {k for k, v in (_turns(stmt) | _made_states(stmt)).get(agent.name, {}).items()
                  if k in has and (has[k] == v or isinstance(stmt, _CONTROL))}
@@ -3622,9 +3620,8 @@ def _without_made(agent: Agent, made: tuple[Statement, ...]) -> Agent:
             if ("activity", getattr(agent.activity, "activity_type", None)) in strip and (
                     agent.activity.is_active) and _turn(stmt)[2] is True:
                 froms.append(_object(stmt))
-        elif strip:  # as read in turn, not through its way back: `M{pS5, @nucleus}` a
-            # phosphorylation and a move make
-            froms += [_without_made(t, [m for m in made if m is not stmt and not _undoes(m, stmt)])
+        elif strip:  # as read in turn: `M{pS5, @nucleus}` a phosphorylation and a move make
+            froms += [_without_made(t, [m for m in made if m is not stmt])
                       for t in taken_and_made(stmt)[0] if t.name == agent.name]
         stripped |= strip
         agent = _with_facets(agent, Agent(agent.name), strip)

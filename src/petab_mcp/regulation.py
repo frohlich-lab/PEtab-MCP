@@ -1172,7 +1172,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
     from .constraints import _subject
     from .influence import signs as signs_of
     from .mechanisms import (
-        _agent_said, _as_read, _fits, _form, _input_signs, _inputs, _roles, _target,
+        _agent_said, _fits, _form, _input_signs, _inputs, _read, _roles, _target,
     )
     from .statements import taken_and_made
 
@@ -1185,6 +1185,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
         over = tuple(stmts[p] for p in key)
         own = _model_of(model, emission, models)
         back, _ = _roles(over)
+        read = _read(over, back)
         signs = signs_of(over, list(key))
         on = {key.index(p) for p in emission.steps}
         signs = tuple(frozenset({1}) if j in on else s for j, s in enumerate(signs))
@@ -1197,7 +1198,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
         # `K{!S} -> K{~S} + S{pS1, ~K}`).
         causes: dict[tuple, tuple[list[str], object, set[int]]] = {}
         for j, p in enumerate(key[:-1]):
-            c = _subject(_as_read(over[j], over[:-1]))
+            c = _subject(read[j])
             for x, found in [(c, signs[j])] if c is not None else [
                     (m, signs[j] if j in on else _input_signs(over, list(key), j, m, signs))
                     for m in over[j].members if not _target(over, j, m)
@@ -1206,8 +1207,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
                 by.append(p)
                 ways |= found
         # ...and what a cause stands for (:func:`mechanisms._inputs`), by that row's sign.
-        inputs = _inputs(over, tuple(_as_read(s, over[:-1]) for s in over),
-                         set(range(len(over) - 1)), list(key), back)
+        inputs = _inputs(over, read, set(range(len(over) - 1)), list(key), set(back))
         stood = {}
         for j, x in inputs:
             if x is not None and _form(x) not in causes:
@@ -1334,13 +1334,16 @@ def rate_of(reading: dict) -> str:
 def _reaction_of(stmt, emission, stmts: dict):
     """What the row's net rate is the rate of: the reaction its chain composes into
     (:attr:`mechanisms.Emission.reaction`), else its statement as the chain builds it, without
-    the states its folded rows make (:func:`mechanisms._as_read`; ``stmts`` by prefix)."""
-    from .mechanisms import _as_read
+    the states its folded rows but ways back make (:func:`mechanisms._as_read`; ``stmts`` by
+    prefix)."""
+    from .mechanisms import _as_read, _roles
     from .statements import Composed
 
     if emission.reaction:
         return Composed.from_json(emission.reaction)
-    return _as_read(stmt, [stmts[p] for p in emission.folded])
+    back = _roles(tuple(stmts[p] for p in emission.joint))[0] if emission.joint else {}
+    return _as_read(stmt, [stmts[p] for p in emission.folded
+                           if emission.joint.index(p) not in back])
 
 def bound(emission, stated: dict) -> dict:
     """The regulators ``emission``'s rules bind as molecules of their own, by stated position, each
