@@ -1461,7 +1461,7 @@ def _links(a: Statement, b: Statement, starts: dict | None = None) -> set[str]:
     ERK``; ``"takes"`` where it makes an agent ``b`` takes (``A -> B`` before ``B -> C``);
     ``"input"`` where a control row acts on a state ``b`` turns too. All need the forms to agree but
     for the states ``a`` changes: inhibiting E in the nucleus drives no row of E in the cytoplasm.
-    Which links a chain keeps is :func:`_chain_links`'s."""
+    """
     from .constraints import _subject
     from .statements import taken_and_made
 
@@ -1524,73 +1524,6 @@ def _far(links: dict, end: int) -> list[int]:
         ring = {i for (i, j), how in links.items() if how and j in ring and i not in near}
         near |= dict.fromkeys(ring, depth)
     return [near.get(i, end + 1) for i in range(end + 1)]
-
-
-def _after(links: dict, i: int) -> list[int]:
-    """The rows of a chain but row ``i``, as its links hold them."""
-    return [j for h, j in links if h == i]
-
-
-def _chain_links(over: tuple[Statement, ...], rows: list[str], back: set[int]
-                 ) -> tuple[dict, set[int], tuple[frozenset[int], ...]]:
-    """The links among a chain's rows (:func:`_links`), the rows reaching its last, and the signs
-    each can drive it with: both read off the rows' own reactions (:func:`influence.signs`). A row
-    is fed (``"takes"``) only on the reaction's way: where it composes into the reaction, as a step
-    feeding the last row or a step fed in turn, or where it makes a later catalyst in the form that
-    row writes it (:func:`_way`), itself or through the rows it feeds (a phosphorylation, then a
-    move, then a binding of what moved). A control row feeds no row it does not drive on, and is an
-    input of the last row's reaction alone."""
-    from .constraints import _subject
-    from .influence import signs
-    from .statements import taken_and_made
-
-    end, starts = len(over) - 1, _start_locations(over)
-    # A step feeds a row without the states control rows turn on what it takes (`Q becomes S` before
-    # S, which P activates, acts).
-    controls = [s for s in over[:-1] if isinstance(s, _CONTROL)]
-    read = [_as_read(s, controls) for s in over]
-
-    def fed(i: int, k: int) -> Statement:
-        return (over if isinstance(over[i], _CONTROL) or isinstance(over[k], _CONTROL) else read)[k]
-
-    links = {(i, j): _links(over[i], fed(i, j), starts) for i in range(end) for j in range(end + 1)
-             if i != j}
-
-    def feeds(i: int, k: int) -> bool:
-        """A row feeds a row only taking what it changes in a form it drives some way (0: none); a
-        control row, or a row into one, only in a state it turns."""
-        way = _way(over[i], taken_and_made(fed(i, k))[0], starts)
-        return way in (1, -1) if isinstance(over[i], _CONTROL) or isinstance(
-            over[k], _CONTROL) else way != 0
-
-    # A way back (``back``, :func:`_ways_back`) acts beside the row it turns back: it feeds
-    # nothing, and folds nothing away.
-    for i, k in [(i, k) for i, k in links if i in back]:
-        links[(i, k)] = set()
-    into, onward, grew = {end}, set(), True
-    while grew:
-        grew = False
-        for j in set(range(end)) - into:
-            if not isinstance(over[j], _CONTROL) and any("takes" in links[(j, k)] for k in into):
-                into.add(j)
-                grew = True
-        for j in set(range(end)) - onward:
-            if any("catalyst" in links[(j, k)] and _way(over[j], [_subject(over[k])], starts) in (1, -1)
-                   or "takes" in links[(j, k)] and k in onward and feeds(j, k)
-                   for k in _after(links, j)):
-                onward.add(j)
-                grew = True
-    for (i, j), how in links.items():
-        # A row composing into the reaction is fed as it takes; a control row's object it gives
-        # back (a phosphorylation of TF) only in a state the control row turns.
-        exempt = j in into and not (isinstance(over[i], _CONTROL) and j != end and _turn(
-            over[i])[0] in {x.name for x, e in taken_and_made(over[j])[1] if e > 0})
-        if j not in into | onward or not exempt and not feeds(i, j):
-            how.discard("takes")
-        if j != end:
-            how.discard("input")  # of the last row's reaction alone: two controls side by side
-    found = signs(over, rows)
-    return links, {i for i, way in enumerate(found) if way}, found
 
 
 def _compatible(x: Agent, y: Agent, moved: set[tuple]) -> bool:
@@ -1656,7 +1589,7 @@ def _coarse_grained(
     over: tuple[Statement, ...], prefix: str, model: pysb.Model, reaction: str | None = None
 ) -> tuple[tuple[Statement, ...], list[tuple[str, Agent, bool]], set[str], Composed | None,
            list[dict], set[int], set[str], set[int]]:
-    """The rows of joint binding ``prefix`` as one rate law reads them (:func:`_links`): those on
+    """The rows of joint binding ``prefix`` as one rate law reads them (:func:`_roles`): those on
     the way through the last row's reaction composed into one reaction (:func:`_readings`), the
     rest driving it, a control row (:data:`_CONTROL`) left off what it acts on, its subject an
     input, a row changing a catalyst folded away with it (MEK of RAF -> MEK -> ERK). ``reaction``
@@ -1665,13 +1598,13 @@ def _coarse_grained(
     (:func:`influence.signs`; ``modulated_by`` where they support both); the molecules folded
     away; the composed reaction, ``None`` where none; the forms folded away
     (:func:`refuse_unfolded`); the composed rows; what goes round the reaction; and the ways back
-    (:func:`_ways_back`).
+    (:func:`_roles`).
     Refused: a row that changes nothing (:func:`_refuse_idle`), a twin (:func:`_refuse_twin`), a
     conversion half written (:func:`_refuse_half_written`), a molecule made where the chain does
     not place it (:func:`_refuse_placed_apart`), a row no path leads from, rows that are not one
     reaction (:func:`_one_reaction`), and a ``reaction`` they do not admit."""
     from .constraints import _subject
-    from .influence import fed
+    from .influence import fed, signs as signs_of
 
     end = len(over) - 1
     rows = prefix.split(JOIN)
@@ -1679,8 +1612,8 @@ def _coarse_grained(
     _refuse_twin(over, rows)
     _refuse_half_written(over, rows)
     _refuse_placed_apart(over, rows, model)
-    aside = _ways_back(over)
-    links, reached, signs = _chain_links(over, rows, aside)
+    aside, driving = _roles(over)
+    signs = signs_of(over, rows)
     if reaction is None:
         route, composed, kept = _reading(over, rows, aside)
     else:
@@ -1711,7 +1644,7 @@ def _coarse_grained(
     steps = set(route) - {end}
     # A step turns with the reaction, whatever paths of the rows built alone say (b of `K binds S`,
     # `K{!S} -> K{~S} + S{pS1, ~K}`, its bond turned back).
-    if loose := [p for i, p in enumerate(rows) if i not in reached | steps]:
+    if loose := [p for i, p in enumerate(rows) if not signs[i] and i not in steps]:
         raise MechanismError(
             f"binding {prefix!r}: a rate re-rates the reaction of the row it joins last and folds "
             f"in the others, each driving it, but no path leads from {loose} to what row "
@@ -1722,7 +1655,7 @@ def _coarse_grained(
     signs = tuple(frozenset({1}) if i in steps else s for i, s in enumerate(signs))
     out = tuple(_as_read(stmt, over[:-1]) for stmt in over)
     composed = composed if steps else None
-    forms = _folded_forms(over, out, rows, model, links, signs, steps, aside, composed, kept)
+    forms = _folded_forms(over, out, rows, model, driving, steps, aside, composed, kept)
 
     folded = {_n(x.name) for s in over[:-1] for x in _changes(s)}
     ways: dict[tuple, tuple[set[int | None], Agent]] = {}
@@ -1787,9 +1720,9 @@ def _fed_on(over: tuple[Statement, ...], read: tuple[Statement, ...], folded: se
 
 def _input_signs(over: tuple[Statement, ...], rows: list[str], i: int, c: Agent,
                  signs: tuple[frozenset[int], ...]) -> set[int]:
-    """The signs input ``c`` of row ``i`` drives the chain's last row with (:func:`_chain_links`),
-    a binding's member by the reactions binding it (:func:`influence.member_signs`). Refused: a
-    member no path leads from."""
+    """The signs input ``c`` of row ``i`` drives the chain's last row with
+    (:func:`influence.signs`), a binding's member by the reactions binding it
+    (:func:`influence.member_signs`). Refused: a member no path leads from."""
     from .influence import member_signs
 
     if not isinstance(over[i], Complex):
@@ -1872,7 +1805,7 @@ def _inputs(written: tuple[Statement, ...], read: tuple[Statement, ...], folded:
         """The rows but ``j`` and ways back making ``a`` in a state it is named in, but a catalyst
         of theirs: one they give back as a row feeding them took it, beside another molecule (E of
         `E + S -> ES`, `ES -> E + P`; not ES, nor PIP3 of `PIP2 -> PIP3`, `PIP3 -> PIP2`); a way
-        back (``back``, :func:`_ways_back`) makes what it puts back no intermediate (S of PP's `SP
+        back (``back``, :func:`_roles`) makes what it puts back no intermediate (S of PP's `SP
         -> S` beside K's `S -> SP` before `SP -> R`)."""
         def beside(s: Statement) -> int:
             return len(taken_and_made(s)[0])
@@ -1977,7 +1910,7 @@ def _standing(over: tuple[Statement, ...], rows: list[str]) -> set[str]:
     if (own := _subject(over[-1])) is None:
         return set()
     found = [c for _, c in _inputs(over, tuple(_as_read(s, over[:-1]) for s in over),
-                                   {len(over) - 1}, rows, _ways_back(over)) if c is not None]
+                                   {len(over) - 1}, rows, _roles(over)[0]) if c is not None]
     return {c.name for c in found if _form(c) != _form(own)}
 
 
@@ -2003,27 +1936,6 @@ def _form(agent: Agent) -> tuple:
     so ``D{pS10}`` and ``D`` are two."""
     return (agent.name, tuple(sorted(_facets(agent).items())),
             tuple(sorted((b.agent.name, b.is_bound) for b in agent.bound_conditions)))
-
-
-def _way(a: Statement, agents, starts: dict | None = None) -> int | None:
-    """Which way ``a`` moves the ``agents`` a row takes or is driven by: up where in a form ``a``
-    makes (a binding: written bound to a partner, its own name only in a homodimer), down where in
-    one it starts from or removes (free of one); ``None`` where both, 0 where neither."""
-    from .statements import taken_and_made
-
-    if isinstance(a, Complex):
-        names = [m.name for m in a.members]
-        bonds = [bc.is_bound for x in agents if x.name in names for bc in x.bound_conditions
-                 if bc.agent.name in names and names.count(bc.agent.name) > (bc.agent.name == x.name)]
-        up, down = any(bonds), not all(bonds)
-    else:
-        taken, given = taken_and_made(a)
-        up = any(_compatible(m, x, set()) and (any(t.name == m.name for t in taken)
-                                                 or _new_may_be(m, x, starts))
-                 for x in agents for m, e in given if e > 0 and m.name == x.name)
-        down = any(_compatible(t, x, set()) for x in agents
-                   for t in [*taken, *(m for m, e in given if e < 0)] if t.name == x.name)
-    return None if up and down else up - down
 
 
 def _facets(agent: Agent) -> dict[tuple, object]:
@@ -2735,9 +2647,11 @@ def _as_model_starts(a: Agent, starts: dict[str, str]) -> bool:
                for k, v in _states(a).items())
 
 
-def _ways_back(over: tuple[Statement, ...]) -> set[int]:
-    """The rows of a chain ``over`` turning another back, read as driving it (control rows left
-    off what they turn, :func:`_as_read`). On the way through the last row's reaction
+def _roles(over: tuple[Statement, ...]) -> tuple[set[int], set[int]]:
+    """The rows of a chain ``over`` turning another back, and those but the last driving another
+    row on (:func:`_links`: RAF's phosphorylation of MEK before MEK's of ERK; `D binds RAF` before
+    `RAF{~D}` acts), read as driving it (control rows left off what they turn, :func:`_as_read`).
+    Turning back: On the way through the last row's reaction
     (:func:`_partition`), a row each reaction of which runs one of another's backwards
     (:func:`_ways_through`), turning back the last row or lying, without the reactions it turns
     back, on no way through it from forms the model starts with (a phosphatase beside its kinase;
@@ -2750,11 +2664,13 @@ def _ways_back(over: tuple[Statement, ...]) -> set[int]:
     controls = frozenset(i for i in range(end) if isinstance(over[i], _CONTROL))
     read = tuple(s if i in controls else _as_read(s, [over[j] for j in sorted(controls)])
                  for i, s in enumerate(over))
-    on = _partition(read, controls)
+    on, starts = _partition(read, controls), _start_locations(read)
+    route = [*(i for i in range(end) if i not in controls), end]
+    driving = {i for i in route[:-1] if any(
+        _links(read[i], read[j], starts) for j in range(end + 1) if j != i)}
     out: set[int] = set()
     if (found := _ways_through(read, [*sorted(on - {end}), end])) is not None:
         cols = {i: {(r[1], r[2]) for r in found[0] if r[0] == i} for i in on}
-        starts = _start_locations(read)
         def spelt(i: int, k: int) -> bool:  # what ``k`` makes new, ``i`` takes as written
             new = [m for m, e in _bound_both(read[k])[1] if e > 0 and all(
                 t.name != m.name for t in _bound_both(read[k])[0])]
@@ -2782,20 +2698,22 @@ def _ways_back(over: tuple[Statement, ...]) -> set[int]:
                 if i in through:
                     continue
             out.add(i)
-    route = [*(i for i in range(end) if i not in controls), end]
     if (got := _expanded(read, route)) is None:
-        return out
+        return out, driving
     reactions, agents = got
     each = {i: [(r[1], r[2]) for r in reactions if r[0] == i] for i in route}
 
-    def used(j: int, x: tuple) -> bool:
-        return any(x in t for t, _ in each.get(j, ())) or (
-            c := _subject(read[j])) is not None and _one(agents[x], c)
+    def reads(j: int, x: tuple) -> bool:
+        return (c := _subject(read[j])) is not None and _one(agents[x], c)
 
-    return out | {i for i in set(route) - on for k in route if k != i and each[i] and all(
+    def used(j: int, x: tuple) -> bool:
+        return any(x in t for t, _ in each.get(j, ())) or reads(j, x)
+
+    out |= {i for i in set(route) - on for k in route if k != i and each[i] and all(
         any(m == t2 and not Counter(t) - Counter(m2) for t2, m2 in each[k]) for t, m in each[i])
         and not any(used(j, x) for j in range(end + 1) if j not in (i, k)
                     for _, m in each[i] for x in m)}
+    return out, driving
 
 
 def _one_reaction(over: tuple[Statement, ...], rows: list[str], route: list[int]
@@ -3189,7 +3107,7 @@ def _reading(over: tuple[Statement, ...], rows: list[str], aside: set[int],
              apart: frozenset[int] = frozenset()) -> tuple[list[int], Composed, set[str]]:
     """The reaction the rows ``over`` are, read with the control rows (:data:`_CONTROL`) and the
     bindings ``apart`` driving it, what they turn or bind left off what they feed
-    (:func:`_as_read`), the ways back ``aside`` (:func:`_ways_back`) left off: the rows on its way
+    (:func:`_as_read`), the ways back ``aside`` (:func:`_roles`) left off: the rows on its way
     through, the last last; the reaction; what goes round it. A row beside the ways through (`J
     increases P`) drives the reaction; one with no subject is refused."""
     from .constraints import _subject
@@ -3252,16 +3170,16 @@ def _readings(over: tuple[Statement, ...], rows: list[str], aside: set[int]
 
 
 def _folded_forms(over: tuple[Statement, ...], out: tuple[Statement, ...], rows: list[str],
-                  model: pysb.Model, links: dict, signs: tuple, steps: set[int], aside: set[int],
+                  model: pysb.Model, driving: set[int], steps: set[int], aside: set[int],
                   composed: Composed | None, kept: set[str]) -> list[dict]:
     """The forms folding the rows ``over`` takes out of the model (:attr:`Emission.folded_forms`):
     what a row before the last makes, as the chain reads it (``out``), that no rule makes any more:
     the form a step turns, or one it makes new, by name where the reaction (``composed``, else the
     last row's) has no form of it and it does not go round (``kept``); what a row driving it
-    makes and uses up, a catalyst it changes (MEK of RAF -> MEK -> ERK) or, feeding no row,
-    beside it; and what a row needs that no other forms (:func:`_needs`). A way back (``aside``,
-    :func:`_ways_back`; PTEN's `PIP3 -> PIP2` beside PI3K's, driving it down, ``signs``) folds
-    nothing away."""
+    makes and uses up, a catalyst it changes (MEK of RAF -> MEK -> ERK) or, driving no row on
+    (``driving``, :func:`_roles`), beside it; and what a row needs that no other forms
+    (:func:`_needs`). A way back (``aside``; PTEN's `PIP3 -> PIP2` beside PI3K's) folds nothing
+    away."""
     from .statements import taken_and_made
 
     end, starts = len(over) - 1, _start_locations(over)
@@ -3282,7 +3200,7 @@ def _folded_forms(over: tuple[Statement, ...], out: tuple[Statement, ...], rows:
             continue
         taken, given = _bound_both(out[i])
         made = [a for a, e in given if e > 0]
-        if i not in steps and not any(links.get((i, j)) for j in _after(links, i)):
+        if i not in steps | driving:
             # Driving no row on, it acts beside the last (a phosphatase, a second source): what it
             # alone makes is made nowhere, what it alone uses up no longer lost.
             if not isinstance(over[i], Complex):
@@ -3317,7 +3235,7 @@ def _folded_forms(over: tuple[Statement, ...], out: tuple[Statement, ...], rows:
     forms += _needs(over, end, rows, model, {
         i for i in range(end) if i not in steps and (isinstance(over[i], _CONTROL) and _puts_back(
             over[i], over[end]) or not isinstance(over[i], _CONTROL)
-            and not any(links.get((i, j)) for j in _after(links, i)))})
+            and (i in aside or i not in driving))})
     def fed(a: Agent) -> dict | None:
         """``a`` made new, :func:`started`, unless the reaction has it so (D of `A -> B + D`
         before `B -> C`); any form, where the reaction has none of its molecule."""
@@ -3691,7 +3609,7 @@ def _without_made(agent: Agent, made: tuple[Statement, ...]) -> Agent:
     either way, its input. The form the rows making it so take it in, as read, as far as they agree, is
     kept: `M{pS1}` that only `K phosphorylates M{mut:V600E}` makes is `M{mut:V600E}`, the active K
     of `X activates K{pS5}` is `K{pS5}`. A statement putting back to its start what another makes
-    (:func:`_chain_links`) makes nothing."""
+    (:func:`_restores`) makes nothing."""
     from .statements import taken_and_made
 
     froms, stripped = [], set()

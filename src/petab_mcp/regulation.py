@@ -1170,9 +1170,9 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
     from indra.statements import Complex
 
     from .constraints import _subject
+    from .influence import signs as signs_of
     from .mechanisms import (
-        _agent_said, _as_read, _chain_links, _fits, _form, _input_signs, _inputs, _target,
-        _ways_back,
+        _agent_said, _as_read, _fits, _form, _input_signs, _inputs, _roles, _target,
     )
     from .statements import taken_and_made
 
@@ -1184,8 +1184,8 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
         key, binding = emission.joint, JOIN.join(emission.joint)
         over = tuple(stmts[p] for p in key)
         own = _model_of(model, emission, models)
-        back = _ways_back(over)
-        links, _, signs = _chain_links(over, list(key), back)
+        back, _ = _roles(over)
+        signs = signs_of(over, list(key))
         on = {key.index(p) for p in emission.steps}
         signs = tuple(frozenset({1}) if j in on else s for j, s in enumerate(signs))
         steps_of = set(emission.steps)
