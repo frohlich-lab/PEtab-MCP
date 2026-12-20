@@ -55,14 +55,16 @@ Principles to hold onto when extending this package.
   with the reaction, so drives it up. Every other row drives that reaction, an input: a row that
   changes an activity (an activation, an inhibition, a GEF, a GAP), its state left off, whether it
   acts on the reaction's enzyme or on what the reaction takes (activated as its activators write
-  it: `X activates K{pS5}` leaves `K{pS5}`); a way back of a step (a phosphatase beside its
-  kinase; both, cycling what the last row takes, before `S{-pS1} is degraded`; with no subject,
-  RAS turning itself off, left to the constant); a drain or a competitor of what a step takes; a
-  source of what goes round, as of the catalyst `by K` names (`X increases K` beside `K + S -> KS`,
-  `KS -> K + P`); a row turning only on a detour, a way through making what one with fewer of its
-  rows makes (K's phosphorylation of S, undone before J's). "RAF
-  phosphorylates MEK" and "MEK phosphorylates ERK" coarse-grain into ERK's phosphorylation, MEK
-  folded away, read in the rate or not at all, RAF in the rate or a reactant; "A becomes B" and "B
+  it: `X activates K{pS5}` leaves `K{pS5}`); a way back (a phosphatase beside its kinase; both,
+  cycling what the last row takes, before `S{-pS1} is degraded`; off the reaction's way, a row
+  undoing another whose product no third row takes or reads, PTEN beside PI3K; with no subject,
+  RAS turning itself off or a complex coming apart, left to the constant); a drain or a
+  competitor of what a step takes; a source of what goes round, as of the catalyst `by K` names
+  (`X increases K` beside `K + S -> KS`, `KS -> K + P`); a row turning only on a detour, a way
+  through making what one with fewer of its rows makes (K's phosphorylation of S, undone before
+  J's). "RAF phosphorylates MEK" and "MEK phosphorylates ERK" coarse-grain into ERK's
+  phosphorylation, MEK folded away, read in the rate or not at all, RAF in the rate or a reactant;
+  "A becomes B" and "B
   becomes C" into A becoming C; two phosphorylations of one molecule into one step; ALDO's `F16BP ->
   DHAP + G3P` and TPI's `DHAP -> G3P` before GAPDH's `G3P + NAD -> BPG + NADH` into `F16BP + 2 NAD
   -> 2 BPG + 2 NADH`; `EGF binds EGFR` before `EGFR{!EGF} autophosphorylates` into `EGF + EGFR ->

@@ -737,9 +737,6 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
         (None, (Conversion(None, [_A], [_C]), Conversion(None, [Agent("D")], [_C]),
                 Conversion(None, [_C], [_B])), {"rate": "kcat"},
          r"make the reaction of row 'r3' two ways, `A -> B` by rows 'r1', 'r3' and `D -> B`"),
-        # A step taking what the reaction makes feeds it back.
-        (None, (Conversion(None, [_A], [_B]), Conversion(None, [_B], [_A])), {"rate": "kcat"},
-         r"A, which row 'r2' makes, drives its reaction through row 'r1'"),
     ],
 )
 def test_a_chain_is_refused_where_its_rows_do_not_drive_its_end(scheme, stmts, written, match):

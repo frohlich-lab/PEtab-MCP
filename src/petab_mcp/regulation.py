@@ -1172,6 +1172,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
     from .constraints import _subject
     from .mechanisms import (
         _agent_said, _as_read, _chain_links, _fits, _form, _input_signs, _inputs, _target,
+        _ways_back,
     )
     from .statements import taken_and_made
 
@@ -1183,7 +1184,8 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
         key, binding = emission.joint, JOIN.join(emission.joint)
         over = tuple(stmts[p] for p in key)
         own = _model_of(model, emission, models)
-        links, _, signs = _chain_links(over, list(key))
+        back = _ways_back(over)
+        links, _, signs = _chain_links(over, list(key), back)
         on = {key.index(p) for p in emission.steps}
         signs = tuple(frozenset({1}) if j in on else s for j, s in enumerate(signs))
         steps_of = set(emission.steps)
@@ -1205,7 +1207,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
                 ways |= found
         # ...and what a cause stands for (:func:`mechanisms._inputs`), by that row's sign.
         inputs = _inputs(over, tuple(_as_read(s, over[:-1]) for s in over),
-                         set(range(len(over) - 1)), list(key))
+                         set(range(len(over) - 1)), list(key), back)
         stood = {}
         for j, x in inputs:
             if x is not None and _form(x) not in causes:
