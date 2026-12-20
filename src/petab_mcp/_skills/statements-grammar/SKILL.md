@@ -69,7 +69,7 @@ One binding over rows that link up folds them into one rate law of the row joine
 activation or inhibition is an input, read by its role; a rate moving with it the way no path of
 the rows does is refused. On what the last row takes (S) the enzyme stays; on the enzyme, it folds
 away, so read it (`enz`): RAF phosphorylating MEK before MEK phosphorylating ERK is ERK's
-step, RAF read or a reactant. Any other joined row is a step of the last row's reaction: `A -> B` and
+step, RAF read or a reactant. Rows feeding the last row's reaction are its steps: `A -> B` and
 `B -> C` fold to `A -> C`, two phosphorylations of one molecule to one; nothing else may need a
 form folded away. A role both fill alike is bare (`enz`), else by position (`subj_0`). A joint
 binding takes a `rate`; a `scheme` writes one row.

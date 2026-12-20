@@ -1602,7 +1602,8 @@ def refuse_reversed_chains(record: dict) -> None:
         """The role the joint rate reads ``agent`` by, as its rows or the chain write it."""
         over = stmts_from_json([with_defaults(statements[p]) for p in emission["joint"]])
         read = tuple(_as_read(s, tuple(over[:-1])) for s in over)
-        return _role_of([*_agents(read).items(), *_agents(tuple(over)).items()], agent)
+        return _role_of([*_agents(read).items(), *_agents(tuple(over)).items()], agent) or (
+            _agent_said(agent))
 
     for row in record.get("rows", []):
         emission = row.get("emission") or {}

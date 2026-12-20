@@ -246,17 +246,20 @@ def tokens(way: Action, entered: dict[tuple[int, int], dict[str, str] | None] = 
     return [t for t in out if t.marks or t.whole]
 
 
-def drives(t: Token, way: Action) -> dict[tuple[int, int], dict[str, str] | None]:
+def drives(t: Token, way: Action, last: bool = True
+           ) -> dict[tuple[int, int], dict[str, str] | None]:
     """The molecules ``way`` takes that it reads ``t`` in, each ``None`` as one of ``t``'s
     ``whole``, else every state ``t`` knows of it, on the other side of what the path changed: some
     glueing of ``t``'s complex with one ``way`` takes holds a molecule of its ``whole``, or a
     marked site ``way`` reads in a value its mark refutes, unless ``way`` turns it to the mark
-    itself: putting back what made it, or making it alike. A molecule made new is no
+    itself: putting back what made it, or making it alike; changing no other molecule but where
+    ``way`` is the ``last`` row's, whose turning it back the row making it drives by its direct
+    effect (not `HK{pH1} + RR -> HK{-pH1} + RR{pD1}`, a relay on the way). A molecule made new is no
     way into a way undoing the one that made it (``T increases M``, then ``M is degraded``), nor
     one taken away into a way taking it away alike: to make what the other makes of it (two
     converters), or both nothing (two degradations)."""
     return {(d, q): states for d, pairs in _glueings(t.complex, way)
-            for q, states in _reads(t, way, d, pairs).items()}
+            for q, states in _reads(t, way, d, pairs, last).items()}
 
 
 def carry(t: Token, way: Action) -> list[Token]:
@@ -288,12 +291,14 @@ def reaches(t: Token, way: Action) -> set[str]:
             if p in t.whole or any(at == p and s in way.takes[d][q][2] for at, s in t.marks)}
 
 
-def _reads(t: Token, way: Action, d: int, pairs: dict[int, int]) -> dict[int, dict | None]:
+def _reads(t: Token, way: Action, d: int, pairs: dict[int, int], last: bool = True
+           ) -> dict[int, dict | None]:
     taken = way.takes[d]
     mine, theirs = ({w.makes[c][m][0] for c, m in w.new} for w in (way, t.origin))
     read = {q: {s: mark for (at, s), mark in t.marks.items() if at == p and s in taken[q][2]
                 and not agree(mark, taken[q][2][s]) and not (
-                    (d, q, s) in way.changed and agree(way.changed[(d, q, s)][1], mark))}
+                    (d, q, s) in way.changed and agree(way.changed[(d, q, s)][1], mark)
+                    and (last or all(k[:2] == (d, q) for k in way.changed)))}
             for p, q in pairs.items()}
     out = {q: None if (was := t.supplied.get(p, {})) is None else {
         s: state for s, (state, _) in [*t.complex[p][2].items(), *(

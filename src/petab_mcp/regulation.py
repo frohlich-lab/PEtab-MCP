@@ -1185,17 +1185,21 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
         own = _model_of(model, emission, models)
         links, _, signs = _chain_links(over, list(key))
         on = {key.index(p) for p in emission.steps}
+        signs = tuple(frozenset({1}) if j in on else s for j, s in enumerate(signs))
         steps_of = set(emission.steps)
         claim = _reaction_of(over[-1], emission, stmts)
         effects = _claim(own, claim)
         # Each folded row's subject, as the chain reads it, and a binding's members but what it
-        # acts on (S of `S binds S` too, its only cause), by every row it drives.
+        # acts on (S of `S binds S` too, its only cause), by every row it drives; a binding on
+        # the way through by its own sign, as the reaction takes them (K and S of `K binds S`,
+        # `K{!S} -> K{~S} + S{pS1, ~K}`).
         causes: dict[tuple, tuple[list[str], object, set[int]]] = {}
         for j, p in enumerate(key[:-1]):
             c = _subject(_as_read(over[j], over[:-1]))
             for x, found in [(c, signs[j])] if c is not None else [
-                    (m, _input_signs(over, list(key), j, m, signs)) for m in over[j].members
-                    if not _target(over, j, m)] if isinstance(over[j], Complex) else []:
+                    (m, signs[j] if j in on else _input_signs(over, list(key), j, m, signs))
+                    for m in over[j].members if not _target(over, j, m)
+            ] if isinstance(over[j], Complex) else []:
                 by, _, ways = causes.setdefault(_form(x), ([], x, set()))
                 by.append(p)
                 ways |= found

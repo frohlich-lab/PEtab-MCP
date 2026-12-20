@@ -355,33 +355,28 @@ def to_antimony(
         for rule in (model.rules[r] for r in e.rules if r in model.rules.keys()):
             for observable in (regulation._observables(rule.rate_forward)
                                | regulation._observables(rule.rate_reverse)):
-                if reduction.reads(reduced.amounts.get(observable, observable), present):
-                    continue
                 found = regulation._READ.search(observable.name)
-                if (s := found and regulation.position(found.group(1))) and (
-                    s.rpartition("_")[0] in stated
-                ):
-                    kind, _, i = s.rpartition("_")
-                    if _folded_away(model, e, observable):
-                        raise MechanismError(
-                            f"row {e.prefix!r}: its rate reads `{regulation._said(s, stated)}`, "
-                            "which its binding folds away as a step of its reaction, so no rule "
-                            "makes it: read what the reaction takes, or bind the row making it "
-                            "apart"
-                        )
+                s = found and regulation.position(found.group(1))
+                role = s and s.rpartition("_")[0] in stated
+                written = e.amounts.get(observable.name, str(observable.reaction_pattern))
+                # Seeded or not, a molecule folded away whole (ES of `E + S -> ES`, `ES -> E + P`).
+                present_ = reduction.reads(reduced.amounts.get(observable, observable), present)
+                if _folded_away(model, e, observable, whole=present_):
+                    raise MechanismError(
+                        f"row {e.prefix!r}: its rate reads "
+                        + (f"`{regulation._said(s, stated)}`" if role else f"`amount({written})`")
+                        + ", which its binding folds away as a step of its reaction, so no rule "
+                        "makes it: read what the reaction takes, or bind the row making it apart"
+                    )
+                if present_:
+                    continue
+                if role:
                     raise MechanismError(
                         f"row {e.prefix!r}: its rate reads `{regulation._said(s, stated)}`, but "
                         f"nothing in the model forms {regulation._agent(stated, s)}, so the rate "
                         "does not change with it. Add the statement that forms it, declare it "
                         "present in `seeds`, or rewrite the rows folded into its rate "
                         f"({', '.join(e.folded)})"
-                    )
-                written = e.amounts.get(observable.name, str(observable.reaction_pattern))
-                if _folded_away(model, e, observable):
-                    raise MechanismError(
-                        f"row {e.prefix!r}: its rate reads `amount({written})`, which its binding "
-                        "folds away as a step of its reaction, so no rule makes it: read what the "
-                        "reaction takes, or bind the row making it apart"
                     )
                 raise MechanismError(_unformed(e, observable, written))
     if notes is not None:
@@ -882,10 +877,11 @@ def _refuse_chains(model: pysb.Model, emissions: list[M.Emission]) -> None:
     )
 
 
-def _folded_away(model: pysb.Model, emission: M.Emission, observable: pysb.Observable) -> bool:
+def _folded_away(model: pysb.Model, emission: M.Emission, observable: pysb.Observable,
+                 whole: bool = False) -> bool:
     """Whether ``observable`` reads a form ``emission``'s binding folds away
-    (:attr:`mechanisms.Emission.folded_forms`): a molecule folded away in every form, or in the
-    states a step turns it to (MEK{pS218} of RAF -> MEK -> ERK)."""
+    (:attr:`mechanisms.Emission.folded_forms`): a molecule folded away in every form, or, but
+    ``whole``, in the states a step turns it to (MEK{pS218} of RAF -> MEK -> ERK)."""
     from .overlap import _split
 
     for f in emission.folded_forms:
@@ -893,6 +889,8 @@ def _folded_away(model: pysb.Model, emission: M.Emission, observable: pysb.Obser
             continue
         agent = Agent._from_json(f["agent"])
         written = get_monomer_pattern(model, agent).site_conditions if not f["any"] else {}
+        if whole and written:
+            continue
         if any(mp.monomer.name == _n(agent.name) and all(
                 _split(mp.site_conditions.get(s))[0] == _split(v)[0] for s, v in written.items())
                for mp in _molecules(observable.reaction_pattern)):

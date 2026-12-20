@@ -717,7 +717,7 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
          r"no path leads from \['r1'\] to what row 'r2' makes"),
         (None, (Conversion(None, [_A], [_B]),
                 DecreaseAmount(None, Agent("B", bound_conditions=[BoundCondition(_C)]))),
-         {"rate": "kcat"}, r"no path leads from \['r1'\]"),
+         {"rate": "kcat"}, r"row 'r1' .* is on no way through the reaction of row 'r2'"),
         (None, (DecreaseAmount(None, Agent("E")), Phosphorylation(Agent("E"), _A, "S", "2")),
          {"rate": "kcat"}, r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
         # The input the last row changes, multiplied in as its reactant, carries nothing of the
@@ -737,9 +737,9 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
         (None, (Conversion(None, [_A], [_C]), Conversion(None, [Agent("D")], [_C]),
                 Conversion(None, [_C], [_B])), {"rate": "kcat"},
          r"make the reaction of row 'r3' two ways, `A -> B` by rows 'r1', 'r3' and `D -> B`"),
-        # A way back uncatalysed drives the reaction with nothing to read.
+        # A step taking what the reaction makes feeds it back.
         (None, (Conversion(None, [_A], [_B]), Conversion(None, [_B], [_A])), {"rate": "kcat"},
-         r"row 'r1' turns back what row 'r2' turns, with no subject"),
+         r"A, which row 'r2' makes, drives its reaction through row 'r1'"),
     ],
 )
 def test_a_chain_is_refused_where_its_rows_do_not_drive_its_end(scheme, stmts, written, match):

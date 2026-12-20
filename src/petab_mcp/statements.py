@@ -444,8 +444,9 @@ def _bound(stmt: Complex) -> tuple[list[Agent], list[tuple[Agent, int]]]:
 
 @dataclass
 class Composed:
-    """The one reaction a chain's steps compose into (:func:`mechanisms._compose`), standing in for
-    a statement where a row's reaction is read (:data:`_REACTIONS`): what it takes and makes."""
+    """The one reaction a chain's steps compose into (:func:`mechanisms._one_reaction`), standing
+    in for a statement where a row's reaction is read (:data:`_REACTIONS`): what it takes and
+    makes."""
 
     takes: list[Agent]
     makes: list[tuple[Agent, int]]

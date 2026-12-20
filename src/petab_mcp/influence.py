@@ -129,7 +129,7 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
         found = set()
         for j in set(range(len(over))) - seen:
             for t in frontier:
-                read = [drives(t, way) for way in forward[j]]
+                read = [drives(t, way, j == end) for way in forward[j]]
                 if any(read):
                     after = {1} if j == end else direct[j] | walk(
                         [x for way, r in zip(forward[j], read) for x in tokens(way, r)], seen | {j})

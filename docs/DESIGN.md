@@ -45,14 +45,18 @@ Principles to hold onto when extending this package.
   them into one rate law of the row joined last. Which rows are steps of that reaction is linear
   algebra: the last row, each row feeding a step a form it takes (in a state the row changes, or
   made new), and each making what a step makes alike; their reactions on the forms the rows write
-  are a stoichiometric matrix, and every elementary flux vector through the last row gives the one
-  net reaction they compose into, per turn of it, scaled to whole molecules, what goes round left
-  out to drive it (E of `E + S -> ES`, `ES -> E + P`), each molecule in every state the rows write
-  it in. Every other row drives that reaction, an input: a row that changes an activity (an
-  activation, an inhibition, a GEF, a GAP), its state left off, whether it acts on the reaction's
-  enzyme or on what the reaction takes (activated as its activators write it: `X activates K{pS5}`
-  leaves `K{pS5}`); a way back of a step (a phosphatase beside its kinase; both, cycling what the
-  last row takes, before `S{-pS1} is degraded`); a drain or a competitor of what a step takes. "RAF
+  (from the one the model starts a molecule in, where no row makes it new) are a stoichiometric
+  matrix, and every elementary flux vector through the last row gives the one net reaction they
+  compose into, per turn of it, scaled to whole molecules, what goes round left out to drive it (E
+  of `E + S -> ES`, `ES -> E + P`), each molecule in every state the rows write it in. What the
+  last row makes is its own (a row taking it after is downstream); a complex is used up whole, a
+  partner its row names let go (`A binds B`, `A{!B} -> X + B` compose into `A -> X`). A step turns
+  with the reaction, so drives it up. Every other row drives that reaction, an input: a row that
+  changes an activity (an activation, an inhibition, a GEF, a GAP), its state left off, whether it
+  acts on the reaction's enzyme or on what the reaction takes (activated as its activators write
+  it: `X activates K{pS5}` leaves `K{pS5}`); a way back of a step (a phosphatase beside its
+  kinase; both, cycling what the last row takes, before `S{-pS1} is degraded`; with no subject,
+  RAS turning itself off, left to the constant); a drain or a competitor of what a step takes. "RAF
   phosphorylates MEK" and "MEK phosphorylates ERK" coarse-grain into ERK's phosphorylation, MEK
   folded away, read in the rate or not at all, RAF in the rate or a reactant; "A becomes B" and "B
   becomes C" into A becoming C; two phosphorylations of one molecule into one step; ALDO's `F16BP ->
@@ -127,12 +131,15 @@ Principles to hold onto when extending this package.
   I by E`, `I -> B by K`, saturating), a composite's
   rate reading what its steps make and use up, a folded row taking away a molecule the rate reads
   that a row outside the binding makes (it would only build up), steps that are not one reaction
-  (two ways through the last row with two nets; a step on no way through it, nor beside them making
-  only what it makes, as `J increases P` does, or changing its molecules as a way does, as HK1's
+  (two ways through the last row with two nets, or one that changes nothing beside one that does,
+  as an unspelt row taking back what it makes: `E + S -> ES`, `ES -> E + S{pS1}`, write
+  `S{-pS1}`; half a complex, one member of a homodimer turned; a trimer; a step on no way through
+  it, nor beside them making only what it makes, as `J increases P` does, or changing its
+  molecules as a way does, as HK1's
   `GLC + ATP -> G6P + ADP` beside HK2's `GLC -> G6P`: `S -> P by J` beside `S -> P + Q by K`; steps
   going round a loop on their own, `A -> B + X by E`, `B -> C by F`, `C -> A by G` before `A -> P by
-  K`: write what a turn makes in rows of their own), a way back with no subject, which nothing the
-  rate reads stands for, one molecule entering twice or in two roles (a feedback row acting as the
+  K`: write what a turn makes in rows of their own), one molecule entering twice or in two roles (a
+  feedback row acting as the
   form the last row's catalyst folds from), a row feeding back through the reaction's own product,
   by its subject or by what it takes (read the product in a conversion's rate instead; no role of a
   modification reads it); a row putting back what
