@@ -55,11 +55,15 @@ Principles to hold onto when extending this package.
   with the reaction, so drives it up. Every other row drives that reaction, an input: a row that
   changes an activity (an activation, an inhibition, a GEF, a GAP), its state left off, whether it
   acts on the reaction's enzyme or on what the reaction takes (activated as its activators write
-  it: `X activates K{pS5}` leaves `K{pS5}`); a way back (a phosphatase beside its kinase; both,
-  cycling what the last row takes, before `S{-pS1} is degraded`; off the reaction's way, a row
+  it: `X activates K{pS5}` leaves `K{pS5}`); a way back, the rows of a loop changing nothing off
+  the ways through turning back those on them (a phosphatase beside its kinase, in one row or
+  two; `C -> A` beside `A -> B`, `B -> C` before `C -> P`; both, cycling what the last row takes,
+  before `S{-pS1} is degraded`; off the reaction's way, a row
   undoing another whose product no third row takes or reads, PTEN beside PI3K; with no subject,
   RAS turning itself off or a complex coming apart, left to the constant); a drain or a
-  competitor of what a step takes; a source of what goes round, as of the catalyst `by K` names
+  competitor of what a step takes; a loop beside the ways through (LDH's `PYR + NADH -> LAC +
+  NAD` beside GAPDH's `G3P + NAD -> BPG + NADH` before MDH1's `OAA + NADH -> MAL + NAD`); a
+  source of what goes round, as of the catalyst `by K` names
   (`X increases K` beside `K + S -> KS`, `KS -> K + P`); a row turning only on a detour, a way
   through making what one with fewer of its rows makes (K's phosphorylation of S, undone before
   J's). "RAF phosphorylates MEK" and "MEK phosphorylates ERK" coarse-grain into ERK's
@@ -142,9 +146,9 @@ Principles to hold onto when extending this package.
   `S{-pS1}`; half a complex, one member of a homodimer turned; a trimer; a step on no way through
   it, nor beside them making only what it makes, as `J increases P` does, or changing its
   molecules as a way does, as HK1's
-  `GLC + ATP -> G6P + ADP` beside HK2's `GLC -> G6P`: `S -> P by J` beside `S -> P + Q by K`; steps
-  going round a loop on their own, `A -> B + X by E`, `B -> C by F`, `C -> A by G` before `A -> P by
-  K`: write what a turn makes in rows of their own), one molecule entering twice or in two roles (a
+  `GLC + ATP -> G6P + ADP` beside HK2's `GLC -> G6P`: `S -> P by J` beside `S -> P + Q by K`; a
+  loop's row taking back, its state unwritten, what the loop makes, `S + ATP -> S{pS1} + ADP` on
+  S{pS1}), one molecule entering twice or in two roles (a
   feedback row acting as the
   form the last row's catalyst folds from), a row feeding back through the reaction's own product,
   by its subject or by what it takes (read the product in a conversion's rate instead; no role of a

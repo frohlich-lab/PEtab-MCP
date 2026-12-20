@@ -300,8 +300,8 @@ def reaches(t: Token, way: Action) -> set[str]:
             if p in t.whole or any(at == p and s in way.takes[d][q][2] for at, s in t.marks)}
 
 
-def _changed_names(way: Action) -> set[str]:
-    return {way.takes[c][m][0] for c, m, _ in way.changed}
+def _changed_sites(way: Action) -> set[tuple[str, str]]:
+    return {(way.takes[c][m][0], s) for c, m, s in way.changed}
 
 
 def _reads(t: Token, way: Action, d: int, pairs: dict[int, int], last: bool = True
@@ -311,7 +311,7 @@ def _reads(t: Token, way: Action, d: int, pairs: dict[int, int], last: bool = Tr
     read = {q: {s: mark for (at, s), mark in t.marks.items() if at == p and s in taken[q][2]
                 and not agree(mark, taken[q][2][s]) and not (
                     (d, q, s) in way.changed and agree(way.changed[(d, q, s)][1], mark)
-                    and (last or t.sign < 0 or not _changed_names(way) - _changed_names(t.origin)))}
+                    and (last or t.sign < 0 or not _changed_sites(way) - _changed_sites(t.origin)))}
             for p, q in pairs.items()}
     out = {q: None if (was := t.supplied.get(p, {})) is None else {
         s: state for s, (state, _) in [*t.complex[p][2].items(), *(

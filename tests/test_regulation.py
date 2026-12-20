@@ -2005,7 +2005,7 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
      "c: K phosphorylates S{@cytoplasm} at S1"), "k*members_0_1"), MechanismError,
      r"S\{~X\}, an input of it, is in the reaction too"),
     (*_folded(("b: S increases P", "a: P -> S", "d: S becomes K"), "k"), MechanismError,
-     r"go round a loop"),
+     r"S, an input of it, is read nowhere"),
     (*_folded(("a: A -> B", "b: A becomes B"), "k*obj_from_0"), MechanismError,
      r"are one statement"),
     # P{pS1} acts bound to the other P, which is the input: the binding turns neither's state.
@@ -2023,12 +2023,15 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
         (("a: E + S{-pS1} -> ES", "d: ES -> E + S{pS1}", "p: S{pS1} phosphorylates M at S2"),
          "k", "fold", "an input of it"),
         # A step driven by what the steps make and use up.
-        *[((*rows, last), "k", "fold", "go round a loop") for rows, last in [
-            (("y: S activates E", "a: P -> S by E{activity:on}"), "d: S becomes K"),
-            (("y: S phosphorylates E at S1", "a: P -> S by E{pS1}"), "d: S becomes K"),
-            (("a: P -> S by S",), "d: S becomes K"),
-            (("a: A increases A",), "d: A becomes B"),
-            (("a: A increases A",), "d: P phosphorylates A at S1")]],
+        *[(rows, "k", "fold", match) for rows, match in [
+            (("y: S activates E", "a: P -> S by E{activity:on}", "d: S becomes K"),
+             "S, an input of it, is read nowhere"),
+            (("y: S phosphorylates E at S1", "a: P -> S by E{pS1}", "d: S becomes K"),
+             "S, an input of it, is read nowhere"),
+            (("a: P -> S by S", "d: S becomes K"), "S, an input of it, is read nowhere"),
+            (("a: A increases A", "d: A becomes B"), "A, an input of it, is read nowhere"),
+            (("a: A increases A", "d: P phosphorylates A at S1"),
+             "no rate shows the sign the chain gives it")]],
         # What makes the molecule already turned is a second way, from another, in any order.
         *[(rows, "k", "fold", "make the reaction of row 'c' two ways") for a, b, c in [
             ("a: Y phosphorylates X at S5", "b: Z becomes X{pS5}", "c: X{pS5} becomes L"),
@@ -2167,29 +2170,11 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
          r"rows 'a', 'd' go round, taking back the `S\{pS1\}` row 'd' makes.* \(`S\{-pS1\}`\)"),
         (("q: A -> X by P", "p: X -> A{pS1} by K"), "k/(1+subj_0)",
          r"rows 'q', 'p' go round, taking back the `A\{pS1\}` row 'p' makes.* \(`A\{-pS1\}`\)"),
-        (("y: S binds E", "a: P -> S by E{!S}", "d: S becomes K"), "k", r"go round a loop"),
-        (("q: A -> X by P", "p: X -> A{mut:V600E} by K"), "k/(1+subj_0)",
-         r"its rows undo each other"),
-        # A loop giving back what it takes, drained off it or using nothing up.
-        (("a: A -> B + X by E", "b: B -> C by F", "c: C -> A by G", "d: A -> P by K"), "k",
-         r"rows 'a', 'b', 'c' go round a loop, giving back what they take, `A` too, which row 'd' "
-         r"takes from it.* Write what each turn makes \(`X`\) in rows of their own"),
-        (("a: A -> B + X by E", "b: B -> C by F", "c: C -> A by G", "d: X is degraded"), "k",
-         r"composed into a reaction that changes nothing"),
-        (("a: A + ATP -> B + ADP by E", "b: B -> C by F", "c: C -> A by G", "d: A -> P by K"), "k",
-         r"`A` too, which row 'd' takes from it.* Write what each turn uses up \(`ATP`\) and "
-         r"makes \(`ADP`\) in rows of their own"),
-        # A catalyst made new by its own row; steps going round a loop.
+        (("y: S binds E", "a: P -> S by E{!S}", "d: S becomes K"), "k",
+         r"S, an input of it, is read nowhere"),
+        # A catalyst made new by its own row.
         (("b: X -> Y + E by E{pS1}", "z: Y -> P"), "k*(1+subj_0)",
          r"row 'b' needs `E\{pS1\}`, which no row that fires forms"),
-        (("a: A -> B by E", "b: B -> C by F", "c: C -> A by G", "d: A -> P by K"), "k",
-         r"rows 'a', 'b', 'c' go round a loop"),
-        (("c: S -> SP by K", "x: SP -> SQ by L", "r: SQ -> S by PP", "d: SQ is degraded"), "k",
-         r"rows 'c', 'x', 'r' go round a loop"),
-        *[(rows, "k", r"rows 'a', 'c', 'q' go round a loop") for rows in [
-            ("a: K + S -> KS", "c: KS -> K + SP", "q: SP -> S by PP", "d: SP is degraded"),
-            ("a: K + S{-pS1} -> KS", "c: KS -> K + S{pS1}", "q: PP dephosphorylates S at S1",
-             "d: S{pS1} is degraded")]],
         # An input made by the way back of a step, or by a row in another form.
         (("c: S -> SP by K", "r: SP -> S by PP", "x: S inhibits Q", "z: SP -> R by Q"),
          "k/(1+subj_1)", r"S, an input of it, is in the reaction too"),
@@ -2304,8 +2289,6 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
          r"folds `C\{pS1, !AB\}` away .* but row 'y' makes or acts on it"),
         (("j: GLC + ATP -> G6P + ADP", "p: GLC -> G6P by HK2"), "k*subj", [],
          r"GLC, an input of it, is in the reaction too.* \(`obj_from_0_0`\)"),
-        (("a: S -> I", "b: S -> J", "c: I -> J", "d: J -> K", "e: K -> I", "p: I -> P"), "k", [],
-         r"rows 'c', 'd', 'e' go round a loop"),
         (("a: A -> B", "p: S{pS5} + S + B -> D"), "k", [],
          r"two ways.* \(`S\{-pS5\}`\)"),
         (("a: E + S -> ES", "d: ES -> E{pS9} + P"), "k", [], r"two ways.* \(`E\{-pS9\}`\)"),
@@ -3304,6 +3287,13 @@ def test_a_chain_on_a_seeded_molecule_builds(rows, law, seed, implied):
         (("k: A + X{-pS1} -> B", "j: B + C -> D + X{pS1}", "x: X{pS1} activates Y",
           "p: Y phosphorylates M at S1"), "k*obj_from_0_0*obj_from_1_0*obj_from_1_1",
          {"implied": {"activated_by": ["A", "X", "C"]}}),
+        # A release turning a site the binding did not: no way back of it.
+        (("a: E binds S{-pS1}", "d: E{!S} -> E{~S} + S{pS1, ~E}",
+          "p: S{pS1} phosphorylates T at Y5"), "k*members_0_0",
+         {"implied": {"activated_by": ["E"]}}),
+        (("a: ERK binds RSK", "d: ERK{!RSK} -> ERK{~RSK} + RSK{pS380, ~ERK}",
+          "p: RSK{pS380} phosphorylates BAD at S112"), "k*members_0_0",
+         {"implied": {"activated_by": ["ERK"]}}),
     ]],
     ([(("a: EGFR binds EGF", "z: EGFR{!EGF} binds EGFR{!EGF}"), "fold")],
      [_rate_of("Complex", "k", "k", based_on="assembly")], {}),
@@ -3317,6 +3307,56 @@ def test_a_chain_builds_as_a_fuzz_round_found_it_should(rows, definitions, expec
         seen = {"implied": _kinds(end), "derived": end.derived,
                 "ways": {r["agent"]: r["way"] for r in (end.rate or {}).get("coefficients", ())}}
         assert {k: seen[k] for k in expect} == expect
+
+@pytest.mark.parametrize("rows, law, reaction, implied", [
+    # A loop changing nothing turns back the rows on the way through it is not on, in one row or
+    # many, one with no subject left to the constant; with none on it, the rows driving it. The
+    # composed reaction, `None` where the last row's own.
+    (("c: F dephosphorylates S at S1", "a: K + S{-pS1} -> KS", "b: KS -> K + S{pS1}",
+      "z: S{pS1} -> P"), "k/(1+enz_0)", "S -> P", {"inhibited_by": ["F"]}),
+    (("a: K phosphorylates S at S1", "f: F + S{pS1} -> FS", "g: FS -> F + S{-pS1}",
+      "z: S{pS1} -> P"), "k", "S -> P", {"activated_by": ["K"]}),
+    (("a: A -> B", "b: B -> C", "c: C -> A by F", "z: C -> P"), "k/(1+subj_2)", "A -> P",
+     {"inhibited_by": ["F"]}),
+    (("a: A -> B", "b: B -> C", "c: C -> D", "d: D -> A", "z: D -> P"), "k", "A -> P", {}),
+    (("a: A -> B", "b: B -> C", "c: C -> D", "d: D -> B", "z: D -> P"), "k", "A -> P", {}),
+    (("a: A -> B by E", "b: B -> C by F", "c: C -> A by G", "d: A -> P by K"), "k", "B -> P",
+     {"inhibited_by": ["E"], "activated_by": ["F", "G"]}),
+    (("a: S -> I", "b: S -> J", "c: I -> J", "d: J -> K", "e: K -> I", "p: I -> P"), "k",
+     "S -> P", {}),
+    (("c: S -> SP by K", "x: SP -> SQ by L", "r: SQ -> S by PP", "d: SQ is degraded"), "k",
+     "S -> nothing", {"activated_by": ["K", "L"], "inhibited_by": ["PP"]}),
+    (("a: K + S{-pS1} -> KS", "c: KS -> K + S{pS1}", "q: PP dephosphorylates S at S1",
+      "d: S{pS1} is degraded"), "k", "S -> nothing", {"inhibited_by": ["PP"]}),
+    (("a: K1 phosphorylates S at S1", "b: K2 phosphorylates S{pS1} at S2",
+      "c: K3 phosphorylates S{pS1, pS2} at S3", "f: F1 dephosphorylates S at S1",
+      "g: F2 dephosphorylates S at S2", "z: S{pS1, pS2, pS3} -> P"), "k",
+     "S -> P",
+     {"activated_by": ["K1", "K2", "K3"], "inhibited_by": ["F1", "F2"]}),
+    (("q: A -> X by P", "p: X -> A{mut:V600E} by K"), "k", None,
+     {"modulated_by": ["P"]}),
+    # Side complexes and a competitor for a cofactor.
+    (("a: E + S -> ES", "s: ES + S -> ESS", "t: ESS -> ES + S", "c: ES -> E + P"), "k",
+     "S -> P", {}),
+    (("a: E + S -> ES", "i: ES + I -> ESI", "j: ESI -> ES + I", "c: ES -> E + P"), "k",
+     "S -> P", {}),
+    (("g: G3P + NAD -> BPG + NADH by GAPDH", "l: PYR + NADH -> LAC + NAD by LDH",
+      "m: OAA + NADH -> MAL + NAD by MDH1"), "k", "G3P + OAA -> BPG + MAL",
+     {"activated_by": ["GAPDH", "LDH"]}),
+    # A loop beside the ways through, making something: what it takes from them or gives them.
+    (("a: A -> B + X by E", "b: B -> C by F", "c: C -> A by G", "d: A -> P by K"), "k", None,
+     {"modulated_by": ["E"], "activated_by": ["F", "G"]}),
+    (("a: A -> B + X by E", "b: B -> C by F", "c: C -> A by G", "d: X is degraded"), "k",
+     None, {"activated_by": ["E", "F", "G"]}),
+])
+def test_every_cycle_builds(rows, law, reaction, implied):
+    """Round forty: a loop is no claim of its own; where it changes nothing, its rows off the ways
+    through the last row turn back those on them."""
+    built, definitions = _folded(rows, law)
+    end = _end(_build(built, *definitions))
+    assert (M._said_reaction(M.Composed.from_json(end.reaction), {}) if end.reaction else None,
+            _kinds(end)) == (reaction, implied)
+
 
 
 def test_a_way_through_starts_from_a_seeded_mutant():
