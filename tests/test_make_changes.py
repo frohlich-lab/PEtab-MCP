@@ -2273,9 +2273,9 @@ _SLOWED = {"statement_type": "Inhibition+PopulationTransition", "policy": "slowe
 
 def test_a_joint_binding_builds_one_mechanism_over_its_rows(tmp_path):
     """`x+conv` binds both rows to one scheme: its constants named after the binding, its key
-    the record's and `get_model`'s, each row still its own claim. A `rebind`, a `replace_row` with
-    a binding or a `remove_row` taking one row out leaves the other unbound, refused; a row
-    `add_row` brings in unbound is joined by `rebind`."""
+    the record's and `get_model`'s, each row still its own claim. An `unbind` or a `remove_row`
+    leaving the other row unbound is refused; a row `add_row` brings in unbound is joined by
+    `rebind`, and a `rebind` of one row binds it alone beside its joint binding."""
     mcp = _statements_server(tmp_path)
 
     def make(**args):
@@ -2290,18 +2290,20 @@ def test_a_joint_binding_builds_one_mechanism_over_its_rows(tmp_path):
     assert set(record["rows"][1]["emission"]["parameters"]) == {"x_conv_k", "K_i"}
     assert "binding x+conv: slowed Ki=K_i" in _text(mcp, "get_model", {"format": "statements"})
 
-    for edit in ({"op": "rebind", "prefix": "conv", "binding": "mass_action"},
-                 {"op": "replace_row", "row": "conv: A becomes B", "binding": "mass_action"},
-                 {"op": "remove_row", "prefix": "conv"}):
+    for edit in ({"op": "unbind", "prefix": "x+conv"}, {"op": "remove_row", "prefix": "conv"}):
         out = make(statement_edits=[edit])
         assert out["error_cause"] == "unbound_row", out
-        assert ("it takes row `x`'s joint binding `x+conv` apart, which leaves `x` "
-                "unbound") in out["error"]
+        assert "it takes binding `x+conv` away, which leaves `x` unbound" in out["error"]
     out = make(statement_edits=[{"op": "remove_row", "prefix": "x"},
                                 {"op": "add_row", "row": "y: C inhibits A"},
                                 {"op": "rebind", "prefix": "y+conv", "binding": "slowed"}])
     assert out["applied"] is True, out.get("error")
     assert _stored_rows(tmp_path, 1)["bindings"] == {"y+conv": {"policy": "slowed"}}
+    out = make(statement_edits=[{"op": "rebind", "prefix": "conv", "binding": "mass_action"}])
+    assert out["applied"] is True, out.get("error")
+    record = _stored_rows(tmp_path, 2)
+    assert set(record["bindings"]) == {"y+conv", "conv"}
+    assert [r["prefix"] for r in record["rows"]] == ["conv", "conv", "y"]
 
 
 def test_a_joint_binding_takes_a_rate_not_a_scheme(tmp_path):
@@ -2330,9 +2332,9 @@ def test_a_joint_rate_based_on_a_scheme_is_refused(tmp_path):
     assert "'j' is based on 'eat', a scheme, but a binding joining rows" in out["error"]
 
 
-def test_a_joint_binding_names_distinct_rows_each_bound_once(tmp_path):
-    """A row bound alone and joined, a key joining a row twice, and a key naming no row are each
-    refused by name."""
+def test_a_joint_binding_names_distinct_rows(tmp_path):
+    """A row may be bound alone and joined; a key joining a row twice, and a key naming no row are
+    each refused by name."""
     mcp = _statements_server(tmp_path)
 
     def make(bindings):
@@ -2340,11 +2342,29 @@ def test_a_joint_binding_names_distinct_rows_each_bound_once(tmp_path):
                                            "bindings": bindings, "mechanisms": [_JOINED]})
 
     out = make({"conv": "mass_action", "conv+back": "rev"})
-    assert "row `conv` is bound by ['conv', 'conv+back']" in out["error"]
+    assert out["applied"] is True, out.get("error")
     out = make({"conv+conv": "rev", "back": "mass_action"})
     assert "`bindings` 'conv+conv' joins no two distinct rows" in out["error"]
     out = make({"conv+gone": "rev", "back": "mass_action"})
     assert out["error_cause"] == "unbound_binding" and "['conv+gone'] name no row" in out["error"]
+
+
+def test_a_row_folds_into_two_joint_bindings(tmp_path):
+    """GAPDH's row folds into MDH1's and LDH's apart: two reactions, the NAD it carries round to
+    each folded out of both."""
+    out = _call(_statements_server(tmp_path), "make_changes", {
+        "justification": "x",
+        "statements": ["g: G3P + NAD -> BPG + NADH by GAPDH", "l: PYR + NADH -> LAC + NAD by LDH",
+                       "m: OAA + NADH -> MAL + NAD by MDH1"],
+        "bindings": {"g+m": "gm", "g+l": "gl"},
+        "mechanisms": [{"statement_type": "Conversion+Conversion", "policy": p, "rate": "k",
+                        "parameters": ["k"], "based_on": "mass_action"} for p in ("gm", "gl")]})
+    assert out["applied"] is True, out.get("error")
+    record = _stored_rows(tmp_path, 0)
+    assert [(r["prefix"], r["emission"]["joint"]) for r in record["rows"]] == [
+        ("g", ["g", "m"]), ("g", ["g", "l"]), ("l", ["g", "l"]), ("m", ["g", "m"])]
+    assert {(r["prefix"], tuple(r["emission"]["folded"])) for r in record["rows"]
+            if r["emission"]["folded"]} == {("m", ("g",)), ("l", ("g",))}
 
 
 def test_replace_row_rewrites_the_statement_in_place_keeping_its_binding(tmp_path):

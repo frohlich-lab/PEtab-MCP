@@ -348,6 +348,7 @@ class StatementEdit(BaseModel):
         "add_row",
         "replace_row",
         "rebind",
+        "unbind",
         "remove_row",
         "set_seed",
         "remove_seed",
@@ -356,11 +357,12 @@ class StatementEdit(BaseModel):
         "set_readout",
     ] = Field(
         description="`add_row` a new row with its `binding`; `replace_row` rewrites the statement "
-        "of the row with that row's prefix, keeping its binding unless it gives one; `rebind` "
-        "gives the row of `prefix` a new `binding`, its statement unchanged, or with `prefix` "
-        "'r1+r2' joins those rows in one binding (an `add_row` it joins needs no binding); a row "
-        "taken out of a joint binding leaves its other rows to rebind; `remove_row` by "
-        "`prefix`, with its binding; `set_seed` adds or replaces the seed of that name; "
+        "of the row with that row's prefix, keeping its bindings, its own given anew if it gives "
+        "one; `rebind` gives the binding of `prefix` (a row's, or 'r1+r2' joining rows, which an "
+        "`add_row` it joins needs no binding for), the row's other bindings kept: a row may be "
+        "bound alone and in several joint bindings; `unbind` takes the binding of `prefix` away; "
+        "`remove_row` by `prefix`, with every binding naming it; a row left with no binding is "
+        "refused; `set_seed` adds or replaces the seed of that name; "
         "`set_amount`/`set_readout` add or replace one; `remove_seed`/`remove_amount` by `name`. "
         "A readout is never removed: each is one an observable reads."
     )
@@ -372,7 +374,9 @@ class StatementEdit(BaseModel):
         description="add_row, rebind (and replace_row, where the mechanism changes too): the "
         "row's binding, one line ('two_step kf=k_on') or JSON.",
     )
-    prefix: str | None = Field(default=None, description="rebind, remove_row: the row's prefix.")
+    prefix: str | None = Field(
+        default=None, description="rebind, unbind: the binding's key; remove_row: the row's prefix."
+    )
     agent: dict[str, Any] | str | None = Field(
         default=None,
         description="set_seed: the species in the state it starts in, as a seed's `agent`; "
@@ -1547,8 +1551,9 @@ def _make_changes_statements_doc(bound: bool = True, held: dict[str, Any] | None
         "species and reactions before and after and names the blocks (`split`).\n\n"
         "`statement_edits` CHANGES the current rows instead of giving them all again: `add_row` a "
         "row with its `binding`, `replace_row` the statement of the row with that prefix (its "
-        "binding kept, or given anew beside it), `rebind` a row's binding alone (`{op: 'rebind', "
-        "prefix: 'r1', binding: 'two_step kf=k_shared'}`: a new policy, or a constant shared), "
+        "bindings kept, or its own given anew beside it), `rebind` one binding (`{op: 'rebind', "
+        "prefix: 'r1', binding: 'two_step kf=k_shared'}`: a new policy, or a constant shared; "
+        "'r1+r2' joins rows, beside their other bindings), `unbind` one, "
         "`remove_row` by prefix, and `set_seed`/`set_amount`/`set_readout` or "
         "`remove_seed`/`remove_amount`; with them `mechanisms` you write for the new bindings. "
         "They apply in "
@@ -1666,18 +1671,19 @@ def _statements_text(session, version: int | None) -> str:
             f"{d.get('based_on', mechanisms.INDRA_DEFAULT)}, rate {d['rate']}{declared}"
             + (f", reaction {d['reaction']}" if d.get("reaction") else "")
         )
-    for row in record["rows"]:
+    for row in {row["prefix"]: row for row in record["rows"]}.values():
         bare = {"prefix": row["prefix"], "statement": row["statement"]}
         lines.append(notation.render(bare) or json.dumps(bare))
-    from .statements import JOIN, REGULATORS
+    from .statements import JOIN, REGULATORS, bound_by, written_last
 
     kinds = {row["prefix"]: row["statement"].get("type") for row in record["rows"]}
-    emissions = {row["prefix"]: row.get("emission") or {} for row in record["rows"]}
+    emissions = {bound_by(row): row.get("emission") or {} for row in record["rows"]
+                 if written_last(row)}
     for key, binding in (record.get("bindings") or {}).items():
         kind = JOIN.join(str(kinds.get(p)) for p in key.split(JOIN))
         text = notation.render_binding(binding, kind, library) or json.dumps(binding)
         # What a chain folded into its last row's rate implies, as the rate signs it.
-        end = emissions.get(key.split(JOIN)[-1], {})
+        end = emissions.get(key, {})
         folded = [
             f"{REGULATORS[k]} {mechanisms._agent_said(Agent._from_json(a))}" + (
                 f" ({REGULATORS[shown].split()[0]}, from its rate)"

@@ -122,8 +122,9 @@ read in every rule it acts on.
     {"op": "set_seed", "agent": "A{pY10}", "amount": 0.5}
     {"op": "remove_seed", "name": "A_pY10"}
 
-`add_row` takes a new prefix; `replace_row` (its binding kept unless it gives one), `rebind` and
-`remove_row` an existing one, each row once a batch. A `row` or `binding` is one line or its JSON.
+`add_row` takes a new prefix; `replace_row` (bindings kept) and `remove_row` an existing one,
+each row once a batch; `rebind`/`unbind` a binding's key. A row may be in many bindings.
+A `row` or `binding` is one line or its JSON.
 `statement_edits` take no `seeds`, `amounts`, `readouts` or `bindings` beside them.
 
 A seed is what is present at t = 0, and how much; beside `statements`, `seeds=[{"agent":

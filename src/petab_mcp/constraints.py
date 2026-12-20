@@ -398,14 +398,12 @@ def steps(record: dict | None) -> list[_Step]:
     into one rate (:attr:`mechanisms.Emission.folded`) changes its last row's reaction alone, the
     one its conversions compose into (:attr:`mechanisms.Emission.reaction`): its other rows are
     folded away."""
-    from .statements import Composed
+    from .statements import Composed, written_last
 
-    rows = (record or {}).get("rows", [])
-    folded = {p for row in rows for p in ((row.get("emission") or {}).get("folded") or ())}
     out = []
-    for row in rows:
+    for row in (record or {}).get("rows", []):
         stmt = _stmt(row["statement"])
-        if stmt is None or row["prefix"] in folded:
+        if stmt is None or not written_last(row):
             continue
         if composed := (row.get("emission") or {}).get("reaction"):
             stmt = Composed.from_json(composed)
@@ -465,6 +463,7 @@ def check(
     import logging
 
     from . import tracing
+    from .statements import bound_by, written_last
 
     items = constraints.items
     if not items or not (record or {}).get("rows"):
@@ -477,8 +476,8 @@ def check(
         logging.getLogger(__name__).exception("building the model to trace constraints on failed")
         return {c.id: Verdict(True, unchecked=f"its model could not be built to trace: {exc}")
                 for c in items}
-    derived = {row["prefix"]: (row.get("emission") or {}).get("derived") or {}
-               for row in record["rows"]}
+    derived = {bound_by(row): (row.get("emission") or {}).get("derived") or {}
+               for row in record["rows"] if written_last(row)}
     reactions = steps(record)
     groups: dict[tuple[str, bool], list[Constraint]] = {}
     for c in items:

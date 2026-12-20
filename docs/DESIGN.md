@@ -72,8 +72,8 @@ Principles to hold onto when extending this package.
   make or need it, nor a seed bind the members of a folded binding, from any side or in part; a
   control row folds no form away, but the enzyme it acts on leaves the rule, and read nowhere its
   amount is no longer
-  followed, so nothing else may make, take away (a row folded into another binding too) or read it
-  as a species, nor a seed start it at what the conditions set or in no form its rows take, nor
+  followed, so no other rule may make, take away or read it as a species (another binding's folded
+  rows are its own), nor a seed start it at what the conditions set or in no form its rows take, nor
   anything change the states the last row writes on it, which must then be the ones it starts in
   (its activity, turned by a control row, may still be modelled elsewhere). Each input
   is read in the rate (by its role), or enters the reaction,

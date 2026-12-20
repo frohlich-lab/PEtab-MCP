@@ -302,6 +302,17 @@ def with_defaults(statement: dict) -> dict:
     return statement
 
 
+def bound_by(row: dict) -> str:
+    """The key of the binding a statements record's ``row`` is built for, once per binding naming
+    it: its own prefix, or the joint binding's (``r1+r2``)."""
+    return JOIN.join((row.get("emission") or {}).get("joint") or [row["prefix"]])
+
+
+def written_last(row: dict) -> bool:
+    """Whether ``row`` is the row its binding writes (:func:`bound_by`): alone, or joined last."""
+    return bound_by(row).split(JOIN)[-1] == row["prefix"]
+
+
 def row_regulators(row: dict) -> dict[str, list[Agent]]:
     """The regulators a statements record's ``row`` is signed on, by kind: for the row a
     coarse-grained chain ends with, those the rows folded into its rate imply

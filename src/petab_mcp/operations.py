@@ -1463,7 +1463,8 @@ def bound_rows(
     caller's :class:`notation.NotationError`); so are a repeated prefix, a row with no binding and
     a binding with no row, each by prefix. A binding keyed by several prefixes joined
     (``r1+r2``, :data:`statements.JOIN`) is a joint binding: its rows carry its policy and
-    parameters alike, and ``joint``, its key; each row is bound once, alone or joined."""
+    parameters alike, and ``joint``, its key. A row is built once per binding naming it, alone or
+    joined."""
     from . import notation
     from .statements import JOIN
 
@@ -1506,13 +1507,6 @@ def bound_rows(
                 cause="duplicate_prefix",
             )
     keys_of = {p: [k for k, parts in joined.items() if p in parts] for p in prefixes}
-    if twice := {p: ks for p, ks in keys_of.items() if len(ks) > 1}:
-        raise OperationError(
-            "make_changes: each row is bound once, alone or in one joint binding, but "
-            + "; ".join(f"row `{p}` is bound by {ks}" for p, ks in twice.items())
-            + ". NOTHING was applied.",
-            cause="unbound_binding",
-        )
     unbound = [p for p in prefixes if not keys_of[p]]
     if unbound:
         raise OperationError(
@@ -1532,7 +1526,7 @@ def bound_rows(
             cause="unbound_binding",
         )
     by_prefix = {row["prefix"]: row for row in rows}
-    out = {}
+    out: dict[tuple[str, str], dict] = {}
     for key, parts in joined.items():
         given = bindings[key]
         kinds = [by_prefix[p]["statement"] for p in parts]
@@ -1559,10 +1553,9 @@ def bound_rows(
             ) from exc
         binding["policy"] = notation.resolve_policy(binding["policy"], kind, library)
         for p in parts:
-            out[p] = {"statement": by_prefix[p]["statement"], "prefix": p} | binding_of(binding) | (
-                {"joint": key} if len(parts) > 1 else {}
-            )
-    return [out[p] for p in prefixes]
+            out[(p, key)] = {"statement": by_prefix[p]["statement"], "prefix": p} | binding_of(
+                binding) | ({"joint": key} if len(parts) > 1 else {})
+    return [out[(p, key)] for p in prefixes for key in keys_of[p]]
 
 
 def statements_model(session, record: dict) -> tuple[Any, list]:
@@ -1639,7 +1632,7 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
     so, and a new or changed row whose regulator also acts on a step taking the product away names
     that step. ``None`` where there is nothing to say."""
     from . import notation, regulation
-    from .statements import JOIN, REGULATORS
+    from .statements import JOIN, REGULATORS, bound_by
 
     def text(agent: dict) -> str:
         try:
@@ -1668,6 +1661,7 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
 
     before = {row["prefix"]: row for row in (base or {}).get("rows", [])}
     now = {row["prefix"]: row for row in record.get("rows", [])}
+    was_built = {(row["prefix"], bound_by(row)): row for row in (base or {}).get("rows", [])}
     bound_before, bound = (base or {}).get("bindings") or {}, record.get("bindings") or {}
     changed: dict[tuple[str, str, str, str, str], list[str]] = {}
     restored: dict[tuple[str, str, str], list[str]] = {}
@@ -1679,7 +1673,7 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
         emission = row.get("emission") or {}
         rate = emission.get("rate") or {}
         derived, why = emission.get("derived") or {}, rate.get("none", "")
-        old = before.get(row["prefix"])
+        old = was_built.get((row["prefix"], bound_by(row)))
         # A joined row's binding is its joint binding's (:data:`statements.JOIN`), and what a
         # chain's rate implies is every joined row's.
         joint, old_joint = (
@@ -1912,15 +1906,18 @@ def apply_statement_edits(
     amounts)`` — after ``edits`` change the stored statement ``record``
     (:func:`statements_to_antimony`'s), and one line per edit saying what it did.
 
-    A row is keyed by its prefix, which names its parameters and keys its binding. `add_row` takes
-    a row and its binding; `replace_row` rewrites a row's statement in its place, keeping with the
-    prefix its parameters' ids and fitted values, and its binding unless it gives one; `rebind`
-    changes a row's binding alone, its statement as it was, or with a prefix ``r1+r2`` joins rows
-    in one joint binding, which an ``add_row`` without a binding of its own may join. A seed is
+    A row is keyed by its prefix, which names its parameters and keys its own binding; it may be
+    bound alone and in any number of joint bindings. `add_row` takes a row and its binding;
+    `replace_row` rewrites a row's statement in its place, keeping with the prefix its parameters'
+    ids and fitted values, and its bindings, giving its own anew if it gives one; `rebind` gives
+    the binding of its key (a row's prefix, or ``r1+r2`` joining rows, which an ``add_row``
+    without a binding of its own may join), the others as they were; `unbind` takes the binding
+    of its key away; `remove_row` takes a row away with every binding naming it. A seed is
     keyed by its name (by
     default its form's, :func:`seed_name`), as :func:`statements_to_antimony` names it. Edits
     apply in order and an edit that names nothing raises, so the batch applies whole or not at all;
-    so does a second edit of one row, seed, amount or readout, which would undo the first.
+    so does a second edit of one row, binding, seed, amount or readout, which would undo the first,
+    and a row left with no binding.
     """
     from . import notation
     from .statements import JOIN
@@ -1958,15 +1955,15 @@ def apply_statement_edits(
     edited: dict[tuple[str, Any], int] = {}
     # Rows `add_row` gave no binding, each with its edit: refused unless a `rebind` joins it.
     unbound_added: dict[str, tuple[int, dict]] = {}
-    # Rows an edit left unbound by taking another row out of their joint binding, each with that
-    # edit and the binding: refused unless this batch binds them again.
+    # The rows of each binding an edit took away, with that edit and the binding: refused where
+    # the batch leaves one with no binding.
     dissolved: dict[str, tuple[int, dict, str]] = {}
 
-    def unjoin(i: int, edit: dict, parts) -> None:
-        for key in [k for k in bindings if set(str(k).split(JOIN)) & set(parts)]:
+    def unbind(i: int, edit: dict, keys) -> None:
+        for key in keys:
             del bindings[key]
-            for other in sorted(set(str(key).split(JOIN)) - set(parts)):
-                dissolved.setdefault(other, (i, edit, key))
+            for part in str(key).split(JOIN):
+                dissolved.setdefault(part, (i, edit, key))
 
     def once(i: int, edit: dict, kind: str, name) -> None:
         if (first := edited.setdefault((kind, name), i)) != i:
@@ -2008,31 +2005,34 @@ def apply_statement_edits(
                     unbound_added[prefix] = (i, edit)
                 rows[prefix] = row
                 if edit.get("binding"):
-                    unjoin(i, edit, [prefix])
+                    once(i, edit, "binding", prefix)
                     bindings[prefix] = edit["binding"]
                 summary.append(f"{op} {prefix}")
-            elif op == "rebind":
+            elif op in ("rebind", "unbind"):
                 prefix = edit.get("prefix")
-                parts = str(prefix).split(JOIN)
-                for part in parts:
-                    # A row this batch adds with no binding of its own is bound here, not twice.
-                    if part not in unbound_added:
-                        once(i, edit, "row", part)
-                    unbound_added.pop(part, None)
+                once(i, edit, "binding", prefix)
+                for part in str(prefix).split(JOIN):
                     if part not in rows:
                         raise fail(i, edit, no_row(part))
-                if not edit.get("binding"):
-                    raise fail(i, edit, "`binding` is the row's policy and parameter bindings, "
-                               "`<policy> <kind>=<binding> ...`")
-                unjoin(i, edit, parts)
-                bindings[prefix] = edit["binding"]
-                summary.append(f"rebind {prefix}")
+                if op == "unbind":
+                    if prefix not in bindings:
+                        raise fail(i, edit, f"no binding {prefix!r}; the bindings are "
+                                   f"{sorted(bindings)}")
+                    unbind(i, edit, [prefix])
+                else:
+                    if not edit.get("binding"):
+                        raise fail(i, edit, "`binding` is the row's policy and parameter "
+                                   "bindings, `<policy> <kind>=<binding> ...`")
+                    for part in str(prefix).split(JOIN):
+                        unbound_added.pop(part, None)
+                    bindings[prefix] = edit["binding"]
+                summary.append(f"{op} {prefix}")
             elif op == "remove_row":
                 once(i, edit, "row", edit.get("prefix"))
                 if edit.get("prefix") not in rows:
                     raise fail(i, edit, no_row(edit.get("prefix")))
                 del rows[edit["prefix"]]
-                unjoin(i, edit, [edit["prefix"]])
+                unbind(i, edit, [k for k in bindings if edit["prefix"] in str(k).split(JOIN)])
                 summary.append(f"remove_row {edit['prefix']}")
             elif op == "set_seed":
                 if edit.get("agent") is None or edit.get("amount") is None:
@@ -2073,9 +2073,8 @@ def apply_statement_edits(
     bound = {p for key in bindings for p in str(key).split(JOIN)}
     for prefix, (i, edit, key) in dissolved.items():
         if prefix in rows and prefix not in bound:
-            raise fail(i, edit, f"it takes row `{prefix}`'s joint binding `{key}` apart, which "
-                       f"leaves `{prefix}` unbound: `rebind` it in this batch, alone or joined",
-                       cause="unbound_row")
+            raise fail(i, edit, f"it takes binding `{key}` away, which leaves `{prefix}` unbound: "
+                       "`rebind` it in this batch, alone or joined", cause="unbound_row")
     for prefix, (i, edit) in unbound_added.items():
         raise fail(i, edit, "a new row needs its `binding`, its policy and parameter bindings: "
                    "`<policy> <kind>=<binding> ...`, or a `rebind` in this batch joining it "

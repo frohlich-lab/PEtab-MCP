@@ -479,6 +479,17 @@ def test_two_chains_folding_one_intermediate_both_build():
         library)
 
 
+@pytest.mark.parametrize("other, rate", [
+    (("y: Y binds MEK", "q: MEK{!Y} phosphorylates Q at S1"), "k*members_0_0"),
+    (("t: T increases MEK", "q: MEK phosphorylates Q at S1"), "k*subj_0")])
+def test_a_binding_beside_one_folding_its_catalyst_out_builds(other, rate):
+    """RAF -> MEK -> ERK folds MEK out of its rule, read nowhere; a binding whose folded row
+    changes MEK's amount is judged on its own rows."""
+    _build([(("r: RAF phosphorylates MEK at S218", "m: MEK{pS218} phosphorylates ERK at T185"),
+             "fold"), (other, "fold2")], _rate_of("Phosphorylation", "k*enz_0", "k"),
+           _rate_of("Phosphorylation", rate, "k", policy="fold2"))
+
+
 def test_a_joint_rate_reads_a_list_role_by_agent_then_statement():
     M.written({"statement_type": "Inhibition+Conversion", "policy": "f", "based_on": "mass_action",
                "rate": "k/(1 + subj_0/K)/(K + obj_from_0_1)", "parameters": ["k", "K"]},
@@ -1954,13 +1965,6 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
     ([(("d: IKB is degraded", "b: IKB binds NFKB", "m: NFKB{~IKB} moves from cytoplasm to nucleus"),
        "fold")], [_rate_of("Translocation", "k/(1+members_0_1/K)", "k", "K")], MechanismError,
      r"row 'd' folds into the rate of row 'm' with nothing carrying its effect: it has no subject"),
-    *[([(("r: RAF phosphorylates MEK at S218", "m: MEK{pS218} phosphorylates ERK at T185"), "fold"),
-        (other, "fold2")], [_rate_of("Phosphorylation", "k*enz_0", "k"),
-                            _rate_of("Phosphorylation", rate, "k", policy="fold2")], MechanismError,
-       rf"binding 'r\+m' folds `MEK` out of its reaction, read nowhere, .* but binding "
-       rf"'{other[0][0]}\+q' makes, changes or takes it away")
-      for other, rate in [(("y: Y binds MEK", "q: MEK{!Y} phosphorylates Q at S1"), "k*members_0_0"),
-                          (("t: T increases MEK", "q: MEK phosphorylates Q at S1"), "k*subj_0")]],
     # round twenty-nine: a folded row taking away what the reaction has or goes through, not as it
     # does.
     (*_folded(("d: S -> P by J", "p: S -> P + Q by K"), "k*(1+subj_0/subj_1)"), MechanismError,

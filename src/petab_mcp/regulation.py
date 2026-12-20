@@ -974,8 +974,8 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
     on a step taking the product away (:func:`_consuming`) is not signed. ``rows`` are
     :func:`mechanisms.assemble`'s, ``model`` the rows' rules as written, each binding's read on a
     model of its own (:func:`binding_model`), ``time`` over ``times`` (:func:`times`)."""
-    models: dict[str, pysb.Model] = {}
-    rates: dict[str, NetRate] = {}
+    models: dict[tuple, pysb.Model] = {}
+    rates: dict[tuple, NetRate] = {}
     readings = read_coefficients(model, rows, emissions, times, models, rates)
     stmts = {row[2]: row[0] for row in rows}
     out = []
@@ -993,7 +993,7 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
         failed = False
         try:
             model_ = _model_of(model, emission, models)
-            rate = rates.get(prefix) or _chain_rate(model_, emission, reaction, stmts)
+            rate = rates.get(_key(emission)) or _chain_rate(model_, emission, reaction, stmts)
         except MechanismError as exc:
             none = str(exc)
         except Exception:  # noqa: BLE001 - a check that breaks claims nothing; never a crash
@@ -1015,8 +1015,8 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
         kept = stored(rate) | ({"consumes": consumes} if consumes else {}) | (
             {"ill_posed": True} if ill else {})
         out.append(replace(emission, derived=_derived(_unupgraded(found, consumes)), rate=kept))
-    return [replace(e, rate={**e.rate, "coefficients": readings[e.prefix]})
-            if e.prefix in readings else e for e in out]
+    return [replace(e, rate={**e.rate, "coefficients": readings[_key(e)]})
+            if _key(e) in readings else e for e in out]
 
 
 def _chain_rate(model: pysb.Model, emission, reaction, stmts: dict, taken=None,
@@ -1103,9 +1103,14 @@ def binding_model(model: pysb.Model, rules) -> pysb.Model:
 
 def _model_of(model: pysb.Model, emission, models: dict) -> pysb.Model:
     """The model of ``emission``'s binding (:func:`binding_model`), built once into ``models``."""
-    if emission.prefix not in models:
-        models[emission.prefix] = binding_model(model, emission.rules)
-    return models[emission.prefix]
+    if _key(emission) not in models:
+        models[_key(emission)] = binding_model(model, emission.rules)
+    return models[_key(emission)]
+
+
+def _key(emission) -> tuple:
+    """``emission``'s row and binding: a row is built once per binding naming it."""
+    return emission.prefix, emission.joint
 
 
 def _concrete(model: pysb.Model, cp: pysb.ComplexPattern, bonds: dict
@@ -1153,18 +1158,18 @@ def _concrete(model: pysb.Model, cp: pysb.ComplexPattern, bonds: dict
 
 
 def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, models: dict,
-                      rates: dict[str, NetRate]) -> dict[str, list[dict]]:
+                      rates: dict[tuple, NetRate]) -> dict[tuple, list[dict]]:
     """How each joint binding's reaction moves with the inputs it takes, beside what mass action
-    does: its net rate (:func:`_chain_rate`, kept in ``rates`` by prefix for :func:`record` to sign
-    every other input by), what its rates read of each an amount of its own, on the binding's own
-    model (:func:`binding_model`, kept in ``models`` so), signed as J is
+    does: its net rate (:func:`_chain_rate`, kept in ``rates`` by :func:`_key` for :func:`record`
+    to sign every other input by), what its rates read of each an amount of its own, on the
+    binding's own model (:func:`binding_model`, kept in ``models`` so), signed as J is
     (:func:`_coefficient`), ``time`` over ``times``; where there is none, the coefficient
     (:func:`_reading`) of each rule making the last row's claim, unless another step reads the input
     too: nothing is claimed then, nor of an input the rules only bind, but a step's, which
     mass action carries, or that no rule making the claim takes, and ``why``. Each
-    binding's readings, by the prefix of its row joined last, for :func:`resign` to sign again on
-    a version's bounds and :func:`operations.refuse_reversed_chains` to refuse one against its
-    chain. Refused: an input read only where the net rate does not move with it."""
+    binding's readings, by the :func:`_key` of its row joined last, for :func:`resign` to sign
+    again on a version's bounds and :func:`operations.refuse_reversed_chains` to refuse one
+    against its chain. Refused: an input read only where the net rate does not move with it."""
     from collections import Counter
 
     from indra.statements import Complex
@@ -1177,7 +1182,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
     from .statements import taken_and_made
 
     stmts = {row[2]: row[0] for row in rows}
-    readings: dict[str, list[dict]] = {}
+    readings: dict[tuple, list[dict]] = {}
     for emission in emissions:
         if not emission.joint or emission.prefix != emission.joint[-1]:
             continue
@@ -1254,7 +1259,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
                     amounts["c"] in value.free_symbols for rx in steps
                     if any(rx["reactants"].count(i) > rx["products"].count(i) for i in holding)
                     for value, amounts in [_reading(own, rx, {"c": species})]):
-                readings.setdefault(emission.prefix, []).append(says(by, agent, want) | {
+                readings.setdefault(_key(emission), []).append(says(by, agent, want) | {
                     "way": None,
                     "why": f"no rule of the binding makes the claim of row {key[-1]!r}"})
             elif any(rx["reactants"].count(i) > (0 if whole else rx["products"].count(i))
@@ -1267,13 +1272,13 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
                 if reads:
                     found.append((by, agent, want, (species, holding), reads, whole))
                 elif want and _form(agent) in asked and not set(by) <= steps_of:
-                    readings.setdefault(emission.prefix, []).append(says(by, agent, want) | {
+                    readings.setdefault(_key(emission), []).append(says(by, agent, want) | {
                         "way": None, "why": f"its rules only bind {agent.name}, reading its amount "
                                             "nowhere beside what the reaction takes"})
         whole = none = None
         try:
             if found:
-                whole = rates[emission.prefix] = _chain_rate(own, emission, claim, stmts, {
+                whole = rates[_key(emission)] = _chain_rate(own, emission, claim, stmts, {
                     f"c{k}": at for k, (*_, at, _, _) in enumerate(found)},
                     {f"c{k}" for k, f in enumerate(found) if f[-1]})
         except MechanismError as exc:
@@ -1284,7 +1289,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
             if not want:  # both ways: either moves with its rows
                 continue
             said = says(by, agent, want) | ({"whole": True} if whole_ else {})
-            kept = readings.setdefault(emission.prefix, [])
+            kept = readings.setdefault(_key(emission), [])
             if whole is not None:
                 rate = replace(whole, regulators={"c": whole.regulators[f"c{k}"]})
                 way = _coefficient(*_timed(rate, times), emission.prefix, want)

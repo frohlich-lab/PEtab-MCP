@@ -1254,7 +1254,7 @@ def assemble(
     """Build the whole model from ``(statement, policy, prefix)`` rows, each optionally with a
     fourth element, its parameter binding (:func:`bind`), and a fifth, the key of the joint binding
     it is one of (``r1+r2``, :data:`statements.JOIN`),
-    whose rows carry its policy and parameter binding alike and are built and bound once.
+    whose rows carry its policy and parameter binding alike and are built once for it.
 
     ``entities`` (species id to ``Agent``, from the problem's entity map) joins the monomer
     pass, so a species the problem observes has its monomer and sites even when no row names it.
@@ -1389,14 +1389,14 @@ def _units(rows: list[tuple]) -> list[tuple]:
     """``rows`` as they are built, ``(statement, policy, prefix, positions)``: a row bound alone as
     itself, and the rows of one joint binding once, their statements in its order under its key,
     linked up (:func:`_refuse_unlinked`)."""
-    at = {row[2]: i for i, row in enumerate(rows)}
+    at = {(row[2], row[4]): i for i, row in enumerate(rows)}
     units, seen = [], set()
     for i, (stmt, policy, prefix, _, joint) in enumerate(rows):
         if not joint:
             units.append((stmt, policy, prefix, (i,)))
         elif joint not in seen:
             seen.add(joint)
-            members = tuple(at[p] for p in joint.split(JOIN))
+            members = tuple(at[(p, joint)] for p in joint.split(JOIN))
             over = tuple(rows[j][0] for j in members)
             _refuse_unlinked(joint, over)
             units.append((over, policy, joint, members))
@@ -3288,7 +3288,7 @@ def refuse_unfolded(
             name in took and name not in gave)
 
     stmts = {row[2]: row[0] for row in rows}
-    ends = {e.joint[-1]: e for e in emissions if e.joint}
+    ends = {e.joint: e for e in emissions if e.joint}
 
     def met(agent: Agent) -> bool:  # seeded, from any side, or made by a rule
         form = {"agent": agent.to_json(), "any": False}
@@ -3317,12 +3317,10 @@ def refuse_unfolded(
         c, changes = _subject(stmt), {_n(x.name) for x in _changes(stmt)}
         out = {_n(c.name)} & {_n(x.name) for p in emission.folded for x in _changes(stmts[p])} - (
             changes) if c is not None else set()
-        # A composite reads what it keeps of the last row: its catalysts; a chain, its inputs and
-        # what it folds out unread, which it takes as present.
+        # A composite reads what it keeps of the last row: its catalysts; a chain, its inputs.
         named = [x for x in named_agents(stmt) if not (emission.reaction and _n(x.name) in changes)
                  and _n(x.name) not in out]
         named += [Agent._from_json(a) for given in emission.implied.values() for a in given]
-        named += [Agent._from_json(f["agent"]) for f in emission.folded_forms if f.get("amount")]
         built.append((Composed.from_json(emission.reaction) if emission.reaction else stmt, named,
                       prefix, joint, out))
     for emission in emissions:
@@ -3376,19 +3374,6 @@ def refuse_unfolded(
                 label = f"row {prefix!r}" if len(joint) == 1 else f"binding {JOIN.join(joint)!r}"
                 if hit and label not in rows_:
                     rows_.append(label)
-            if form.get("amount") and not form.get("read"):  # folded elsewhere, as written
-                for (reaction, _, prefix, *_), other in zip(rows, emissions):
-                    joint = other.joint
-                    if not joint or set(joint) & set(emission.joint) or prefix not in ends[
-                            joint[-1]].folded:
-                        continue
-                    taken, given = taken_and_made(reaction)
-                    label = f"binding {JOIN.join(joint)!r}"
-                    if label not in rows_ and (amount(taken, given, form) or isinstance(
-                            reaction, Complex) and any(
-                            _n(m.name) == _n(Agent._from_json(form["agent"]).name)
-                            for m in reaction.members)):
-                        rows_.append(label)
             # Read by its rules too: a scheme's may make more than its rows claim.
             for other in emissions:
                 joint = other.joint or (other.prefix,)
@@ -3436,8 +3421,8 @@ def refuse_unfolded(
             uses = "; ".join(f"{', '.join(who)} {verbs[len(who) > 1]}" for who, verbs in (
                 (rows_, does), (seeds, (f"starts it{how}", f"start it{how}")), (species, ("reads it", "read it"))
             ) if who)
-            fix = (["join those rows into the binding where they drive its reaction, or repeat "
-                    "the rows forming what they need in a binding of their own"]
+            fix = (["join those rows into the binding where they drive its reaction, or bind "
+                    "the rows forming what they need in a binding of their own too"]
                    if rows_ else []) + (
                 ["seed or read what the reaction takes or makes"]
                 if species or seeds and not form.get("amount") else [])

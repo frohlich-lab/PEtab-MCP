@@ -1021,11 +1021,11 @@ def test_set_seed_takes_its_seed_flat():
                                            "amount": 1}])
 
 
-def test_a_batch_editing_one_row_twice_is_refused_naming_it():
+def test_a_batch_editing_one_binding_twice_is_refused_naming_it():
     """alkan r3 sent three `rebind`s to row `c2S`: the last won, and the bounds for the others
     named ids that never existed (#251)."""
     rebind = {"op": "rebind", "prefix": "c2S", "binding": "mass_action kf=k1"}
-    with pytest.raises(OperationError, match=r"`statement_edits\[0\]` edits row 'c2S' already"):
+    with pytest.raises(OperationError, match=r"`statement_edits\[0\]` edits binding 'c2S'"):
         O.apply_statement_edits(_RECORD, [rebind, {**rebind, "binding": "mass_action kf=k2"}])
     with pytest.raises(OperationError, match="edits seed 'A' already"):
         O.apply_statement_edits(_RECORD, [{"op": "set_seed", "agent": "A", "amount": 1},

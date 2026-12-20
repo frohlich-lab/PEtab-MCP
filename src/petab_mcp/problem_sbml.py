@@ -1093,7 +1093,7 @@ def _stateless_catalysts(rows, emissions, constant: set[str]) -> list[str]:
                 f"condition sets it, so nothing upstream of {enzyme.name} moves the rate."
             )
         out.append(text)
-    return out
+    return list(dict.fromkeys(out))  # a row bound twice is told once
 
 
 def _names(amount: float | str) -> set[str]:
