@@ -47,7 +47,9 @@ Principles to hold onto when extending this package.
   made new), and each making what a step makes alike; their reactions on the forms the rows write
   (from the one the model starts a molecule in, where no row makes it new) are a stoichiometric
   matrix, and every elementary flux vector through the last row gives the one net reaction they
-  compose into, per turn of it, scaled to whole molecules, what goes round left out to drive it (E
+  compose into (none drawing on what the model starts with where one draws on nothing: `S -> Dd`,
+  `Dd -> S` beside `A -> S`, `S -> P` compose into `A -> P`), per turn of it, scaled to whole
+  molecules, what goes round left out to drive it (E
   of `E + S -> ES`, `ES -> E + P`), each molecule in every state the rows write it in but one the
   forms it stands for differ in (S of `S -> P by K` beside `S{pS5} -> P by J`). What the
   last row makes is its own (a row taking it after is downstream); a complex is used up whole, a
@@ -59,10 +61,14 @@ Principles to hold onto when extending this package.
   the ways through turning back those on them (a phosphatase beside its kinase, in one row or
   two; `C -> A` beside `A -> B`, `B -> C` before `C -> P`; both, cycling what the last row takes,
   before `S{-pS1} is degraded`; off the reaction's way, a row
-  undoing another whose product no third row takes or reads, PTEN beside PI3K; with no subject,
-  RAS turning itself off or a complex coming apart, left to the constant); a drain or a
-  competitor of what a step takes; a loop beside the ways through (LDH's `PYR + NADH -> LAC +
-  NAD` beside GAPDH's `G3P + NAD -> BPG + NADH` before MDH1's `OAA + NADH -> MAL + NAD`); a
+  undoing another as both are written, whose product no third row takes or reads, PTEN beside
+  PI3K, not NF1 binding `RAS{gtpbound:on}` beside its release of `RAS{gtpbound:off}`, though a
+  GEF turns `gtpbound`; with no subject, driven by what goes round it, as by a catalyst (F of `F
+  + S{pS1} -> FS`, `FS -> F + S{-pS1}`), or with none, RAS turning itself off or a complex coming
+  apart, left to the constant); a drain or a
+  competitor of what a step takes; a loop beside the ways through making none of what the reaction
+  makes (LDH's `PYR + NADH -> LAC + NAD` beside GAPDH's `G3P + NAD -> BPG + NADH` before MDH1's
+  `OAA + NADH -> MAL + NAD`); a
   source of what goes round, as of the catalyst `by K` names
   (`X increases K` beside `K + S -> KS`, `KS -> K + P`); a row turning only on a detour, a way
   through making what one with fewer of its rows makes (K's phosphorylation of S, undone before
@@ -86,7 +92,8 @@ Principles to hold onto when extending this package.
   folded row names as its cause, its subject or a binding's members (a ligand of the enzyme, IkB
   holding back the NF-kB the last row moves), or what a row with no subject and nothing driving it
   converts into something (a degradation, acting only by its target's loss, has none and is bound
-  apart), or a cause only what it drives gives back (E of `E + S -> ES`, `ES -> E + P`). A cause
+  apart), or a cause only what it drives gives back (E of `E + S -> ES`, `ES -> E + P`, and of
+  `E is degraded` beside them). A cause
   another row makes in the state the row names stands for that row's inputs (MEK of `MEK{pS218}`,
   EGFR of `EGFR{!EGF}`, and of the `EGFR{pY1068}` GRB2 binds, made by its own autophosphorylation),
   and a row with no subject fed all it converts for the rows feeding it (REN of `AGT -> ANG1 by
@@ -108,7 +115,9 @@ Principles to hold onto when extending this package.
   new, or, neither making anything new nor another molecule, taking away what it takes away (a
   second source: `J phosphorylates S at S1` beside `K phosphorylates S at S1`, `X inhibits EGFR`
   beside `EGF inhibits EGFR`, `T increases B` beside `U increases B`, two degradations of M; not
-  `M -> N by E` beside `M is degraded`), down putting it back (a
+  `M -> N by E` beside `M is degraded`), down putting back all it changes (not the activation
+  giving back the `K{activity:on}` that `K{activity:on} + C{activity:off} -> K{activity:off} +
+  C{activity:on}` spends, which drives it up as GAPDH drives MDH1; a
   phosphatase beside its kinase, a GEF beside a GAP, an inhibitor beside an activator of one
   target, a conversion back, PTEN's beside PI3K's, or beside a step, each spelt as its row writes
   it, a state or partner left unwritten the one the molecule starts in). Every row drives it along
@@ -116,8 +125,11 @@ Principles to hold onto when extending this package.
   form it makes or takes, a molecule made new or taken away, a bound partner with it) drives a rule
   reading it in a state it refutes, or is carried through a rule taking it unread (a move of what a
   kinase primed), never into one putting it back as it was (T's new M drives no degradation of it),
-  nor, through rules each converting what it reads one for one, into the last row reading what the
-  row took as it took it (LDH's NAD turned back into NADH for MDH1), nor a molecule taken away into
+  nor what it makes, through rules each converting what they read, into a rule taking a molecule
+  some conservation law of the binding's rules weighs as both that rule and the row take it: no
+  more comes back than went (LDH's NAD turned back into NADH for MDH1; the A J phosphorylates, put
+  back by `A{pS1} -> B`, `B -> A`; not the S `S binds E` frees E{!S} to make of P, read, not
+  converted), nor a molecule taken away into
   a rule taking it away alike (two degradations, two converters making all the reader makes; not
   LDH's NADH into MDH1), and a rule driven by a molecule it uses up leaves no less of it, or,
   driven by its state, less of it in the state it was in before, each path signed by the product of
@@ -144,7 +156,8 @@ Principles to hold onto when extending this package.
   I by E`, `I -> B by K`, saturating), a composite's
   rate reading what its steps make and use up, a folded row taking away a molecule the rate reads
   that a row outside the binding makes (it would only build up), steps that are not one reaction
-  (two ways through the last row with two nets, or one that changes nothing beside one that does,
+  (two ways through the last row with two nets, or a loop beside them making what it makes, as
+  `X + NADH -> MAL + NAD` with GAPDH beside MDH1, or one that changes nothing beside one that does,
   as an unspelt row taking back what it makes: `E + S -> ES`, `ES -> E + S{pS1}`, write
   `S{-pS1}`; half a complex, one member of a homodimer turned; a trimer; a step on no way through
   it, nor beside them making only what it makes, as `J increases P` does, or changing its

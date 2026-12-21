@@ -2611,12 +2611,12 @@ def test_a_chain_on_a_seeded_molecule_builds(rows, law, seed, implied):
                 "p: EGFR{pY1068} phosphorylates SHC at Y317"), "fold")],
              _rate_of("Phosphorylation", "k*members_0_0/(K+members_0_0)", "k", "K"),
              {"activated_by": ["EGF"]}, {}),
-            # A row turning two molecules, one spent on the other, lowered by one putting back the
-            # one it spends.
+            # A row turning two molecules, one spent on the other, raised by one putting back the
+            # one it spends, as GAPDH raises MDH1 (round forty-one).
             ([(("x: X activates K", "r: K{activity:on} + C{activity:off} -> K{activity:off} + "
                 "C{activity:on}"), "fold"), ("z: L activates K", "indra_default")],
              _rate_of("Conversion", "k*(1+subj_0)", "k", based_on="mass_action"),
-             {"inhibited_by": ["X"]}, {"inhibited_by_0": "activated_by"}),
+             {"activated_by": ["X"]}, {}),
         ]],
     # round twenty-one: a phosphatase undoing a removal chain's step lowers it.
     ([(("k: K phosphorylates S at S1", "p: P dephosphorylates S at S1", "d: S{pS1} is degraded"),
@@ -3363,6 +3363,82 @@ def test_every_cycle_builds(rows, law, reaction, implied):
             _kinds(end)) == (reaction, implied)
 
 
+_HK, _GPI = "h: GLC + ATP -> G6P + ADP by HK", "g: G6P -> F6P by GPI"
+
+
+@pytest.mark.parametrize("rows, law, reaction, implied", [
+    # A phosphatase in two rows written with bonds: its release frees MKP to bind more (down) and
+    # ERK for MEK to turn again (up).
+    (("k: MEK phosphorylates ERK at T185", "m: MKP binds ERK{pT185}",
+      "n: MKP{!ERK} -> MKP{~ERK} + ERK{-pT185, ~MKP}",
+      "e: ERK{pT185, ~MKP} phosphorylates ELK1 at S383"), "k*obj_from", None,
+     {"activated_by": ["MEK"], "modulated_by": ["MKP"]}),
+    # A cofactor spelt as one molecule in two states signs as two molecules do.
+    (("g: G3P + NAD{-pS1} -> BPG + NAD{pS1} by GAPDH",
+      "l: PYR + NAD{pS1} -> LAC + NAD{-pS1} by LDH",
+      "m: OAA + NAD{pS1} -> MAL + NAD{-pS1} by MDH1"), "k", "G3P + OAA -> BPG + MAL",
+     {"activated_by": ["GAPDH"], "inhibited_by": ["LDH"]}),
+    # A buffer or reservoir off the route, as its one-row version.
+    (("a: A -> B by K", "x: B -> D by P", "y: D -> B by Q", "e: B -> C by J"), "k", "A -> C",
+     {"activated_by": ["K", "Q"], "inhibited_by": ["P"]}),
+    (("a: A -> S", "d: S -> Dd", "e: Dd -> S", "z: S -> P"), "k", "A -> P", {}),
+    ((_HK, "s: G6P -> G1P by PGM", "r: G1P -> G6P by PGM", _GPI), "k", "ATP + GLC -> ADP + F6P",
+     {"activated_by": ["HK"], "modulated_by": ["PGM"]}),
+    # A drain of the catalyst going round, read.
+    (("a: E + S -> ES", "b: ES -> E + P", "d: E is degraded", "u: P -> Z"), "k*obj", "S -> Z",
+     {"activated_by": ["E"]}),
+    # A competing substrate: the catalyst going round optional beside it.
+    (("a: E + S1 -> ES1", "b: E + S2 -> ES2", "d: ES2 -> E + P2", "c: ES1 -> E + P1"),
+     "k*obj_from_0_0/(1+obj_from_1_1/K)", "S1 -> P1", {"inhibited_by": ["S2"]}),
+    # A co-product catalysing a later step; a binding's partner made with the last row's product.
+    (("a: A -> B + E", "b: B -> C by E", "c: C -> D"), "k", "A -> D + E", {}),
+    (("r1: EGF binds EGFR", "r0: EGFR{!EGF} -> EGFR{~EGF} + EGF{~EGFR}",
+      "r2: EGFR{!EGF} autophosphorylates at Y1068"), "k", "EGFR + EGF -> EGFR{pY1068, !EGF}", {}),
+    (("x: X activates E", "e: E{activity:on} + S -> ES", "f: ES -> E{activity:on} + P"), "k",
+     "S -> P", {"activated_by": ["X"]}),
+    # A GAP in two rows beside a GEF row, as beside the GEF's conversion.
+    (("g: SOS is a GEF for RAS", "b: NF1 binds RAS{gtpbound:on}",
+      "h: NF1{!RAS} -> NF1{~RAS} + RAS{gtpbound:off, ~NF1}",
+      "r: RAS{gtpbound:on, ~NF1} phosphorylates RAF at S338"), "k*obj_from", None,
+     {"activated_by": ["SOS"], "modulated_by": ["NF1"]}),
+    # A phosphatase in two rows, read, as its one row; drained too.
+    (("a: K phosphorylates S at S1", "f: F + S{pS1} -> FS", "g: FS -> F + S{-pS1}",
+      "z: S{pS1} -> P"), "k*obj_from_0_1", "S -> P",
+     {"activated_by": ["K"], "inhibited_by": ["F"]}),
+    (("a: K phosphorylates S at S1", "f: F + S{pS1} -> FS", "g: FS -> F + S{-pS1}",
+      "d: F is degraded", "z: S{pS1} -> P"), "k*obj", "S -> P",
+     {"activated_by": ["K"], "inhibited_by": ["F"]}),
+])
+def test_a_chain_builds_as_round_forty_one_found_it_should(rows, law, reaction, implied):
+    """Round forty-one."""
+    built, definitions = _folded(rows, law)
+    end = _end(_build(built, *definitions))
+    assert (M._said_reaction(M.Composed.from_json(end.reaction), {}) if end.reaction else None,
+            _kinds(end)) == (reaction, implied)
+
+
+@pytest.mark.parametrize("rows, law, apart, match", [
+    (("a: E + B -> ES", "b: ES -> E + B{pS1}", "z: B moves from cytoplasm to membrane"), "k", (),
+     "two ways"),
+    (("a: E + S -> ES", "b: ES -> E + P", "d: E is degraded", "u: P -> Z"), "k", (),
+     r"E, an input of it, is read nowhere: read it by its role \(`obj`\)"),
+    # A loop making the product from another substrate is a second way, as its row alone is.
+    (("g: G3P + NAD -> BPG + NADH", "l: X + NADH -> MAL + NAD", "m: OAA + NADH -> MAL + NAD"),
+     "k*obj_from_0_1*obj_from_1_1", (), r"two ways.*`G3P \+ X -> BPG \+ MAL`"),
+    # What a row joins its catalyst into is folded away, whatever else it makes.
+    (("a: E + S -> ES + X", "d: ES -> E + P"), "k*obj_to_0_0", (("n: Y -> ES", "indra_default"),),
+     "folds `ES` away"),
+    # Too many ways through, refused as soon as the cap is passed.
+    (("a: R binds R", "b: K0 phosphorylates R at S1", "c: K1 phosphorylates R at S2",
+      "d: K2 phosphorylates R at S3", "z: R{!R, pS1, pS2, pS3} -> P"), "k", (),
+     "more forms, or ways through them"),
+])
+def test_a_chain_is_refused_as_round_forty_one_found_it_should_be(rows, law, apart, match):
+    """Round forty-one."""
+    built, definitions = _folded(rows, law, apart=apart)
+    with pytest.raises(MechanismError, match=match):
+        _build(built, *definitions)
+
 
 def test_a_way_through_starts_from_a_seeded_mutant():
     """Round thirty-nine: a mutant the model seeds is a form it starts in."""
@@ -3410,9 +3486,10 @@ def test_a_degradation_takes_its_partners_and_feeds_nothing():
 
 
 @pytest.mark.parametrize("last, given", [
-    ("u: P2 -> Z", {(1, 0): {"E"}}), ("u: P1 + P2 -> Z", {(1, 0): {"E"}})])
+    ("u: P2 -> Z", {(1, 0): {"E"}}), ("u: P1 + P2 -> Z", {(0, 1): {"EP"}, (1, 0): {"E"}})])
 def test_a_ping_pong_gives_its_catalyst_back_whichever_product_the_last_row_takes(last, given):
-    """Round forty: halves as far from the last row as each other give back as the farther."""
+    """Round forty: a half gives back what goes round to one no nearer the last row, so halves as
+    near as each other each to the other, whichever is written first (round forty-one)."""
     rows = ("a: E + S1 -> EP + P1", "b: EP + S2 -> E + P2", last)
     over = tuple(stmts_from_json([with_defaults(_row(r)["statement"]) for r in rows]))
     assert influence.given_back(over, ["a", "b", "u"]) == given
@@ -3434,9 +3511,9 @@ _E9, _J10 = "e: E phosphorylates K at S9", "j: J phosphorylates K{pS9} at S10"
     ((_E9, _J10, "d: D decreases K{-pS10}", "p: K{-pS9}"), [{-1}, set(), set()]),
     (("a: A -> K by E", "j: J phosphorylates K at S9", "m: K moves from cytoplasm to nucleus",
       "d: D decreases K{pS9, @nucleus}", "p: K{@cytoplasm}"), [{1}, set(), {-1}, set()]),
-    # A, given back in another state than it was taken in, is not put back.
+    # A, given back as it starts, the state J took it in, is put back (round forty-one).
     (("j: J phosphorylates A at S1", "a: A{pS1} -> B by U", "b: B -> A by V", "p: A{-pS1}"),
-     [{-1, 1}, {1}, {1}]),
+     [{-1}, {1}, {1}]),
     (("a: E + S{pS1} -> ES", "b: ES -> E + S", "p: S{-pS1}"), [{1}, {1}]),
     # Each step of a binding of three is driven by X: less X frees none.
     (("a: X -> Z by E", "b: X binds L binds Y", "p: X{~L}"), [{-1}, {-1}]),

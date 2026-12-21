@@ -16,6 +16,7 @@ path; a row with paths of both is unsigned."""
 
 from __future__ import annotations
 
+from collections import Counter
 from copy import deepcopy
 from itertools import count, product
 
@@ -78,11 +79,35 @@ def _signed(over: tuple[Statement, ...], rows: list[str]) -> tuple:
     return _known[key]
 
 
+def _conserved(ways: list[Action]) -> frozenset[str]:
+    """The molecules some conservation law of ``ways`` weighs: a weight on each molecule, none
+    negative, whose sum no way changes (NAD and NADH of `PYR + NADH -> LAC + NAD` beside `G3P +
+    NAD -> BPG + NADH`; not M of `M -> N + N` beside `N -> M`), by double description."""
+    nets = []
+    for w in ways:
+        net = Counter(m[0] for cp in w.makes for m in cp)
+        net.subtract(m[0] for cp in w.takes for m in cp)
+        nets.append(net)
+    laws = [{x: 1} for x in sorted({x for net in nets for x in net})]
+    for net in nets:
+        def dot(law: dict) -> int:
+            return sum(v * net[x] for x, v in law.items())
+
+        up, down = [g for g in laws if dot(g) > 0], [g for g in laws if dot(g) < 0]
+        laws = [g for g in laws if not dot(g)]
+        for p, q in product(up, down):
+            law = Counter({x: -dot(q) * v for x, v in p.items()})
+            law.update({x: dot(p) * v for x, v in q.items()})
+            if not any(g.keys() <= law.keys() for g in laws):
+                laws.append(dict(law))
+    return frozenset(x for law in laws for x in law)
+
+
 def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
     from .constraints import _subject
     from .mechanisms import (
         BASAL, INDRA_DEFAULT, MASS_ACTION, REGISTRY, _compatible, _emit, _roles,
-        _state_unwritten,
+        _state_unwritten, default_state,
     )
 
     binding = JOIN.join(rows)
@@ -130,39 +155,55 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
                for e in emissions]
     direct = [frozenset() if i == end else _direct(forward[i], forward[end])
               for i in range(len(over))]
+    kept = _conserved([w for e in emissions for rule in e.rules
+                       for w in actions(model.rules[rule])])
 
-    def walk(frontier: list[Token], seen: frozenset[int], took: tuple = (), back: tuple = ()
-             ) -> set[int]:
+    def returns(t: Token, took: tuple) -> bool:
+        """Whether ``t`` gives back a molecule some conservation law holds as a row ``took`` it,
+        ``(complex, molecule)``, sites it leaves unwritten as the model starts them."""
+        def started(x, y) -> bool:
+            start = default_state(model.monomers[x[0]])
+            return all(site in y[2] or v[0] in (None, start.get(site)) and v[1] in (
+                None, pysb.WILD) for site, v in x[2].items())
+        return t.sign > 0 and any(t.complex[p][0] in kept and glue(cp, t.complex, m, p) is not None
+                   and started(t.complex[p], cp[m]) for p in t.whole | {p for p, _ in t.marks}
+                   for cp, m in took)
+
+    def walk(frontier: list[Token], seen: frozenset[int], took: tuple = ()) -> set[int]:
         """The signs of the paths from ``frontier`` to the last row, each through a row once:
         into a row reading a token, on from what that row leaves, or carried through a row taking
         it unread; ending in the last row, or, going on too, by its direct effect in a row
-        changing what the last row changes. A path through rows each converting what it reads
-        one for one gives the last row nothing ``back`` as its row ``took`` it, ``(complex,
-        molecule)``: it can bring back no more (LDH's NAD, turned back into NADH by GAPDH, for
-        MDH1)."""
+        changing what the last row changes. A path gives a row nothing of a molecule conserved
+        back as its row ``took`` it (:func:`_conserved`): it can bring back no more (LDH's NAD,
+        turned back into NADH by GAPDH, for MDH1; E of `E + S2 -> ES2`, `ES2 -> E + P2`)."""
         found = set()
         for j in set(range(len(over))) - seen:
             for t in frontier:
                 read = [drives(t, way, j == end) for way in forward[j]]
-                if any(read) and j == end:
-                    if not any(glue(cp, t.complex, m, p) is not None
-                               for p in t.whole for cp, m in back):
-                        found.add(t.sign)
+                if any(read) and returns(t, took) and any(  # as the reader takes it too
+                        glue(cp, way.takes[d], m, q) is not None
+                        for way, r in zip(forward[j], read) for d, q in r for cp, m in took):
+                    pass
+                elif any(read) and j == end:
+                    found.add(t.sign)
                 elif any(read):
-                    one = all(k in way.gone and len(way.new) <= len(way.gone)
-                              for way, r in zip(forward[j], read) for k in r)
+                    # Converted on, not read as a catalyst (E{!S} of `P -> S by E{!S}`).
+                    on = all((d, q) in way.gone or any(c[:2] == (d, q) for c in way.changed)
+                             for way, r in zip(forward[j], read) for d, q in r)
                     found |= {t.sign * y for y in direct[j] | walk(
                         [x for way, r in zip(forward[j], read) for x in tokens(way, r)],
-                        seen | {j}, back=(took or back) if one else ())}
+                        seen | {j}, took if on else ())}
                 if j != end:
-                    found |= walk([x for way in forward[j] for x in carry(t, way)], seen | {j})
+                    found |= walk([x for way in forward[j] for x in carry(t, way)], seen | {j},
+                                  took)
         return found
 
     def start(i: int) -> frozenset[int]:  # a way back walks into no row it turns back but the last
         return frozenset({i, *back.get(i, ())} - {end})
 
     def took(i: int) -> tuple:
-        return tuple((w.takes[c], m) for w in forward[i] for c, m in w.gone)
+        return tuple((w.takes[c], m) for w in forward[i]
+                     for c, m in w.gone | {(c, m) for c, m, _ in w.changed})
 
     rows_found = tuple(frozenset({1}) if i == end else direct[i] | frozenset(
         walk([t for w in forward[i] for t in tokens(w)], start(i), took(i)))
@@ -202,9 +243,9 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
 
     def carried(j: int, k: int) -> set[str]:
         """What row ``j`` gives back to row ``k`` feeding it, a catalyst of theirs (:func:`fed`),
-        in a form ``k`` takes; ``k`` farther from the last row, or as far and written first."""
-        far = (near.get(k, end + 1), -k) > (near.get(j, end + 1), -j)
-        if k == end or not feeds[(k, j)] or not far:
+        in a form ``k`` takes; ``k`` no nearer the last row."""
+        far = near.get(k, end + 1) >= near.get(j, end + 1)
+        if not feeds[(k, j)] or not far:
             return set()
         if len(sides[k][0]) < 2 or sum(e > 0 for _, e in sides[j][1]) < 2:
             return set()
@@ -239,19 +280,24 @@ def _forward(ways: list[Action]) -> list[Action]:
 
 def _direct(mine: list[Action], last: list[Action]) -> frozenset[int]:
     """The ways a row whose ``mine`` change what the last row's ``last`` change drives that
-    change: ``1`` changing a site as they do, making the molecule new as they make it and all else
-    they make new (not LDH's NAD beside MDH1's), or, neither making anything new, taking it away as
-    they do, a second source; ``-1`` putting it back, a site
-    turned back or the molecules they make taken back into those they take (PTEN's `PIP3 -> PIP2`
-    beside `PIP2 -> PIP3`)."""
+    change: ``1`` changing a site as they do or making the molecule new as they make it, and all
+    else they make new (not LDH's NAD beside MDH1's, nor its N{-pS1}), or, neither making anything
+    new, taking it away as they do, a second source; ``-1`` putting it back, a site turned back,
+    the molecules they make taken back into those they take (PTEN's `PIP3 -> PIP2` beside `PIP2 ->
+    PIP3`)."""
     out = set()
     for w, o in product(mine, last):
-        if o.new and o.gone and all(any(glue(w.takes[c], o.makes[e], m, n) is not None
-                                        for c, m in w.gone) for e, n in o.new) and all(
-                any(glue(w.makes[c], o.takes[d], m, n) is not None for c, m in w.new)
-                for d, n in o.gone):
+        undone = all(any(glue(w.takes[c], o.makes[e], m, n) is not None for c, m in w.gone)
+                     for e, n in o.new) and all(any(
+                         glue(w.makes[c], o.takes[d], m, n) is not None for c, m in w.new)
+                                                for d, n in o.gone) and all(
+            any(site == theirs and agree(was, after) and agree(now, before)
+                for (_, _, site), (was, now) in w.changed.items())
+            for (_, _, theirs), (before, after) in o.changed.items())
+        alike = {o.makes[e][n][0] for e, n in o.new} <= {w.makes[c][m][0] for c, m in w.new}
+        if o.new and o.gone and undone:
             out.add(-1)
-        if {o.makes[e][n][0] for e, n in o.new} <= {w.makes[c][m][0] for c, m in w.new} and any(
+        if alike and any(
                 glue(w.makes[c], o.makes[e], m, n) is not None
                 for (c, m), (e, n) in product(w.new, o.new)) or not o.new and not w.new and any(
                 glue(w.takes[c], o.takes[d], m, n) is not None
@@ -262,7 +308,7 @@ def _direct(mine: list[Action], last: list[Action]) -> frozenset[int]:
             for n in range(len(cp)):
                 turned = {s: v for (f, k, s), v in o.changes.items() if (f, k) == (e, n)}
                 have = w.makes[c][m][2]
-                if turned and glue(w.makes[c], cp, m, n) is not None and all(
+                if alike and turned and glue(w.makes[c], cp, m, n) is not None and all(
                         agree(x := have.get(s, UNSTATED), after) and not agree(x, before)
                         for s, (before, after) in turned.items()):
                     out.add(1)
@@ -270,10 +316,11 @@ def _direct(mine: list[Action], last: list[Action]) -> frozenset[int]:
             for (d, n, theirs), (start, end) in o.changed.items():
                 if theirs != site or w.takes[c][m][0] != o.takes[d][n][0]:
                     continue
-                if agree(before, start) and agree(after, end) and glue(
+                if alike and agree(before, start) and agree(after, end) and glue(
                         w.takes[c], o.takes[d], m, n) is not None:
                     out.add(1)
-                if (d, n) in made and agree(before, end) and agree(after, start) and glue(
+                if undone and (d, n) in made and agree(before, end) and agree(
+                        after, start) and glue(
                         w.takes[c], o.makes[made[d, n][0]], m, made[d, n][1]) is not None:
                     out.add(-1)
     return frozenset(out)
@@ -444,7 +491,6 @@ def _whole(model: pysb.Model) -> None:
     """A molecule a rule takes away takes what it is bound to with it, as BioNetGen deletes the
     whole species: each bond to any partner of it written as the partner the rules bond that site
     to, where they bond it to one alone (`K{!X} is degraded` takes K:X)."""
-    from collections import Counter
 
     bonds = partners(model)
     for rule in (r for r in model.rules if not r.delete_molecules):

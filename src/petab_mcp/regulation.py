@@ -1066,7 +1066,7 @@ def copied(model: pysb.Model) -> pysb.Model:
     from .mechanisms import over
 
     out = deepcopy(model, {id(time): time})
-    components = {c.name: c for c in out.components}
+    components = {c.name: c for c in out.components if isinstance(c, sympy.Symbol)}
     for expression in out.expressions:
         expression.expr = over(model.expressions[expression.name].expr, components)
     return out
