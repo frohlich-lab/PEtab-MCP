@@ -265,8 +265,9 @@ def drives(t: Token, way: Action, last: bool = True
     ``way`` is the ``last`` row's, whose turning it back the row making it drives by its direct
     effect (not `HK{pH1} + RR -> HK{-pH1} + RR{pD1}`, a relay on the way). A molecule made new is no
     way into a way undoing the one that made it (``T increases M``, then ``M is degraded``), nor
-    one taken away into a way taking it away alike: to make what the other makes of it (two
-    converters), or both nothing (two degradations)."""
+    one taken away into a way taking it away alike: to make all ``way`` makes (two converters, not
+    LDH's `PYR + NADH -> LAC + NAD` into MDH1's `OAA + NADH -> MAL + NAD`), or both nothing (two
+    degradations)."""
     return {(d, q): states for d, pairs in _glueings(t.complex, way)
             for q, states in _reads(t, way, d, pairs, last).items()}
 
@@ -318,7 +319,8 @@ def _reads(t: Token, way: Action, d: int, pairs: dict[int, int], last: bool = Tr
             (s, mark) for (at, s), mark in t.marks.items() if at == p)] if state} | was
         for p, q in pairs.items() if read[q]}
     return out | {q: None for p, q in pairs.items() if p in t.whole and not (
-        (d, q) in way.gone and (way.undoes(t.origin, True) if t.sign > 0 else mine & theirs or not (
+        (d, q) in way.gone and (way.undoes(t.origin, True) if t.sign > 0 else (
+            mine and mine <= theirs) or not (
             mine | theirs | way.changed.keys() | t.origin.changed.keys())))}
 
 

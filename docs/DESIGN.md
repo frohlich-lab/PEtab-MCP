@@ -104,7 +104,7 @@ Principles to hold onto when extending this package.
   agree, where a row takes their product; a site turned both ways, modified; not from a row it
   drives unless that row is farther from the last, nor a form another row degrades or binds away
   from a partner the reader is free of, as 14-3-3 holds YAP1{pS127}). A row changing what the last
-  row changes drives it by direct effect: up turning a site the same way, making new what it makes
+  row changes drives it by direct effect: up turning a site the same way, making new all it makes
   new, or, neither making anything new nor another molecule, taking away what it takes away (a
   second source: `J phosphorylates S at S1` beside `K phosphorylates S at S1`, `X inhibits EGFR`
   beside `EGF inhibits EGFR`, `T increases B` beside `U increases B`, two degradations of M; not
@@ -116,11 +116,14 @@ Principles to hold onto when extending this package.
   form it makes or takes, a molecule made new or taken away, a bound partner with it) drives a rule
   reading it in a state it refutes, or is carried through a rule taking it unread (a move of what a
   kinase primed), never into one putting it back as it was (T's new M drives no degradation of it),
-  nor a molecule taken away into a rule taking it away alike (two degradations, two converters to
-  one product), and a rule driven by a molecule it uses up leaves no less of it, or, driven by its
-  state, less of it in the state it was in before, each path signed by the product of its steps; a
-  binding's member by the rules binding it. One path of a sign supports it, as INDRA's model checker
-  holds a statement: "sorafenib inhibits RAF" with "RAF phosphorylates MEK" supports inhibited only;
+  nor, through rules each converting what it reads one for one, into the last row reading what the
+  row took as it took it (LDH's NAD turned back into NADH for MDH1), nor a molecule taken away into
+  a rule taking it away alike (two degradations, two converters making all the reader makes; not
+  LDH's NADH into MDH1), and a rule driven by a molecule it uses up leaves no less of it, or,
+  driven by its state, less of it in the state it was in before, each path signed by the product of
+  its steps; a binding's member by the rules binding it. One path of a sign supports it, as INDRA's
+  model checker holds a statement: "sorafenib inhibits RAF" with "RAF phosphorylates MEK" supports
+  inhibited only;
   a row with paths of both signs is unsigned, and one with no path to the last (a drug binding a
   target the next row takes bound or free alike, a control row acting only on the product) is
   refused. A row feeds another only on the reaction's way, composing into it or making the next

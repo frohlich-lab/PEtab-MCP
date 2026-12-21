@@ -1103,8 +1103,9 @@ def written(
                 for y, e in taken_and_made(row)[1] if e > 0)
 
         for k, x in inputs:
-            if k in steps and (x is None or _n(x.name) in entered_by or mine(x)):
-                continue  # mass action takes it, or the reaction's own catalyst makes both steps
+            if k in steps and (x is None or _n(x.name) in entered_by or mine(x) or any(
+                    getattr(_subject(chain[j]), "name", None) == x.name for j in steps)):
+                continue  # mass action takes it, or a step's catalyst (`P -> S by S`)
             inside = x is not None and _n(x.name) in present
             if x is None or mine(x) or not (_form(x) in moving if inside else (
                     _form(x) in live or made_read(k, x))):
