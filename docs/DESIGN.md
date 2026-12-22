@@ -160,8 +160,8 @@ Principles to hold onto when extending this package.
   INDRA moves it, and one with a `from` starts it there), an input the reaction takes whose
   read does not move its net rate or moves it against its sign (S of `S inhibits K`, `K
   phosphorylates S`, read in any step as an amount apart from the S taken; an input of several rows
-  by the signs of all; one only steps feed on the whole reaction, mass action and all: S of `S ->
-  I by E`, `I -> B by K`, saturating), a composite's
+  by the signs of all; what only steps feed, S of `S -> I by E`, `I -> B by K`, claims none), a
+  composite's
   rate reading what its steps make and use up, a folded row taking away a molecule the rate reads
   that a row outside the binding makes (it would only build up), steps that are not one reaction
   (two ways through the last row with two nets, or a loop beside them making what it makes, as
@@ -172,9 +172,9 @@ Principles to hold onto when extending this package.
   molecules as a way does, as HK1's
   `GLC + ATP -> G6P + ADP` beside HK2's `GLC -> G6P`: `S -> P by J` beside `S -> P + Q by K`; a
   loop's row taking back, its state unwritten, what the loop makes, `S + ATP -> S{pS1} + ADP` on
-  S{pS1}), one molecule in two roles (a feedback row acting as the form the last row's catalyst
-  folds from), a row feeding back through the reaction's own product,
-  by its subject or by what it takes (read the product in a conversion's rate instead; no role of a
+  S{pS1}), a feedback row acting as what a row it feeds back on makes, a row driving
+  the reaction through its own product, by its subject or by what it takes, but not by the catalyst
+  of a step (read the product in a conversion's rate instead; no role of a
   modification reads it); a row putting back what
   another makes (a phosphatase beside its kinase, an inhibitor beside an activator) acts on the
   substrate, and only the states it does not put back count. A folded catalyst stands for the form

@@ -885,7 +885,7 @@ def _folded_away(model: pysb.Model, emission: M.Emission, observable: pysb.Obser
     from .overlap import _split
 
     for f in emission.folded_forms:
-        if f.get("amount") or f.get("need") or f.get("beside"):
+        if f.get("amount") or f.get("beside"):
             continue
         agent = Agent._from_json(f["agent"])
         written = get_monomer_pattern(model, agent).site_conditions if not f["any"] else {}
