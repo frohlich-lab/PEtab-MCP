@@ -18,8 +18,7 @@ a step back makes again looks like an intermediate. So a product is what the sta
 what the row's reactions make and none uses, held at 0; a reactant is what the statement consumes,
 or what the reactions use and never make; a regulator's species, and a partner's that holds no
 role's agent, are held at their amounts, and read by its pattern as an amount of its own, a
-product's too, or, where the rate takes it as a molecule (:func:`mechanisms._enter`), wherever it
-holds no role's agent, free; a reactant a row makes a regulator too is read as an amount of its own,
+product's too; a reactant a row makes a regulator too is read as an amount of its own,
 apart from the reactant held (:func:`read_coefficients`); every other species of the reactions is an
 intermediate (the enzyme and its forms, ``EI`` among them, and, the statement's enzyme folded away,
 those of the molecule standing for it). A pattern matching every form of the enzyme reads its
@@ -113,20 +112,18 @@ def position(name: str) -> str:
     return name if name[-1].isdigit() else f"{name}_0"
 
 
-def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
-             standing: set[str] = frozenset(), acted_on: set[str] = frozenset(),
+def net_rate(model: pysb.Model, rules, stmt, standing: set[str] = frozenset(),
+             acted_on: set[str] = frozenset(),
              taken: dict[str, tuple[set[int], set[int]]] | None = None,
              whole: set[str] = frozenset()) -> NetRate:
-    """The net rate J of the row whose ``rules`` built ``stmt``, on ``model`` expanded (see the module
-    docstring). ``molecules`` are the regulators its rules bind as molecules of their own
-    (:attr:`mechanisms.Emission.regulator_molecules`), by stated position, each the agent stated
-    (:func:`bound`); ``taken``, by a key, the species of each input the reaction takes, free and
+    """The net rate J of the row whose ``rules`` built ``stmt``, on ``model`` expanded (see the
+    module docstring). ``taken``, by a key, the species of each input the reaction takes, free and
     in any complex, what a rate reads of them but its products an amount of its own, ``[key]``,
     apart from what mass action takes, but for the keys of ``whole``, read as the reaction takes
-    them, by their free amounts or their totals (what a chain's steps alone feed it). Raises :class:`MechanismError` saying why there is none: a
-    reaction the row shares with another row, an intermediate meeting another in one step, a steady
-    state too large or not unique, or products made at rates no constant ratio relates, two
-    reactions rather than one."""
+    them, by their free amounts or their totals (what a chain's steps alone feed it). Raises
+    :class:`MechanismError` saying why there is none: a reaction the row shares with another row, an
+    intermediate meeting another in one step, a steady state too large or not unique, or products
+    made at rates no constant ratio relates, two reactions rather than one."""
 
     from pysb.pattern import match_complex_pattern
 
@@ -166,7 +163,7 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
         roles |= {_n(name) for name in standing}
     # Nor is a regulator bound to another molecule apart from them: the one a row acts on (R of
     # `D inhibits R` bound by D) is held at its total, D free moving what is left of it.
-    inputs = {s: _n(agent.name) for s, agent in (molecules or {}).items()} | {
+    inputs = {
         s: cps[0].monomer_patterns[0].monomer.name for s, found in read.items()
         for cps in [next(iter(found)).reaction_pattern.complex_patterns]}
     roles |= {name for names in holds.values() if len(names) > 1 and not names & roles
@@ -176,15 +173,9 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
         """Whether species ``i`` holds none of the statement's agents (of ``names``)."""
         return not {mp.monomer.name for mp in model.species[i].monomer_patterns} & names
 
-    # A regulator the rules bind is read where it holds none of the statement's agents, free, at
-    # its amount as a ligand is; bound to the enzyme it is one of the enzyme's forms.
-    binding = {
-        s: {i for i in lumped(_containing(model, [agent])) & (made | used | observed) if apart(i)}
-        for s, agent in (molecules or {}).items()
-    }
     regulator_species = {
         i for observables in read.values() for o in observables for i in lumped(o.species)
-    } | {i for found in binding.values() for i in found}
+    }
 
     effects = {rep.get(i, i): e for i, e in _effects(model, stmt).items()}
     # Else what the reactions make and never use, if it holds a statement's agent: another
@@ -221,7 +212,7 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
     acting = {s: tuple(total for vector, total in zip(conserved, totals) if any(
         c and name in holds[intermediates[k]] for k, c in enumerate(vector)))
         for s, name in inputs.items() if name in roles}
-    acting = {s: found for s, found in acting.items() if found or s in (molecules or {})}
+    acting = {s: found for s, found in acting.items() if found}
     # A regulator reading a form the net rate solves for reads no amount held apart from the
     # reaction: refused.
     for stated_at, observables in sorted(read.items()):
@@ -306,10 +297,6 @@ def net_rate(model: pysb.Model, rules, stmt, molecules: dict | None = None,
         )
         for stated, observables in read.items()
     }
-    for s, found in binding.items():
-        regulated[s] = tuple(dict.fromkeys(
-            regulated.get(s, ()) + tuple(regulator_amounts[i] for i in sorted(found))
-        ))
     regulated |= acting
     for s, observables in read.items():  # taken too, bound to what the reaction takes
         if own_amount := {x for o in observables if (x := input_read(o)) is not None}:
@@ -1025,11 +1012,8 @@ def _chain_rate(model: pysb.Model, emission, reaction, stmts: dict, taken=None,
     chain, on its binding's ``model``."""
     from .mechanisms import _CONTROL, _object, _standing
 
-    stated = {kind: [Agent._from_json(a) for a in given]
-              for kind, given in emission.implied.items()}
     over = tuple(stmts[p] for p in emission.joint)
-    return net_rate(model, emission.rules, reaction, bound(emission, stated),
-                    _standing(over, list(emission.joint)),
+    return net_rate(model, emission.rules, reaction, _standing(over, list(emission.joint)),
                     {_n(_object(s).name) for s in over[:-1] if isinstance(s, _CONTROL)}, taken,
                     whole)
 
@@ -1215,7 +1199,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
         # ...and what a cause stands for (:func:`mechanisms._inputs`), by that row's sign.
         inputs = _inputs(over, read, set(range(len(over) - 1)), list(key), set(back))
         stood = {}
-        for j, x in inputs:
+        for j, x, _ in inputs:
             if x is not None and _form(x) not in causes:
                 by, _, ways = stood.setdefault(_form(x), ([], x, set()))
                 by.append(key[j])
@@ -1241,7 +1225,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
                 for side in ("reactants", "products")))
 
         making = [rx for rx in steps if makes(rx)]
-        asked = {_form(x) for _, x in inputs if x is not None}
+        asked = {_form(x) for _, x, _ in inputs if x is not None}
         implied = {_form(Agent._from_json(a)) for given in emission.implied.values() for a in given}
 
         def says(by: list[str], agent, want: int) -> dict:
@@ -1351,15 +1335,6 @@ def _reaction_of(stmt, emission, stmts: dict):
     return _as_read(stmt, [stmts[p] for p in emission.folded
                            if emission.joint.index(p) not in back])
 
-def bound(emission, stated: dict) -> dict:
-    """The regulators ``emission``'s rules bind as molecules of their own, by stated position, each
-    the agent ``stated`` (kind to agents): what :func:`net_rate` holds free, or at its total."""
-    out = {}
-    for name in emission.regulator_molecules:
-        kind, _, i = position(name).rpartition("_")
-        out[position(name)] = stated[kind][int(i)]
-    return out
-
 
 def _unupgraded(found: dict[str, int | None], consumes: dict) -> dict[str, int | None]:
     """``found``, a ``modulated_by`` that also acts on a step taking the product away left
@@ -1399,14 +1374,6 @@ def _sides(model: pysb.Model, rx: dict) -> tuple:
     rule = model.rules[rx["rule"][0]]
     sides = (rule.reactant_pattern, rule.product_pattern)
     return sides[::-1] if rx["reverse"][0] else sides
-
-
-def _binds(rule: pysb.Rule, agent) -> bool:
-    """Whether ``rule`` names ``agent``'s molecule on either side."""
-    return _n(agent.name) in {
-        mp.monomer.name for pattern in (rule.reactant_pattern, rule.product_pattern)
-        for cp in pattern.complex_patterns if cp is not None for mp in cp.monomer_patterns
-    }
 
 
 def _well_posed(value: sympy.Expr) -> bool:
@@ -1776,20 +1743,6 @@ def _unseen(model, emission, stmt, reaction, policy, prefix, stated, s: str) -> 
     steps = [(*sides, ways.pop() if len(ways) == 1 else None) for sides, ways in steps.values()]
     agent = _agent(stated, s)
     rewrite = f"Or rewrite the rows folded into its rate ({', '.join(emission.folded)})"
-    molecule = bound(emission, stated).get(s)
-    if molecule is not None and not steps:
-        binding = " and ".join(
-            f"`{_side(rule.reactant_pattern)} {'|' if rule.is_reversible else '>>'} "
-            f"{_side(rule.product_pattern)}`"
-            for rule in (model.rules[name] for name in emission.rules) if _binds(rule, molecule)
-        )
-        return (
-            f"row {prefix!r}: {policy!r} binds `{_said(s, stated)}` in {binding}, and the net rate "
-            "of its reaction, its products absent, does not change with it. Bound, an input changes "
-            "that rate where a form it binds reacts otherwise than the free one, as where a step "
-            "takes only the free enzyme; bound to a reactant it does not, since that rate holds the "
-            f"free reactant at its amount. {rewrite}"
-        )
     if not steps:  # read where nothing moves with it: `k*(1 + a*I)` at a=0
         return (
             f"row {prefix!r}: {policy!r} reads `{_said(s, stated)}`, and the net rate of its "

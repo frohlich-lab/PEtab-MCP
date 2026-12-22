@@ -1615,10 +1615,9 @@ def refuse_reversed_chains(record: dict) -> None:
                     f"{'lowers' if kind == 'inhibited_by' else 'raises'} it, but its rate never "
                     f"{'falls' if kind == 'inhibited_by' else 'rises'} as {agent} rises. "
                     "Rewrite the rate "
-                    + (f"so it falls as the input rises (`k/(1 + {r}/K)`); a reactant raises it"
+                    + (f"so it falls as the input rises (`k/(1 + {r}/K)`)"
                        if kind == "inhibited_by" else
-                       f"so it rises as the input rises (`k*{r}/(K + {r})`), or leave the "
-                       "input a reactant")
+                       f"so it rises as the input rises (`k*{r}/(K + {r})`)")
                 )
 
 

@@ -473,15 +473,13 @@ def test_make_changes_refuses_a_model_that_breaks_a_constraint(tmp_path):
     [
         # Read in the rate as the regulator it implies, signed as the chain signs it.
         ("inhibits", "k/(1 + K*subj_0)", "decreases", True),
-        # Or, rising with it, a reactant, multiplied in by mass action.
-        ("activates", "k", "increases", True),
-        ("activates", "k", "decreases", False),
+        ("activates", "k*subj_0", "increases", True),
+        ("activates", "k*subj_0", "decreases", False),
     ],
 )
 def test_a_chain_folded_into_a_rate_is_traced_through_it(tmp_path, verb, rate, claim, ok):
     """S acting on E, which converts A to B, folded into one rate law of that conversion, E folded
-    away: S hands on its tag from the rate or as a reactant, so "S {claim} B" holds as the chain
-    signs it."""
+    away: S hands on its tag from the rate, so "S {claim} B" holds as the chain signs it."""
     mcp = _constrained_server(tmp_path, f"c1: S {claim} B\n")
     out = _call(mcp, "make_changes", {
         "justification": f"S {verb} E's conversion of A to B",

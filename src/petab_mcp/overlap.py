@@ -151,9 +151,10 @@ class Action:
 
     def undoes(self, other: Action, beside: bool = False) -> bool:
         """Whether this way puts back all ``other`` changes, as it found it, and only that (a
-        dissociation; not ``ES -> E + S{pS1}`` after ``E + S -> ES``, nor `B -> A` after `A + A ->
-        B`), or, ``beside``, making more beside, none of what it puts back (PI3K's `PIP2 -> PIP3 +
-        H` after PTEN's `PIP3 -> PIP2`; not `N -> M + M` after `M -> N`)."""
+        dissociation; not ``ES -> E + S{pS1}`` after ``E + S -> ES``, nor `F + S{pS1} -> FS` after
+        `FS -> F + S{-pS1}`, nor `B -> A` after `A + A -> B`), or, ``beside``, making more
+        beside, none of what it puts back (PI3K's `PIP2 -> PIP3 + H` after PTEN's `PIP3 -> PIP2`;
+        not `N -> M + M` after `M -> N`)."""
         def gone(a: Action) -> Counter:
             return Counter(a.takes[c][m][0] for c, m in a.gone)
 
@@ -166,7 +167,7 @@ class Action:
 
         back = [(t[0], -t[1]) if len(t) == 2 else (*t[:2], t[3], t[2]) for t in other.turns]
         more = {t for t in self.turns if not any(alike(b, t) for b in back)}
-        return self.sets == other.holds and all(
+        return self.sets == other.holds and self.holds == other.sets and all(
             any(alike(b, t) for t in self.turns) for b in back) and gone(self) == new(other) and (
             all(len(t) == 2 and t[1] > 0 for t in more) and gone(other) <= new(self)
             and not (new(self) - gone(other)).keys() & gone(other).keys() if beside
@@ -310,6 +311,12 @@ def _changed_sites(way: Action) -> set[tuple[str, str]]:
     return {(way.takes[c][m][0], s) for c, m, s in way.changed}
 
 
+def made_alike(w: Action, o: Action) -> bool:
+    """Whether ``w`` makes new every molecule ``o`` makes new, in its states."""
+    return all(any(glue(w.makes[c], o.makes[e], m, n) is not None for c, m in w.new)
+               for e, n in o.new)
+
+
 def _reads(t: Token, way: Action, d: int, pairs: dict[int, int], last: bool = True
            ) -> dict[int, dict | None]:
     taken = way.takes[d]
@@ -317,7 +324,8 @@ def _reads(t: Token, way: Action, d: int, pairs: dict[int, int], last: bool = Tr
     read = {q: {s: mark for (at, s), mark in t.marks.items() if at == p and s in taken[q][2]
                 and not agree(mark, taken[q][2][s]) and not (
                     (d, q, s) in way.changed and agree(way.changed[(d, q, s)][1], mark) and (
-                        mine <= theirs if t.sign < 0 else t.origin.undoes(way, True) if last
+                        made_alike(t.origin, way) if t.sign < 0
+                        else t.origin.undoes(way, True) if last
                         else not _changed_sites(way) - _changed_sites(t.origin) and all(
                             (d, q, x) in way.changed and agree(way.changed[(d, q, x)][1], v)
                             for (at, x), v in t.marks.items() if at == p)))}
@@ -328,7 +336,7 @@ def _reads(t: Token, way: Action, d: int, pairs: dict[int, int], last: bool = Tr
         for p, q in pairs.items() if read[q]}
     return out | {q: None for p, q in pairs.items() if p in t.whole and not (
         (d, q) in way.gone and (way.undoes(t.origin, True) if t.sign > 0 else (
-            mine and mine <= theirs) or not (
+            way.new and made_alike(t.origin, way)) or not (
             mine | theirs | way.changed.keys() | t.origin.changed.keys())))}
 
 

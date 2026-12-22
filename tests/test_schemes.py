@@ -508,10 +508,6 @@ _SORAFENIB_RAF = Inhibition(Agent("sorafenib"), _RAF, "kinase")
         # input, is in the rate as the "activated by RAF" the chain implies...
         (_RAF_MEK, "kcat*enz_0/(K + enz_0)", "ERK(T185='u') >> ERK(T185='p')",
          "r1_r2_activated_by_0*r1_r2_kcat/(r1_r2_activated_by_0 + r1_r2_K)", ["activated_by"]),
-        # ...or a reactant, which mass action multiplies in: still the "activated by RAF" the
-        # chain implies, signed as one.
-        (_RAF_MEK, "kcat", "ERK(T185='u') + RAF() >> ERK(T185='p') + RAF()",
-         "r1_r2_kcat", ["activated_by"]),
         # A regulator as a statement of its own: "RAF phosphorylates MEK, inhibited by sorafenib",
         # RAF folded away, read in the rate here.
         (_SORAFENIB_RAF, "kcat*enz_1/(1 + subj_0/K)", "MEK(S218='u') >> MEK(S218='p')",
@@ -523,8 +519,8 @@ def test_a_joint_rate_coarse_grains_a_chain_into_the_reaction_of_its_end(
     upstream, rate, reaction, expected, implied
 ):
     """A rate over a chain re-rates the reaction of the row joined last: one rule, shared by both
-    rows, its output a reactant. What the folded rows change folds away; their inputs enter the
-    rate or the reactants, and each driver the rate reads is the regulator the chain gives it."""
+    rows, its output a reactant. What the folded rows change folds away, and each driver the rate
+    reads is the regulator the chain gives it."""
     end = _MEK_ERK if upstream is _RAF_MEK else _RAF_MEK
     parameters = ["kcat", "K"] if "K" in rate else ["kcat"]
     # Bound to a shared constant, each row keeps what its own emission says.
@@ -546,38 +542,33 @@ _PP_MEK = Agent("MEK", mods=[ModCondition("phosphorylation", "S", "218"),
 
 
 @pytest.mark.parametrize(
-    "stmts, rate, reaction, implied, molecules",
+    "stmts, rate, reaction, implied",
     [
         # RAF catalysing two folded rows drives the end once.
         ((_RAF_MEK, _RAF_MEK_222, Phosphorylation(_PP_MEK, _ERK, "T", "185")),
-         "kcat", "ERK(T185='u') + RAF() >> ERK(T185='p') + RAF()",
-         {"activated_by": ["RAF"]}, ("activated_by_0",)),
-        ((_RAF_MEK, _RAF_MEK_222, Phosphorylation(_PP_MEK, _ERK, "T", "185")),
-         "kcat*enz_0", "ERK(T185='u') >> ERK(T185='p')", {"activated_by": ["RAF"]}, ()),
+         "kcat*enz_0", "ERK(T185='u') >> ERK(T185='p')", {"activated_by": ["RAF"]}),
         # ...and where its two ways disagree, making the catalyst and taking it away, it claims
         # no direction.
         ((_RAF_MEK, Dephosphorylation(_RAF, _MEK, "S", "218"), _MEK_ERK),
-         "kcat*enz_0", "ERK(T185='u') >> ERK(T185='p')", {"modulated_by": ["RAF"]}, ()),
+         "kcat*enz_0", "ERK(T185='u') >> ERK(T185='p')", {"modulated_by": ["RAF"]}),
         # RAF, the input, is what the end changes: read, it takes part, no regulator of it.
         ((_RAF_MEK, Phosphorylation(_MEK, _RAF, "S", "338")),
-         "kcat*enz_0", "RAF(S338='u') >> RAF(S338='p')", {}, ()),
+         "kcat*enz_0", "RAF(S338='u') >> RAF(S338='p')", {}),
         # A self-modification is driven by its enzyme, here the active EGFR EGF makes.
         ((Activation(Agent("EGF"), Agent("EGFR"), "kinase"),
           Autophosphorylation(Agent("EGFR", activity=ActivityCondition("kinase", True)), "Y",
                               "1068")),
-         "kcat", "EGFR(Y1068='u') + EGF() >> EGFR(Y1068='p') + EGF()",
-         {"activated_by": ["EGF"]}, ("activated_by_0",)),
+         "kcat*subj", "EGFR(Y1068='u') >> EGFR(Y1068='p')", {"activated_by": ["EGF"]}),
     ],
 )
 def test_a_chain_keeps_what_its_end_changes_and_reads_each_driver_once(
-    stmts, rate, reaction, implied, molecules
+    stmts, rate, reaction, implied
 ):
     model, emissions = _joint(None, *stmts, parameters=["kcat"], rate=rate)
     (rule,) = model.rules
     assert str(rule.rule_expression) == reaction
     end = emissions[-1]
     assert {k: [a["name"] for a in given] for k, given in end.implied.items()} == implied
-    assert end.regulator_molecules == molecules
 
 
 _A, _B, _C, _PP = Agent("A"), Agent("B"), Agent("C"), Agent("PP")
@@ -589,9 +580,10 @@ _U, _P = "'u'", "'p'"
     [
         # A conversion feeding what the last row takes composes into its reaction: A -> B -> C.
         ((Conversion(None, [_A], [_B]), Conversion(None, [_B], [_C])), "k", "A() >> C()", {}),
-        # The step's catalyst speeds the composed reaction.
-        ((Conversion(Agent("E"), [_A], [_B]), Conversion(None, [_B], [_C])), "k",
-         "A() + E() >> C() + E()", {"activated_by": ["E"]}),
+        # The step's catalyst speeds the composed reaction, read or left to the constant.
+        ((Conversion(Agent("E"), [_A], [_B]), Conversion(None, [_B], [_C])), "k*subj",
+         "A() >> C()", {"activated_by": ["E"]}),
+        ((Conversion(Agent("E"), [_A], [_B]), Conversion(None, [_B], [_C])), "k", "A() >> C()", {}),
         # Two phosphorylations of one molecule, one step; MEK catalyses it, no input.
         ((Phosphorylation(_MEK, _ERK, "T", "185"), Phosphorylation(_MEK, _P_ERK, "Y", "187")), "k",
          f"MEK() + ERK(T185={_U}, Y187={_U}) >> MEK() + ERK(T185={_P}, Y187={_P})", {}),
@@ -603,8 +595,8 @@ _U, _P = "'u'", "'p'"
          f"PP() + ERK(Y187={_P}, T185={_P}) >> PP() + ERK(Y187={_U}, T185={_U})", {}),
         # A phosphatase on the path speeds it too, the kinase of the step before an input.
         ((Phosphorylation(_MEK, Agent("ERK", mods=[ModCondition("phosphorylation", "Y", "187")]),
-                          "T", "185"), Dephosphorylation(_PP, _P_ERK, "Y", "187")), "k",
-         f"PP() + ERK(Y187={_P}, T185={_U}) + MEK() >> PP() + ERK(Y187={_U}, T185={_P}) + MEK()",
+                          "T", "185"), Dephosphorylation(_PP, _P_ERK, "Y", "187")), "k*enz_0",
+         f"PP() + ERK(Y187={_P}, T185={_U}) >> PP() + ERK(Y187={_U}, T185={_P})",
          {"activated_by": ["MEK"]}),
         # A control row composes nothing: D0 inhibiting A is an input of A's conversion.
         ((Inhibition(Agent("D0"), _A), Conversion(None, [_A], [_B])), "k/(1 + subj_0/K)",
@@ -616,7 +608,7 @@ _U, _P = "'u'", "'p'"
         ((Dephosphorylation(_PP, _MEK, "S", "218"),
           Autophosphorylation(Agent("MEK", mods=[ModCondition("phosphorylation", "S", "218", False)]),
                               "T", "1")),
-         "k", f"MEK(S218={_P}, T1={_U}) + PP() >> MEK(S218={_U}, T1={_P}) + PP()",
+         "k*enz_0", f"MEK(S218={_P}, T1={_U}) >> MEK(S218={_U}, T1={_P})",
          {"activated_by": ["PP"]}),
     ],
 )
@@ -640,13 +632,13 @@ def test_a_chain_records_the_forms_its_conversions_fold_away():
     (form,) = end.folded_forms
     assert str(Agent._from_json(form["agent"])) == "ERK(mods: (phosphorylation, T, 185), " \
         "(phosphorylation, Y, 187, False))"
-    _, (_, end) = _joint(None, _RAF_MEK, _MEK_ERK, parameters=["k"], rate="k")
+    _, (_, end) = _joint(None, _RAF_MEK, _MEK_ERK, parameters=["k"], rate="k*enz_0")
     form, amount = end.folded_forms
     assert (str(Agent._from_json(form["agent"])), form["any"]) == (
         "MEK(mods: (phosphorylation, S, 218))", False)
     # ...and MEK itself, out of the rule and read nowhere, whose amount the rate does not follow.
     assert (Agent._from_json(amount["agent"]).name, amount.get("amount")) == ("MEK", True)
-    _, (_, end) = _joint(None, _SORAFENIB_RAF, _RAF_MEK, parameters=["k"], rate="k")
+    _, (_, end) = _joint(None, _SORAFENIB_RAF, _RAF_MEK, parameters=["k"], rate="k/(1+subj_0)")
     assert [f.get("amount") for f in end.folded_forms] == [True]  # only RAF's amount, unread
 
 
@@ -720,19 +712,14 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
          {"rate": "kcat"}, r"row 'r1' .* is on no way through the reaction of row 'r2'"),
         (None, (DecreaseAmount(None, Agent("E")), Phosphorylation(Agent("E"), _A, "S", "2")),
          {"rate": "kcat"}, r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
-        # The input the last row changes, multiplied in as its reactant, carries nothing of the
-        # row it drives: RAF -> MEK -> RAF{pS338} at `kcat` is MEK held constant.
+        # The input the last row changes, its reactant, carries nothing of the row it drives:
+        # RAF -> MEK -> RAF{pS338} at `kcat` is MEK held constant.
         (None, (_RAF_MEK, Phosphorylation(_MEK, _RAF, "S", "338")), {"rate": "kcat"},
          r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
         # What the reaction makes acts on it only with the product present, which J holds absent.
         (None, (Inhibition(_B, _A), Conversion(None, [_A], [_B])), {"rate": "kcat"},
          r"B, which row 'r2' makes, drives its reaction through row 'r1'.*Product "
          r"inhibition needs no row"),
-        # Two forms of one molecule entering would be multiplied in twice.
-        (None, (Activation(Agent("D"), Agent("E")),
-                Inhibition(Agent("D", mods=[ModCondition("phosphorylation", "S", "1")]),
-                           Agent("E")), Conversion(Agent("E"), [_A], [_B])), {"rate": "kcat"},
-         r"D would enter the reaction twice"),
         # Two rows making what the last steps take, of two molecules: two reactions.
         (None, (Conversion(None, [_A], [_C]), Conversion(None, [Agent("D")], [_C]),
                 Conversion(None, [_C], [_B])), {"rate": "kcat"},

@@ -3570,7 +3570,7 @@ def test_the_ops_that_tie_two_minted_initial_values_commit(tmp_path):
 
 def test_a_chain_reports_what_its_rate_implies_when_a_folded_row_changes(tmp_path):
     """C phosphorylating E and dephosphorylating it again drives `E phosphorylates A` both ways,
-    "modulated by C", a reactant of its folded rate read as activated; rewriting the folded rows
+    "modulated by C", its folded rate rising with it read as activated; rewriting the folded rows
     alone, the last row as it was, reports the new input."""
     mcp = _statements_server(tmp_path)
     out = _call(mcp, "make_changes", {
@@ -3579,7 +3579,7 @@ def test_a_chain_reports_what_its_rate_implies_when_a_folded_row_changes(tmp_pat
                        "r3: E phosphorylates A at S3"],
         "bindings": {"r1+r2+r3": "fold"},
         "mechanisms": [{"statement_type": "Phosphorylation+Dephosphorylation+Phosphorylation",
-                        "policy": "fold", "rate": "k", "parameters": ["k"]}],
+                        "policy": "fold", "rate": "k*enz_0", "parameters": ["k"]}],
     })
     assert out["applied"] is True, out.get("error")
     said = " ".join(m["message"] for m in out["messages"])
@@ -3609,10 +3609,9 @@ def test_a_chain_folded_into_a_rate_keeps_its_signs(tmp_path):
                             "rate": rate, "parameters": list(parameters)}],
         })
 
-    # Read rising with S, or left a reactant, which mass action multiplies in; bound to a shared
-    # constant or not.
-    for rate, binding in (("k*subj_0", "fold"), ("k", "fold k=k_on")):
-        out = make(rate, "k", binding=binding)
+    # Bound to a shared constant or not.
+    for binding in ("fold", "fold k=k_on"):
+        out = make("k*subj_0", "k", binding=binding)
         assert out["applied"] is False and out["error_cause"] == "malformed_mechanism"
         assert ("row 'r2': the rows folded into its rate (`r1`) support only `inhibited by S`: "
                 "every path from S's row to this row's outcome lowers it, but its rate never falls "

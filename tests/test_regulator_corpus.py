@@ -226,7 +226,7 @@ def test_the_corpus_entry_keeps_its_verdict(entry):
         assert "none" not in emission.rate, "a row with no net rate records a sign"
         reaction = regulation._reaction_of(stmt, emission, {r[2]: r[0] for r in rows})
         rate = regulation.net_rate(regulation.binding_model(model, emission.rules), emission.rules,
-                                   reaction, regulation.bound(emission, implied))
+                                   reaction)
         if entry.get("problem"):
             rate = regulation.bounded(rate, _Problem(entry["problem"]))[0]
         for s, claim in claims.items():

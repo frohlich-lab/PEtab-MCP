@@ -29,12 +29,8 @@
   "verdict": "refused"
  },
  "prover/alias2/zero": {
-  "derived": {
-   "r2": {
-    "inhibited_by_0": "activated_by"
-   }
-  },
-  "verdict": "accepted"
+  "kind": "build",
+  "verdict": "refused"
  },
  "prover/c1/0": {
   "derived": {

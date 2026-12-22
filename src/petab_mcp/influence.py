@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections import Counter
 from copy import deepcopy
+from functools import cache
 from itertools import count, product
 
 import pysb
@@ -28,7 +29,8 @@ from indra.statements import (
 
 from .errors import MechanismError
 from .overlap import (
-    UNSTATED, Action, Token, _split, actions, agree, carry, drives, glue, partners, reaches, tokens,
+    UNSTATED, Action, Token, _split, actions, agree, carry, drives, glue, made_alike, partners,
+    reaches, tokens,
 )
 from .statements import JOIN, rows_key
 
@@ -70,6 +72,12 @@ def given_back(over: tuple[Statement, ...], rows: list[str]) -> dict[tuple[int, 
     return _signed(over, rows)[4]
 
 
+def through(over: tuple[Statement, ...], rows: list[str]) -> tuple[frozenset[int], ...]:
+    """The rows each of ``over``'s rows drives on its paths to the last, itself among them; not one
+    only carrying on what they changed (a kinase of another site of the molecule)."""
+    return _signed(over, rows)[5]
+
+
 def _signed(over: tuple[Statement, ...], rows: list[str]) -> tuple:
     key = rows_key(over)
     if key not in _known:
@@ -81,14 +89,17 @@ def _signed(over: tuple[Statement, ...], rows: list[str]) -> tuple:
 
 def _conserved(ways: list[Action]) -> frozenset[str]:
     """The molecules some conservation law of ``ways`` weighs: a weight on each molecule, none
-    negative, whose sum no way changes (NAD and NADH of `PYR + NADH -> LAC + NAD` beside `G3P +
-    NAD -> BPG + NADH`; not M of `M -> N + N` beside `N -> M`), by double description."""
+    negative, whose sum no way changes, and none on what they take but none makes (NAD and NADH of
+    `PYR + NADH -> LAC + NAD` beside `G3P + NAD -> BPG + NADH`; not M of `M -> N + N` beside
+    `N -> M`, nor of `N + Z -> M + M` beside `M -> N`, Z paying for the second M), by double
+    description."""
     nets = []
     for w in ways:
         net = Counter(m[0] for cp in w.makes for m in cp)
         net.subtract(m[0] for cp in w.takes for m in cp)
         nets.append(net)
-    laws = [{x: 1} for x in sorted({x for net in nets for x in net})]
+    made = {m[0] for w in ways for cp in w.makes for m in cp}
+    laws = [{x: 1} for x in sorted({x for net in nets for x in net} & made)]
     for net in nets:
         def dot(law: dict) -> int:
             return sum(v * net[x] for x, v in law.items())
@@ -155,32 +166,37 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
                for e in emissions]
     direct = [frozenset() if i == end else _direct(forward[i], forward[end])
               for i in range(len(over))]
-    kept = _conserved([w for e in emissions for rule in e.rules
-                       for w in actions(model.rules[rule])])
+    @cache
+    def kept(via: tuple[int, ...]) -> frozenset[str]:
+        return _conserved([w for j in via for w in forward[j]])
 
-    def returns(t: Token, took: tuple) -> bool:
+    def returns(t: Token, took: tuple, via: tuple) -> bool:
         """Whether ``t`` gives back a molecule some conservation law holds as a row ``took`` it,
         ``(complex, molecule)``, sites it leaves unwritten as the model starts them."""
         def started(x, y) -> bool:
             start = default_state(model.monomers[x[0]])
             return all(site in y[2] or v[0] in (None, start.get(site)) and v[1] in (
                 None, pysb.WILD) for site, v in x[2].items())
-        return t.sign > 0 and any(t.complex[p][0] in kept and glue(cp, t.complex, m, p) is not None
-                   and started(t.complex[p], cp[m]) for p in t.whole | {p for p, _ in t.marks}
-                   for cp, m in took)
+        return t.sign > 0 and any(
+            t.complex[p][0] in kept(via) and glue(cp, t.complex, m, p) is not None
+            and started(t.complex[p], cp[m])
+            for p in t.whole | {p for p, _ in t.marks} for cp, m in took)
 
-    def walk(frontier: list[Token], seen: frozenset[int], took: tuple = ()) -> set[int]:
-        """The signs of the paths from ``frontier`` to the last row, each through a row once:
-        into a row reading a token, on from what that row leaves, or carried through a row taking
-        it unread; ending in the last row, or, going on too, by its direct effect in a row
-        changing what the last row changes. A path gives a row nothing of a molecule conserved
-        back as its row ``took`` it (:func:`_conserved`): it can bring back no more (LDH's NAD,
-        turned back into NADH by GAPDH, for MDH1; E of `E + S2 -> ES2`, `ES2 -> E + P2`)."""
-        found = set()
+    def walk(frontier: list[Token], seen: frozenset[int], took: tuple = (), via: tuple = ()
+             ) -> tuple[set[int], set[int]]:
+        """The signs of the paths from ``frontier`` to the last row, and the rows they drive on the
+        way, each through a row once: into a row reading a token, on from what that row leaves, or
+        carried through a row taking it unread; ending in the last row, or, going on too, by its
+        direct effect in a row changing what the last row changes; through a way back, into no row
+        it turns back but the last (:func:`start`). A path of what its rows make gives a row nothing
+        of a molecule conserved back as its row ``took`` it (:func:`_conserved`): it can bring back
+        no more (LDH's NAD, turned back into NADH by GAPDH, for MDH1; E of `E + S2 -> ES2`, `ES2 ->
+        E + P2`)."""
+        found, by = set(), set()
         for j in set(range(len(over))) - seen:
             for t in frontier:
                 read = [drives(t, way, j == end) for way in forward[j]]
-                if any(read) and returns(t, took) and any(  # as the reader takes it too
+                if any(read) and returns(t, took, via) and any(  # as the reader takes it too
                         glue(cp, way.takes[d], m, q) is not None
                         for way, r in zip(forward[j], read) for d, q in r for cp, m in took):
                     pass
@@ -190,36 +206,42 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
                     # Converted on, not read as a catalyst (E{!S} of `P -> S by E{!S}`).
                     on = all((d, q) in way.gone or any(c[:2] == (d, q) for c in way.changed)
                              for way, r in zip(forward[j], read) for d, q in r)
-                    found |= {t.sign * y for y in direct[j] | walk(
+                    ways, on_them = walk(
                         [x for way, r in zip(forward[j], read) for x in tokens(way, r)],
-                        seen | {j}, took if on else ())}
+                        seen | start(j), *((took + taken(j), via + (j,)) if on and t.sign > 0
+                                           else ((), ())))
+                    found |= {t.sign * y for y in direct[j] | ways}
+                    by |= {j, *on_them} if direct[j] or ways else set()
                 if j != end:
-                    found |= walk([x for way in forward[j] for x in carry(t, way)], seen | {j},
-                                  took)
-        return found
+                    ways, on_them = walk([x for way in forward[j] for x in carry(t, way)],
+                                         seen | start(j), took, via)
+                    found |= ways
+                    by |= on_them
+        return found, by
 
     def start(i: int) -> frozenset[int]:  # a way back walks into no row it turns back but the last
         return frozenset({i, *back.get(i, ())} - {end})
 
-    def took(i: int) -> tuple:
+    def taken(i: int) -> tuple:
         return tuple((w.takes[c], m) for w in forward[i]
                      for c, m in w.gone | {(c, m) for c, m, _ in w.changed})
 
-    rows_found = tuple(frozenset({1}) if i == end else direct[i] | frozenset(
-        walk([t for w in forward[i] for t in tokens(w)], start(i), took(i)))
-        for i in range(len(over)))
+    walked = [walk([t for w in forward[i] for t in tokens(w)], start(i), taken(i), (i,))
+              for i in range(len(over))]
+    rows_found = tuple(frozenset({1}) if i == end else direct[i] | ways
+                       for i, (ways, _) in enumerate(walked))
     # A binding's members each by the ways binding it: Y of `X binds K binds Y` drives what takes
     # K free of X no way.
     members = {(i, member.name): direct[i] | frozenset(walk([
         t for w in forward[i] if any(w.makes[c][m][0] == _n(member.name) and new[1] is not None
                                      for (c, m, _), (_, new) in w.changes.items())
-        for t in tokens(w)], start(i)))
+        for t in tokens(w)], start(i))[0])
         for i, stmt in enumerate(over[:-1]) if isinstance(stmt, Complex) for member in stmt.members}
     # A way back feeds no row it turns back (:func:`mechanisms._roles`).
     feeds = {(j, k): frozenset() if k in back.get(j, ()) else frozenset(
         name for v, w in product(forward[j], forward[k]) for t in tokens(v) if t.sign > 0
         for name in reaches(t, w) or {
-            t.complex[p][0] for p, _ in t.marks if walk(carry(t, w), frozenset({j, k}))})
+            t.complex[p][0] for p, _ in t.marks if walk(carry(t, w), frozenset({j, k}))[0]})
              for j in range(end) for k in range(len(over)) if j != k}
 
     def sources(but: int) -> set[int]:
@@ -257,8 +279,9 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
     fed = tuple(frozenset().union(*(feeds[(j, k)] - given.get((j, k), set())
                                     for j in sources(k))) for k in range(len(over)))
     made = tuple(direct[i] | frozenset(walk([t for w in forward[i] for t in tokens(w) if t.sign > 0],
-                                            start(i), took(i))) for i in range(len(over)))
-    return rows_found, members, fed, made, given
+                                            start(i), taken(i), (i,))[0]) for i in range(len(over)))
+    on = tuple(frozenset({i, *by}) for i, (_, by) in enumerate(walked))
+    return rows_found, members, fed, made, given, on
 
 
 def _claimed(stmt: Statement) -> tuple:
@@ -281,7 +304,8 @@ def _forward(ways: list[Action]) -> list[Action]:
 def _direct(mine: list[Action], last: list[Action]) -> frozenset[int]:
     """The ways a row whose ``mine`` change what the last row's ``last`` change drives that
     change: ``1`` changing a site as they do or making the molecule new as they make it, and all
-    else they make new (not LDH's NAD beside MDH1's, nor its N{-pS1}), or, neither making anything
+    else they make new, in their states (not LDH's NAD beside MDH1's, nor its N{-pS1}, nor
+    `MAL{pS1}` for MDH1's `MAL`), or, neither making anything
     new, taking it away as they do, a second source; ``-1`` putting it back, a site turned back,
     the molecules they make taken back into those they take (PTEN's `PIP3 -> PIP2` beside `PIP2 ->
     PIP3`)."""
@@ -294,7 +318,7 @@ def _direct(mine: list[Action], last: list[Action]) -> frozenset[int]:
             any(site == theirs and agree(was, after) and agree(now, before)
                 for (_, _, site), (was, now) in w.changed.items())
             for (_, _, theirs), (before, after) in o.changed.items())
-        alike = {o.makes[e][n][0] for e, n in o.new} <= {w.makes[c][m][0] for c, m in w.new}
+        alike = made_alike(w, o)
         if o.new and o.gone and undone:
             out.add(-1)
         if alike and any(

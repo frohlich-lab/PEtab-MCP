@@ -52,28 +52,29 @@ Principles to hold onto when extending this package.
   molecules, what goes round left out to drive it (E
   of `E + S -> ES`, `ES -> E + P`), each molecule in every state the rows write it in but one the
   forms it stands for differ in (S of `S -> P by K` beside `S{pS5} -> P by J`). What the
-  last row makes is its own (a row taking it after is downstream); a complex is used up whole, a
-  partner its row names let go (`A binds B`, `A{!B} -> X + B` compose into `A -> X`). A step turns
-  with the reaction, so drives it up. Every other row drives that reaction, an input: a row that
-  changes an activity (an activation, an inhibition, a GEF, a GAP), its state left off, whether it
-  acts on the reaction's enzyme or on what the reaction takes (activated as its activators write
-  it: `X activates K{pS5}` leaves `K{pS5}`); a way back, the rows of a loop changing nothing off
-  the ways through turning back those on them (a phosphatase beside its kinase, in one row or
-  two; `C -> A` beside `A -> B`, `B -> C` before `C -> P`; both, cycling what the last row takes,
-  before `S{-pS1} is degraded`; off the reaction's way, a row
+  last row makes is its own (a row taking it after is downstream); a complex is used up whole, at
+  any depth, a partner its row names let go (`A binds B`, `A{!B} -> X + B` compose into `A -> X`).
+  A step turns with the reaction, so drives it up. Every other row drives that reaction, an input: a
+  row that changes an activity (an activation, an inhibition, a GEF, a GAP), its state left off,
+  whether it acts on the reaction's enzyme or on what the reaction takes (activated as its
+  activators write it: `X activates K{pS5}` leaves `K{pS5}`); a way back, the rows of a loop
+  changing nothing off the ways through turning back those on them (a phosphatase beside its kinase,
+  in one row or two; `C -> A` beside `A -> B`, `B -> C` before `C -> P`; both, cycling what the last
+  row takes, before `S{-pS1} is degraded`; off the reaction's way, a row
   undoing another as both are written, whose product no third row takes or reads, PTEN beside
-  PI3K, not NF1 binding `RAS{gtpbound:on}` beside its release of `RAS{gtpbound:off}`, though a
-  GEF turns `gtpbound`; with no subject, driven by what goes round it, as by a catalyst (F of `F
-  + S{pS1} -> FS`, `FS -> F + S{-pS1}`), or with none, RAS turning itself off or a complex coming
-  apart, left to the constant); a drain or a
+  PI3K, not NF1 binding `RAS{gtpbound:on}` beside its release of `RAS{gtpbound:off}`, by a bond
+  or through a complex, though a GEF turns `gtpbound`; with no subject, driven by what goes
+  round it, as by a catalyst (F of `F + S{pS1} -> FS`, `FS -> F + S{-pS1}`), or with none, RAS
+  turning itself off or a complex coming apart, left to the constant); a drain or a
   competitor of what a step takes; a loop beside the ways through making none of what the reaction
   makes (LDH's `PYR + NADH -> LAC + NAD` beside GAPDH's `G3P + NAD -> BPG + NADH` before MDH1's
-  `OAA + NADH -> MAL + NAD`); a
-  source of what goes round, as of the catalyst `by K` names
+  `OAA + NADH -> MAL + NAD`; one whose net is the reaction's own is another way through it, IDH2's
+  `ICT + NADP -> AKG + NADPH` and NNT's `NADPH + NAD -> NADP + NADH` beside IDH3's `ICT + NAD ->
+  AKG + NADH`); a source of what goes round, as of the catalyst `by K` names
   (`X increases K` beside `K + S -> KS`, `KS -> K + P`); a row turning only on a detour, a way
   through making what one with fewer of its rows makes (K's phosphorylation of S, undone before
   J's). "RAF phosphorylates MEK" and "MEK phosphorylates ERK" coarse-grain into ERK's
-  phosphorylation, MEK folded away, read in the rate or not at all, RAF in the rate or a reactant;
+  phosphorylation, MEK folded away, read in the rate or not at all, RAF read;
   "A becomes B" and "B
   becomes C" into A becoming C; two phosphorylations of one molecule into one step; ALDO's `F16BP ->
   DHAP + G3P` and TPI's `DHAP -> G3P` before GAPDH's `G3P + NAD -> BPG + NADH` into `F16BP + 2 NAD
@@ -85,15 +86,20 @@ Principles to hold onto when extending this package.
   followed, so no other rule may make, take away or read it as a species (another binding's folded
   rows are its own), nor a seed start it at what the conditions set or in no form its rows take, nor
   anything change the states the last row writes on it, which must then be the ones it starts in
-  (its activity, turned by a control row, may still be modelled elsewhere). Each input
-  is read in the rate (by its role), or enters the reaction,
-  which takes it, by mass action, whether its row is folded or a step (the kinase whose product is
-  degraded is read; a catalyst both steps share is read as the last row's): an input is what a
-  folded row names as its cause, its subject or a binding's members (a ligand of the enzyme, IkB
+  (its activity, turned by a control row, may still be modelled elsewhere). Every row
+  before the last is a step of the reaction, or lies on a path of influence from something the rate
+  reads (by its role) to the last row, else nothing in the binding would change without it: RAF ->
+  MEK -> ERK reads RAF, a phosphatase beside its kinase is read beside it, `X activates E` and `X
+  increases K` read X. One input a row needs, however many it has (HK or ATP of `HK{-pH1} + ATP ->
+  HK{pH1} + ADP`, and then the `HK{pH1} + RR{-pD1} -> HK{-pH1} + RR{pD1}` it leads into); a step
+  needs none, its catalyst left to the constant or read (the E of `E + S -> ES`, `ES -> E + P`;
+  one both steps share is read as the last row's), and nothing is multiplied in for the rate. An
+  input is what a folded row names as its cause, its subject or a binding's members (a ligand of
+  the enzyme, IkB
   holding back the NF-kB the last row moves), or what a row with no subject and nothing driving it
   converts into something (a degradation, acting only by its target's loss, has none and is bound
   apart), or a cause only what it drives gives back (E of `E + S -> ES`, `ES -> E + P`, and of
-  `E is degraded` beside them). A cause
+  `E is degraded` or `ES is degraded` beside them). A cause
   another row makes in the state the row names stands for that row's inputs (MEK of `MEK{pS218}`,
   EGFR of `EGFR{!EGF}`, and of the `EGFR{pY1068}` GRB2 binds, made by its own autophosphorylation),
   and a row with no subject fed all it converts for the rows feeding it (REN of `AGT -> ANG1 by
@@ -124,14 +130,16 @@ Principles to hold onto when extending this package.
   paths through the rows too, each once: what a rule leaves (a
   form it makes or takes, a molecule made new or taken away, a bound partner with it) drives a rule
   reading it in a state it refutes, or is carried through a rule taking it unread (a move of what a
-  kinase primed), never into one putting it back as it was (T's new M drives no degradation of it),
-  nor what it makes, through rules each converting what they read, into a rule taking a molecule
-  some conservation law of the binding's rules weighs as both that rule and the row take it: no
-  more comes back than went (LDH's NAD turned back into NADH for MDH1; the A J phosphorylates, put
-  back by `A{pS1} -> B`, `B -> A`; not the S `S binds E` frees E{!S} to make of P, read, not
-  converted), nor a molecule taken away into
-  a rule taking it away alike (two degradations, two converters making all the reader makes; not
-  LDH's NADH into MDH1), and a rule driven by a molecule it uses up leaves no less of it, or,
+  kinase primed), never into one putting it back as it was (T's new M drives no degradation of it;
+  through a way back, no row it turns back), nor what it makes, through rules each converting what
+  they read, into a rule taking a molecule some conservation law of those rules weighs, of what they
+  make, as both that rule and the row, or a rule on the way, take it: no more comes back than went
+  (LDH's NAD turned back into NADH for MDH1; the A J phosphorylates, put back by `A{pS1} -> B`,
+  `B -> A`;
+  not the S `S binds E` frees E{!S} to make of P, read, not converted, nor the M `N + Z -> M +
+  M` makes of the N `M -> N` made, Z paying for the second), nor a molecule taken away
+  into a rule taking it away alike (two degradations, two converters making all the reader makes;
+  not LDH's NADH into MDH1), and a rule driven by a molecule it uses up leaves no less of it, or,
   driven by its state, less of it in the state it was in before, each path signed by the product of
   its steps; a binding's member by the rules binding it. One path of a sign supports it, as INDRA's
   model checker holds a statement: "sorafenib inhibits RAF" with "RAF phosphorylates MEK" supports
@@ -164,9 +172,8 @@ Principles to hold onto when extending this package.
   molecules as a way does, as HK1's
   `GLC + ATP -> G6P + ADP` beside HK2's `GLC -> G6P`: `S -> P by J` beside `S -> P + Q by K`; a
   loop's row taking back, its state unwritten, what the loop makes, `S + ATP -> S{pS1} + ADP` on
-  S{pS1}), one molecule entering twice or in two roles (a
-  feedback row acting as the
-  form the last row's catalyst folds from), a row feeding back through the reaction's own product,
+  S{pS1}), one molecule in two roles (a feedback row acting as the form the last row's catalyst
+  folds from), a row feeding back through the reaction's own product,
   by its subject or by what it takes (read the product in a conversion's rate instead; no role of a
   modification reads it); a row putting back what
   another makes (a phosphatase beside its kinase, an inhibitor beside an activator) acts on the
@@ -192,7 +199,7 @@ Principles to hold onto when extending this package.
   the kind the reaction's rate shows for every value of its names within their bounds: inhibited
   where it never rises with it, activated where it never falls, modulated where neither can be
   shown, or where the reaction has no one net rate; a rate shown to move a way no path of the rows
-  does is refused, since a reactant raises the rate and an input that lowers it is read in it. That
+  does is refused. That
   rate is the row's net rate as the model builds it, read off the reactions its binding's rules make
   expanded alone, from one molecule of each pattern they take: the row's own agents and its
   bindings, no form another row makes, its intermediates steady and its products absent, since where
