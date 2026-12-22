@@ -2240,6 +2240,13 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
          r"K\{!X\}, an input of it"),
         (("a: E binds S", "d: E{!S} -> E{~S} + S{~E}", "p: E{~S} phosphorylates M at S1"), "k",
          [], r"E\{!S\}, an input of it"),
+        # A drain of what a step makes, spelt by its state or not, asks for what drives it.
+        *(((f"a: {step}", f"b: {s} -> E", f"c: {s} -> C + A"), "k", [],
+           r"row 'b' folds into the rate of row 'c' .*: B, an input of it")
+          for step, s in (("Z -> S by B", "S"), ("S{-pS1} -> S{pS1} by B", "S{pS1}"))),
+        # Rows feeding only each other stand for nothing outside them.
+        (("a: K -> B", "b: B -> E + K{pS1}", "c: E phosphorylates A at S1"), "k", [],
+         r"row 'a' folds into the rate of row 'c' .*: K, an input of it"),
       ]],
 ])
 def test_a_chain_is_refused_where_a_fuzz_round_found_it_unfaithful(rows, definitions, error, match):
@@ -3259,7 +3266,14 @@ def test_a_chain_on_a_seeded_molecule_builds(rows, law, seed, implied):
         (("a: S + C -> I by E", "p: I -> B by K"), "k*subj_0/(obj_from_1_0*(1+obj_from_1_0))",
          {"activated_by": ["E"]}),
         (("r1: E activates E", "r2: E phosphorylates A at T1"), "k*subj_0",
-         {"activated_by": ["E"]})]],
+         {"activated_by": ["E"]}),
+        (("a: S{-pS1} -> S{pS1} by B", "b: S{pS1} -> E", "c: S{pS1} -> C + A"), "k*subj",
+         {"activated_by": ["B"]}),
+        (("x: X -> K", "a: K -> B", "b: B -> E + K{pS1}", "c: E phosphorylates A at S1"),
+         "k*obj_from_0", {"activated_by": ["X"]})]],
+    (*_folded(("a: A inhibits K", "b: K + A -> E", "c: E -> K + C{pS1}", "d: E is degraded"),
+              "k*subj"),
+     {"implied": {"modulated_by": ["A"]}, "derived": {"modulated_by_0": "activated_by"}}),
     (*_folded(("a: A1 -> B1", "x: B1 activates E", "p: B1 -> C1 by E"), "k/(1+obj_from_0_0/K)"),
      {"implied": {}, "derived": {}}),
     ([(("a: EGFR binds EGF", "z: EGFR{!EGF} binds EGFR{!EGF}"), "fold")],

@@ -1729,10 +1729,11 @@ def _inputs(written: tuple[Statement, ...], read: tuple[Statement, ...], folded:
     row names (K of `X binds K`, carried on as ``K{!X}``). The member of a binding another row reads
     free of the rest (RAF of `sorafenib binds RAF`, read as ``RAF{~sorafenib}``) is what it acts on,
     no cause. A row with neither that no other row drives (:func:`influence.fed`) is a source of its
-    own: what it converts on (:func:`_converts_on`); one fed all it converts stands for the rows
-    feeding it (REN of `AGT -> ANG1 by REN`, `ANG1 -> ANG2`). A catalyst rows give back alike, as a
-    row feeding them took it, is a source too (E of ``E + S -> ES``, ``ES -> E + P``, which ``E
-    inhibits K`` names)."""
+    own: what it converts on (:func:`_converts_on`); one fed all it converts, in the form it writes,
+    stands for the rows feeding it (REN of `AGT -> ANG1 by REN`, `ANG1 -> ANG2`), or, they leading
+    only back to it, for what it takes (K of `K -> B`, `B -> E + K{pS1}`). A catalyst rows give back
+    alike, as a row feeding them took it, is a source too (E of ``E + S -> ES``, ``ES -> E + P``,
+    which ``E inhibits K`` names)."""
     from .constraints import _subject
     from .influence import fed, given_back
     from .statements import taken_and_made
@@ -1777,7 +1778,7 @@ def _inputs(written: tuple[Statement, ...], read: tuple[Statement, ...], folded:
             taken = taken_and_made(read[k])[0]
             pairs = [(next((t for t in taken if t.name == c.name), c), c)
                      for c in _converts_on(read[k], written, fed_by[k])]
-            fed_ = [c for c in taken if _n(c.name) in fed_by[k]]
+            fed_ = [t for t in taken_and_made(written[k])[0] if _n(t.name) in fed_by[k]]
             # Made only by rows giving it back, the last too, the catalyst they cycle, taken or,
             # the row giving none back, in what its makers join it into but act on (E drained
             # beside `E + S -> ES`, `ES -> E + P`, or in ES; not RSK of `ERK binds RSK`).
@@ -1807,7 +1808,13 @@ def _inputs(written: tuple[Statement, ...], read: tuple[Statement, ...], folded:
                 out.append((c, k))
         return absorbed if len(absorbed) == len(pairs) else out
 
-    return [(k, *x) for k in sorted(folded) for x in of(k, frozenset({k}))]
+    def ring(k: int) -> list[tuple[Agent, int]]:
+        """What row ``k`` takes, by the rows making it, where they lead only back to it."""
+        return [] if k in back or causes(read[k]) or isinstance(read[k], _CONTROL) else [
+            (c, i) for w, c in zip(*(taken_and_made(s[k])[0] for s in (written, read)))
+            for i in sorted(makers(w, k))]
+
+    return [(k, *x) for k in sorted(folded) for x in of(k, frozenset({k})) or ring(k)]
 
 
 def _but_sources(forms: list[dict], inputs: list[Agent]) -> list[dict]:
