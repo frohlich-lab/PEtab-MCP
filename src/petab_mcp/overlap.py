@@ -165,6 +165,7 @@ class Action:
             return t == u or len(t) == len(u) == 4 and t[:2] == u[:2] and all(
                 agree(x, y) for x, y in zip(t[2:], u[2:]))
 
+        beside = beside and any(t[1] != 1 for t in other.turns)  # no synthesis
         back = [(t[0], -t[1]) if len(t) == 2 else (*t[:2], t[3], t[2]) for t in other.turns]
         more = {t for t in self.turns if not any(alike(b, t) for b in back)}
         return self.sets == other.holds and self.holds == other.sets and all(

@@ -1003,7 +1003,7 @@ def written(
                     _form(x) == _form(a) for x, e in composed.makes if e > 0)}
             _fold(rule, folded)
         from .constraints import _subject
-        from .influence import given_back, through
+        from .influence import feeders, given_back, reached
         from .statements import taken_and_made
 
         rows = prefix.split(JOIN)
@@ -1028,7 +1028,7 @@ def written(
                 "apart"
             )
 
-        inputs = _inputs(written_rows, chain, back)
+        own_of = _own(written_rows, chain, back, kept, steps)
         role, own = partial(_role_of, agents.items()), _subject(chain[-1])
 
         def by_role(x: Agent, others=()) -> str:
@@ -1061,45 +1061,38 @@ def written(
         for agent, _, sign in drivers:
             if _n(agent.name) not in present and _form(agent) in read_by:
                 stated.setdefault(RECORDED[sign], []).append(agent)
-        # A row is of the reaction, a step, or is driven on a path of influence from what the rate
-        # reads (:func:`influence.through`): an input of a row's own (:func:`_inputs`). A row with
-        # no subject and no input of its own is led where a row feeding it is.
-        def made_read(k: int, x: Agent) -> bool:
-            """Whether the rate reads what row ``k`` makes of ``x`` as the chain reads it, which
-            stands for ``x`` (`TF{-pS1} is phosphorylated` as `TF` is), its bonds or not (read,
-            `NFKB{~IKB}` moved is the form the row takes): a row converting it alone, not a
-            binding, whose members may share a name."""
-            row = written_rows[k]
-            return _subject(row) is None and not isinstance(row, Complex) and any(
-                y.name == x.name and {_form(r := _without_made(y, [row])), _form(Agent(
-                    r.name, mods=r.mods, location=r.location, activity=r.activity,
-                    mutations=r.mutations))} & read_by
-                for y, e in taken_and_made(row)[1] if e > 0)
+        # A row is a step of the reaction, or is driven on a path of influence from what the rate
+        # reads (:func:`influence.reached`), entering at a row by what it acts by (:func:`_own`). A
+        # drain, which no path leads on from, is driven where that is read; a row acting by nothing
+        # of its own, where one making what it takes is.
+        asked = {_form(x): x for xs in (agents.values(), *own_of.values()) for x in xs}
+        paths = {form: reached(written_rows, rows, x) for form, x in asked.items()}
+        drains = {k for k, of in own_of.items() if not any(k in paths[_form(x)] for x in of)}
 
-        # What goes round the reaction, beside no other (E of `E + S2 -> ES2`).
-        own_of = {i: [x for x in of if i in steps or x.name not in kept] or of
-                  for i, (of, _) in inputs.items()}
-        paths = through(written_rows, rows)
-        led = {k for i, of in own_of.items() for k in paths[i]
-               if any(_form(x) in read_by or made_read(i, x) for x in of)}
-        while grew := {k for k, (of, by) in inputs.items() if not of and by & led} - led:
-            led |= grew
+        def carried(xs: list[Agent]) -> set[int]:
+            led = set()
+            for x in xs:
+                by = {k for k, of in own_of.items() if any(_form(y) == _form(x) for y in of)} or {
+                    k for k, of in own_of.items() if any(y.name == x.name for y in of)}
+                led |= by & drains | {i for k in by for i in paths[_form(x)].get(k, ((), ()))[1]}
+            while grew := {k for k, of in own_of.items() if not of
+                           and feeders(written_rows, k).keys() & led} - led:
+                led |= grew
+            return led
+
+        led = carried([agents[s.name] for s in value.free_symbols if s.name in agents])
         if apart := sorted(own_of.keys() - steps - led):
             k = apart[0]
             # Not one the reaction runs through, which no rule makes (F6P after `G6P -> F6P`).
-            of = [x for x in own_of[k] if not any(
-                _one(m, x) for i in steps for m, e in taken_and_made(written_rows[i])[1] if e > 0)
-            ] or [x for i in sorted(own_of.keys() - {k}) if k in paths[i] or not own_of[k]
-                  and i in inputs[k][1] - led for x in own_of[i]] or own_of[k]
+            within = {_form(m) for i in steps for m, e in taken_and_made(written_rows[i])[1]
+                      if e > 0 and m.name not in kept}
+            of = {form: x for form, x in asked.items() if form not in within and k in carried([x])}
+            of = [x for x in own_of[k] if _form(x) in of] or [*of.values()]
             raise MechanismError(
                 f"binding {prefix!r}: row {rows[k]!r} folds into the rate of row {rows[-1]!r} "
                 "with nothing carrying its effect: "
                 + (f"{_agent_said(of[0])}, an input of it, is read nowhere: " + by_role(of[0], of)
-                   if of else
-                   f"only row {rows[min(inputs[k][1])]!r}, which it feeds, feeds it, so it acts by "
-                   "nothing the rate could read: bind the two apart" if inputs[k][1] else
-                   "it has no subject, no row drives it, and it converts nothing the "
-                   "rate could read: bind it apart"))
+                   if of else "it acts by nothing the rate could read: bind it apart"))
         # What a folded step uses up, read, keeps the amount the rate follows: one no other row
         # may make, its loss folded away.
         forms = [{**f, "read": True} if f.get("amount") and _n(
@@ -1531,7 +1524,7 @@ def _coarse_grained(
     (:func:`_refuse_placed_apart`), a row no path leads from, rows that are not one reaction
     (:func:`_one_reaction`), and a ``reaction`` they do not admit."""
     from .constraints import _subject
-    from .influence import fed, given_back, signs as signs_of
+    from .influence import given_back, reached, signs as signs_of
     from .statements import taken_and_made
 
     end = len(over) - 1
@@ -1578,157 +1571,94 @@ def _coarse_grained(
             f"binding {prefix!r}: a rate re-rates the reaction of the row it joins last and folds "
             f"in the others, each driving it, but no path leads from {loose} to what row "
             f"{rows[-1]!r} makes: each row built alone, no rule of theirs leaves what a rule on "
-            "the way to it reads, but by undoing it. Join the row the chain ends in last, or bind "
-            "them apart"
-        )
-    signs = tuple(frozenset({1}) if i in steps else s for i, s in enumerate(signs))
+            "the way to it reads, but by undoing it. " + (
+                _form_missed(over, rows, rows.index(loose[-1]))
+                or "Join the row the chain ends in last") + ", or bind them apart")
     out = _read(over, back)
     composed = composed if steps else None
     forms = _folded_forms(over, out, rows, driving, steps, aside, composed, kept)
 
     folded = {_n(x.name) for s in over[:-1] for x in _changes(s)}
-    ways: dict[tuple, tuple[Agent, list[str], set[int]]] = {}
-
-    def drive(x: Agent, i: int, found) -> None:
-        _, by, signs_ = ways.setdefault(_form(x), (x, [], set()))
-        by += [rows[i]] if rows[i] not in by else []
-        signs_ |= set(found)
-
-    for i, stmt in enumerate(out):
-        if (c := _subject(stmt)) is not None:
-            if not (i in steps and any(x.name == c.name for x in _changes(stmt))):  # its own
-                drive(c, i, signs[i])
-        elif i != end and i not in steps | aside and not isinstance(stmt, _CONTROL):
-            # No subject and composing nothing: what it binds or converts on is the input
-            # (:func:`_inputs`).
-            on = _converts_on(stmt, over, fed(over)[i])
-            for m in on:  # but what goes round the reaction, beside another
-                if not (isinstance(stmt, Complex) and _target(over, i, m)) and not (
-                        m.name in kept and any(o.name not in kept for o in on)):
-                    drive(m, i, _input_signs(over, rows, i, m, signs))
-    for x, i, found in _fed_on(over, tuple(out), set(range(end)) - steps, signs, rows, composed):
-        drive(x, i, found)
-    # What goes round the reaction (E of `E + S -> ES`, `ES -> E + P`) drives it as a catalyst,
-    # and what goes round a way back with no subject, as that way back (F of `F + S{pS1} -> FS`,
-    # `FS -> F + S{-pS1}`).
+    # What drives the reaction, each by the rows it takes part in: those it catalyses, as they
+    # write it, else under its name; the steps and the last row where it goes round them, and a way
+    # back with no subject it goes round; those off the reaction's way taking it, of a molecule the
+    # reaction has only a binding (S of `S binds S` before `K phosphorylates S{~S}`).
+    takes, makes = taken_and_made(composed or out[end])
+    has = {a.name for a in _molecules([*takes, *(x for x, _ in makes)])}
     cycled = {n for (g, _), v in given_back(over).items() if g in aside for n in v}
-    for i in sorted({*(steps | {end} if steps else ()), *(
-            i for i in aside if _subject(out[i]) is None)}):
-        for m in taken_and_made(out[i])[0]:
-            if (_n(m.name) in cycled if i in aside else m.name in kept):
-                drive(m, i, signs[i])
-    drivers = [(x, by, found.pop() if len(found) == 1 else None) for x, by, found in ways.values()]
+    by = [c if (c := _subject(s)) is not None and not (i in steps and any(
+        t.name == c.name for t in _changes(s))) else None for i, s in enumerate(out)]
+    drivers = []
+    for form, x in {_form(a): a for s in out for a in named_agents(s)}.items():
+        as_ = {j for j, c in enumerate(by) if c is not None and _form(c) == form} or {
+            j for j, c in enumerate(by) if c is not None and c.name == x.name and x.name not in has}
+        as_ |= {j for j, s in enumerate(out) if (
+            x.name in kept if j in steps | {end} else j in aside and _n(x.name) in cycled
+            and _subject(s) is None) and any(t.name == x.name for t in taken_and_made(s)[0])}
+        as_ |= {j for j, s in enumerate(out) if j not in steps | aside | {end} and (
+            x.name not in has or isinstance(s, Complex)) and any(
+            _form(a) == form for a in named_agents(s))}
+        ways = {j: {1} if j in steps else found
+                for j, (found, _) in reached(over, rows, x).items() if j in as_}
+        if ways:
+            found = set().union(*ways.values())
+            drivers.append((x, [rows[j] for j in ways], found.pop() if len(found) == 1 else None))
     return tuple(out), drivers, folded, composed, forms, steps, kept if steps else set(), aside
 
 
-def _fed_on(over: tuple[Statement, ...], read: tuple[Statement, ...], folded: set[int],
-            signs: tuple[frozenset[int], ...], rows: list[str], composed: Composed | None = None
-            ) -> list[tuple[Agent, int, set[int]]]:
-    """What the rows of ``folded`` (positions) take of a chain ``over``, as ``read``
-    (:func:`_as_read`), that the last row's reaction (or ``composed``) does not change: no input to
-    be read (A of ``A -> B by U`` is absorbed), but signed, where the rate reads it: as the rows it
-    drives (``signs``: MEK of RAF -> MEK -> ERK, what a binding acts on, :func:`_target`), and,
-    used up, by what its row makes of it (:func:`influence.supplied_signs`)."""
-    from .constraints import _subject
-    from .influence import supplied_signs
+def _form_missed(over: tuple[Statement, ...], rows: list[str], i: int) -> str:
+    """The form to write where a conversion, row ``i`` of a chain ``over``, makes what another row
+    takes in another (ASP made where it starts, taken from the mitochondria), or takes unwritten
+    what it turns it to (`S -> S{@nucleus}` where S starts there); else empty."""
     from .statements import taken_and_made
 
-    takes, makes = taken_and_made(composed or read[-1])
-    has = {a.name for a in [*takes, *(x for x, _ in makes)]}
-    subjects = [getattr(_subject(s), "name", None) for s in read]
-    supplies = supplied_signs(over, rows)
-    out = []
-    for j in (j for j in sorted(folded) if not isinstance(read[j], _CONTROL)):
-        taken, given = taken_and_made(read[j])
-        for x in (x for x in taken if x.name not in has):
-            if isinstance(read[j], Complex) and not _target(over, j, x):
-                continue
-            found = {way for h, name in enumerate(subjects) if name == x.name for way in signs[h]}
-            if not any(a.name == x.name for a, e in given if e > 0):
-                found |= supplies[j]
-            # Read too as its row writes it, the state the row turns left out.
-            written = [] if isinstance(read[j], Conversion) else [
-                a for a in named_agents(read[j]) if a.name == x.name]
-            out += [(a, j, found) for a in [x, *written] if found]
-    return out
+    made = [(m, _states(m)) for m, e in taken_and_made(over[i])[1]
+            if e > 0 and isinstance(over[i], Conversion)]
+    for j, s in enumerate(over):
+        for t, (m, new) in _product(taken_and_made(s)[0], made):
+            if j != i and t.name == m.name and {
+                    kv for kv in _states(t).items() if kv[1]} - new.items():
+                return (f"Row {rows[i]!r} makes `{_agent_said(m)}`, which row {rows[j]!r} takes as "
+                        f"`{_agent_said(t)}`: write one form for both")
+    for t, (m, new) in _product(taken_and_made(over[i])[0], made):
+        if t.name == m.name and any(k[0] != "bond" for k in new.keys() - _states(t).keys()):
+            return f"Write the state or location row {rows[i]!r} takes `{_agent_said(t)}` in"
+    return ""
 
 
-def _input_signs(over: tuple[Statement, ...], rows: list[str], i: int, c: Agent,
-                 signs: tuple[frozenset[int], ...]) -> set[int]:
-    """The signs input ``c`` of row ``i`` drives the chain's last row with
-    (:func:`influence.signs`), a binding's member by the reactions binding it
-    (:func:`influence.member_signs`). Refused: a member no path leads from."""
-    from .influence import member_signs
-
-    if not isinstance(over[i], Complex):
-        return set(signs[i])
-    if not (found := member_signs(over, rows).get((i, c.name), signs[i])):
-        raise MechanismError(
-            f"binding {JOIN.join(rows)!r}: row {rows[i]!r} binds {c.name}, but no path leads from "
-            f"its binding to what row {rows[-1]!r} makes: no rule binding it leaves what a rule "
-            "on the way to it reads. Write the binding without it, or bind it apart"
-        )
-    return set(found)
-
-
-def _converts_on(stmt: Statement, over: tuple[Statement, ...], fed: frozenset[str]) -> list[Agent]:
-    """What a row with no subject drives the chain ``over`` by, as it writes them: the members a
-    binding binds, else the agents it converts into something (the TF a move moves to act in the
-    nucleus, the X of ``X becomes K``; not the M of ``M is degraded``, which drives the chain only by
-    M's loss, one other rows feed it (``fed``, :func:`influence.fed`), nor an agent acting as it
-    is, as written or as taken: ``M moves from cytoplasm`` takes ``M{@cytoplasm}``)."""
-    from .constraints import _subject
-    from .statements import taken_and_made
-
-    subjects = [c for s in over if (c := _subject(s)) is not None]
-    if isinstance(stmt, Complex):
-        return list(stmt.members)
-    taken, made = taken_and_made(stmt)
-    if not any(e > 0 for _, e in made):
-        return []
-    made_ = [*stmt.obj_to] if isinstance(stmt, Conversion) else []
-    return [a for a in stmt.real_agent_list() if all(a is not m for m in made_) and any(
-        t.name == a.name for t in taken) and _n(
-        a.name) not in fed and all(_form(x) != _form(c) for c in subjects
-                                   for x in [a, *(t for t in taken if t.name == a.name)])]
-
-
-def _inputs(written: tuple[Statement, ...], read: tuple[Statement, ...], back: set[int]
-            ) -> dict[int, tuple[list[Agent], set[int]]]:
-    """The inputs of each row of a chain before its last, as ``read`` reads it (:func:`_as_read`),
-    and the rows feeding it (:func:`influence.feeders`), which lead it where it has none: its
-    subject; a binding's members, but one another row reads bound to or free of the rest, which it
-    acts on (RAF of `sorafenib binds RAF`, read as ``RAF{~sorafenib}``); else what it converts on
-    (:func:`_converts_on`), made by no other row but a way back (``back``, :func:`_roles`), and a
-    catalyst it takes that rows only give back (:func:`influence.given_back`: E of `ES is degraded`
-    beside `E + S -> ES`, `ES -> E + P`). A way back with no subject has only what goes round it
-    (F of `F + S{pS1} -> FS`, `FS -> F + S{-pS1}`), or, with nothing, is left to the constant."""
+def _own(written: tuple[Statement, ...], read: tuple[Statement, ...], back: set[int],
+         kept: set[str], steps: set[int]) -> dict[int, list[Agent]]:
+    """What each row of a chain but the last, as ``read`` reads it (:func:`_as_read`), acts by, one
+    of which the rate must read: its subject; else what it takes that no other row makes, but,
+    beside another, one a further row reads bound to or free of the rest, which it acts on (RAF of
+    `sorafenib binds RAF`, read as ``RAF{~sorafenib}``), or, off the reaction's ``steps``, one going
+    round it (``kept``; E of `E + S2 -> ES2`). Left out where the constant stands for the row: a
+    way back (``back``, :func:`_roles`) with no subject, but for what goes round it (F of `F +
+    S{pS1} -> FS`, `FS -> F + S{-pS1}`)."""
     from .constraints import _subject
     from .influence import feeders, given_back
     from .statements import taken_and_made
 
-    round_ = {n for v in given_back(written).values() for n in v}
-    out: dict[int, tuple[list[Agent], set[int]]] = {}
-    for k, row in enumerate(read[:-1]):
-        by = feeders(written, k)
-        fed = frozenset(n for i, names in by.items() if i not in back for n in names)
-        if (c := _subject(row)) is not None:
-            on = [c]
-        elif isinstance(row, _CONTROL):
+    round_, found = {n for v in given_back(written).values() for n in v}, {}
+    for k in sorted(range(len(read) - 1), key=lambda k: k not in back):
+        if (c := _subject(row := read[k])) is not None:
+            found[k] = [c]
             continue
-        elif isinstance(row, Complex) and k not in back:
-            names = {m.name for m in row.members}
-            acted = {a.name for j, s in enumerate(written) if j != k for a in named_agents(s)
-                     for b in a.bound_conditions if b.agent.name in names - {a.name}}
-            on = [m for m in row.members if m.name not in acted] or list(row.members)
-        else:
-            on = [] if k in back else _converts_on(row, written, fed)
-            on += [t for t in taken_and_made(row)[0] if _n(t.name) in round_ - fed
-                   and _form(t) not in {_form(c) for c in on}]
-            if k in back and not on:
-                continue
-        out[k] = on, set(by)
-    return out
+        names = {t.name for t in taken_and_made(row)[0]}
+        # A way back makes nothing anew, but one acting by something is a source beside the others.
+        fed = {n for i, by in feeders(written, k).items() for n in by
+               if i not in back or k not in back and i in found}
+        own = [a for a in (row.obj_from if isinstance(row, Conversion) else row.real_agent_list())
+               if a.name in names and _n(a.name) not in fed]
+        if k in back:
+            if own := [a for a in own if _n(a.name) in round_]:
+                found[k] = own
+            continue
+        acted = {a.name for j, s in enumerate(written) if j != k for a in named_agents(s)
+                 for b in a.bound_conditions if b.agent.name in names - {a.name}}
+        acted |= kept if k not in steps else set()
+        found[k] = [a for a in own if a.name not in acted] or own
+    return found
 
 
 def _but_sources(forms: list[dict], inputs: list[Agent]) -> list[dict]:
@@ -1747,23 +1677,6 @@ def _but_sources(forms: list[dict], inputs: list[Agent]) -> list[dict]:
             f = {**f, "any": False}
         out.append(f)
     return out
-
-
-def _target(over: tuple[Statement, ...], k: int, member: Agent) -> bool:
-    """Whether another row of ``over`` reads ``member`` of row ``k``'s binding free of the rest of
-    it (RAF of `sorafenib binds RAF`, read as ``RAF{~sorafenib}``): what the binding acts on, while
-    it has another molecule to act by (not S of `S binds S`). Of two read free of each other, the
-    one the last row names."""
-    def asked(m: Agent) -> bool:
-        others = [x.name for x in over[k].members]
-        others.remove(m.name)
-        return any(not b.is_bound and b.agent.name in others for j, s in enumerate(over) if j != k
-                   for a in named_agents(s) if a.name == m.name for b in a.bound_conditions)
-
-    last = {a.name for a in over[-1].real_agent_list()}
-    return asked(member) and any(
-        not asked(m) or member.name in last and m.name not in last
-        for m in over[k].members if m.name != member.name)
 
 
 def _form(agent: Agent) -> tuple:
@@ -2566,12 +2479,11 @@ def _one_reaction(over: tuple[Statement, ...], rows: list[str], route: list[int]
     every way through the last row makes and uses up, of whole molecules, per turn of it, scaled
     to whole ones (ALDO's `F16BP -> DHAP + G3P` and TPI's `DHAP -> G3P` before GAPDH's `G3P + NAD
     -> BPG + NADH` are `F16BP + 2 NAD -> 2 BPG + 2 NADH`), what goes round left out (E of `E + S
-    -> ES`, `ES -> E + P`), each molecule in the states the rows write it in. Every row lies on a
-    way through, or beside them makes only what the reaction makes (`J increases P`), changes
-    its molecules as a way does (HK1's `GLC + ATP -> G6P + ADP` beside HK2's `GLC -> G6P`), where
-    the reaction makes something or the row nothing, or goes round a loop (`A -> B + X by E`, `B ->
-    C by F`, `C -> A by G` before `A -> P by K`), but a row taking back, its state unwritten, what
-    the loop makes (`S + ATP -> S{pS1} + ADP` on S{pS1})."""
+    -> ES`, `ES -> E + P`), each molecule in the states the rows write it in. A row on no way
+    through drives it: a source, a drain, a loop (`A -> B + X by E`, `B -> C by F`, `C -> A by G`
+    before `A -> P by K`). Refused: rows making the reaction two ways, those on none making some of
+    what it makes from something else too (`J -> P` beside `S -> P by K`), and a row taking back,
+    its state unwritten, what a loop makes (`S + ATP -> S{pS1} + ADP` on S{pS1})."""
     end, key = route[-1], JOIN.join(rows)
     if (found := _ways_through(over, route)) is None:
         raise MechanismError(
@@ -2665,28 +2577,6 @@ def _one_reaction(over: tuple[Statement, ...], rows: list[str], route: list[int]
     made = {x for n in nets for x, v in n.items() if v > 0}
     names = {x[0] for n in nets for x in n}
 
-    def beside(w: list[int]) -> bool:
-        """Making beside the ways through what they make: a source (`J increases P`), or a way
-        changing the reaction's molecules as one does (`GLC + ATP -> G6P + ADP` by HK1 beside
-        HK2's `GLC -> G6P`)."""
-        n = net(w)
-        own = {x: v for x, v in n.items() if x[0] in names}
-        return bool(n) and (all(v > 0 and x in made for x, v in n.items()) or (
-            own in nets and any(v < 0 for v in own.values()) and (
-                any(v > 0 for v in nets[0].values()) or all(v < 0 for v in n.values()))))
-
-    on = {i for w in [*through, *filter(beside, set(map(tuple, ways)) - set(map(tuple, through)))]
-          for i in route if turns(list(w), i)}
-    # A row making only what goes round the ways through, from forms they neither take nor make
-    # and nothing the reaction has, is a source of its catalyst beside them (`X increases K`
-    # beside `K + S -> KS`, `KS -> K + P`; not `I -> J` between two of their intermediates).
-    run = [r for k, r in enumerate(reactions) if any(w[k] for w in through)]
-    taken, made_too = ({x for r in run for x in r[side]} for side in (1, 2))
-    on |= {i for i in set(route) - on if (mine := [r for r in reactions if r[0] == i]) and all(
-        r[2] and set(r[2]) <= taken & made_too and not {x[0] for x in r[1]} & names
-        and not set(r[1]) & (taken | made_too)
-        for r in mine)}
-
     def round_(ways: list) -> set[tuple]:
         """The forms the reactions of ``ways`` lead back to themselves."""
         after: dict[tuple, set] = {}
@@ -2707,7 +2597,6 @@ def _one_reaction(over: tuple[Statement, ...], rows: list[str], route: list[int]
     # NADPH` and NNT's `NADPH + NAD -> NADP + NADH` beside IDH3's `ICT + NAD -> AKG + NADH`).
     through += [w for w in loops if net(w) in nets]
     loops = [w for w in loops if w not in through]
-    last = {x for r in reactions if r[0] == end for x in r[2]}
     for loop in filter(net, loops):
         given = {x for k, r in enumerate(reactions) if loop[k] for x in r[2]}
         if again := next(((r[0], x, y) for k, r in enumerate(reactions) if loop[k]
@@ -2723,43 +2612,29 @@ def _one_reaction(over: tuple[Statement, ...], rows: list[str], route: list[int]
                 f"`{shown(again[1])}` {'they make' if many else 'it makes'}. Write the state it "
                 f"takes {again[1][0]} in (`{shown(again[1 if mine else 2])}`), or bind the rows "
                 "apart")
-    if second := next((w for w in loops if any(
-            v > 0 and x in last and any(n.get(x, 0) > 0 for n in nets) for x, v in net(w).items())),
-                      None):  # a loop making the product from another substrate: a second way
-        raise MechanismError(
-            f"binding {key!r}: its rows make the reaction of row {rows[end]!r} two ways, "
-            f"`{said(nets[0])}` by rows {by(through[0])} and `{said(net(second))}` by rows "
-            f"{by(second)}: one rate is not both. Bind the rows apart")
-    if loop := {i for w in loops for i in route if turns(w, i)} - {
-            i for w in through for i in route if turns(w, i)} - {end}:
-        return _one_reaction(over, rows, [i for i in route if i not in loop])
-    idle = set(route) - on
-    if idle and not any(r[0] == end for r in reactions):
+    steps = {i for k, w in enumerate(through) if k not in detours for i in route if turns(w, i)}
+
+    def another(w: list[int]) -> bool:
+        """Its rows but the steps make some of what the reaction makes, using something up: not a
+        source (`J increases P`), nor changing the reaction's molecules as a way does (HK1's `GLC +
+        ATP -> G6P + ADP` beside HK2's `GLC -> G6P`)."""
+        own = {x: v for x, v in net(w).items() if x[0] in names}
+        adds = net([n * (r[0] not in steps) for n, r in zip(w, reactions)])
+        return any(v < 0 for v in adds.values()) and any(
+            v > 0 and x in made for x, v in adds.items()) and not (
+            own in nets and any(v < 0 for v in own.values()))
+
+    each = [[int(j == k) for j in range(len(reactions))] for k, r in enumerate(reactions)
+            if not any(turns(w, r[0]) for w in ways)]
+    if extra := [w for w in [*ways, *each] if w not in through and another(w)]:
+        through, nets = [*through, *extra], [*nets, *map(net, extra)]
+    elif steps | {end} != set(route):  # what the reaction does not need drives it
+        return _one_reaction(over, rows, [i for i in route if i in steps | {end}])
+    if not nets:
         raise MechanismError(
             f"binding {key!r}: row {rows[end]!r} turns none of the forms its rows give it, each "
             "already as it makes it (where it starts) or in a state it does not take: write the "
             "state or location it takes them in, or bind the rows apart")
-    if idle:
-        # The row making in another form what the last row takes (ASP made where it starts, taken
-        # from the mitochondria), else the last.
-        taking = [x for r in reactions if r[0] == end for x in r[1]]
-        missed = [(k, x, y) for k in sorted(idle) for r in reactions if r[0] == k for x in r[2]
-                  for y in taking if x[0] == y[0] and x != y]
-        i, x, y = missed[-1] if missed else (max(idle), None, None)
-        own = next(({x: r[2].count(x) - r[1].count(x) for x in {*r[1], *r[2]}}
-                    for r in reactions if r[0] == i), None)
-        if own is None and not missed:  # `S -> S{@nucleus}` where S starts in the nucleus
-            raise MechanismError(
-                f"binding {key!r}: row {rows[i]!r} changes none of the forms its rows give it, "
-                "each already as it makes it (where it starts): write the state or location it "
-                "takes them in, or bind the rows apart")
-        raise MechanismError(
-            f"binding {key!r}: row {rows[i]!r}" + (f" (`{said(own)}`)" if own else "")
-            + f" is on no way through the reaction of row {rows[end]!r}"
-            + (f" (`{said(nets[0])}`)" if nets else "") + ", nor beside it making what it makes: "
-            "folded, nothing in the rate would stand for what the row does. " + (
-                f"It makes `{shown(x)}`, which row {rows[end]!r} takes as `{shown(y)}`: write "
-                "one form for both, or bind the row apart" if x else "Bind the row apart"))
     if len(distinct := [n for k, n in enumerate(nets) if n not in nets[:k]]) > 1:
         a, b = (next(w for w in through if net(w) == n) for n in distinct[:2])
         # One set of rows taking a molecule in states they leave unwritten (ERK of `ERK + ATP ->
@@ -2784,12 +2659,13 @@ def _one_reaction(over: tuple[Statement, ...], rows: list[str], route: list[int]
             f"binding {key!r}: its rows make the reaction of row {rows[end]!r} two ways, "
             f"`{said(distinct[0])}` by rows {by(a)} and `{said(distinct[1])}` by rows {by(b)}: "
             "one rate is not both. " + (
-                f"Write the state they take {was[0]} in (`{shown(was)}`)" if was else
-                f"Write the state row {rows[fed[0]]!r} takes {fed[1][0]} in (`{shown(fed[1])}`)"
-                if fed else
+                f"Write the state they take {was[0]} in (`{shown(was)}`), or bind" if was else
+                f"Write the state row {rows[fed[0]]!r} takes {fed[1][0]} in (`{shown(fed[1])}`), "
+                "or bind" if fed else
                 f"Row {rows[apart_[0]]!r} makes `{shown(apart_[1])}`, which row "
-                f"{rows[apart_[2]]!r} takes as `{shown(apart_[3])}`: write one form for both"
-                if apart_ else "Write them alike") + ", or bind the rows apart")
+                f"{rows[apart_[2]]!r} takes as `{shown(apart_[3])}`: write one form for both, or "
+                "bind" if apart_ else "Bind" if extra else "Write them alike, or bind")
+            + " the rows apart")
     scale = math.lcm(*(v.denominator for v in distinct[0].values()))
 
     every = {x for r in reactions for x in {*r[1], *r[2]}}

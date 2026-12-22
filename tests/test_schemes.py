@@ -709,7 +709,7 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
          r"no path leads from \['r1'\] to what row 'r2' makes"),
         (None, (Conversion(None, [_A], [_B]),
                 DecreaseAmount(None, Agent("B", bound_conditions=[BoundCondition(_C)]))),
-         {"rate": "kcat"}, r"row 'r1' .* is on no way through the reaction of row 'r2'"),
+         {"rate": "kcat"}, r"Row 'r1' makes `B`, which row 'r2' takes as `B\{!C\}`"),
         (None, (DecreaseAmount(None, Agent("E")), Phosphorylation(Agent("E"), _A, "S", "2")),
          {"rate": "kcat"}, r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
         # The input the last row changes, its reactant, carries nothing of the row it drives:
