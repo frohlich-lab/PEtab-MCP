@@ -129,11 +129,11 @@ Principles to hold onto when extending this package.
   it, a state or partner left unwritten the one the molecule starts in). Every row drives it along
   paths through the rows too, each once: what a rule leaves (a
   form it makes or takes, a molecule made new or taken away, a bound partner with it) drives a rule
-  reading it in a state it refutes, or is carried through a rule taking it unread (a move of what a
-  kinase primed), never into one putting it back as it was (T's new M drives no degradation of it;
-  through a way back, no row it turns back), nor what it makes, through rules each converting what
-  they read, into a rule taking a molecule some conservation law of those rules weighs, of what they
-  make, as both that rule and the row, or a rule on the way, take it: no more comes back than went
+  reading it in a state it refutes, never into one putting it back as it was (T's new M drives no
+  degradation of it; through a way back, no row it turns back), nor what it makes, through rules
+  each converting what they read, into a rule taking a molecule some conservation law of those rules
+  weighs, of what they make, as both that rule and the row, or a rule on the way, take it: no more
+  comes back than went
   (LDH's NAD turned back into NADH for MDH1; the A J phosphorylates, put back by `A{pS1} -> B`,
   `B -> A`;
   not the S `S binds E` frees E{!S} to make of P, read, not converted, nor the M `N + Z -> M +
@@ -185,30 +185,23 @@ Principles to hold onto when extending this package.
   input (`EGFR -> EGFR{pY1068}`, EGF read), so each refusal above is checked once, on that; a
   scheme writes one row. Its base builds a reaction turning what the last row turns (not a binding
   alone, as `indra_interactions_only` builds a phosphorylation). Each input
-  is signed on the net rate of the last row's reaction, one standing for the folded enzyme at its
-  conserved total, as an enzyme is (MEK folded away, BRAF a drug binds, only free BRAF
-  phosphorylating ERK), as is one another input binds apart from it (held at an amount of its own,
-  their complex read as more of the one that only holds the other back). An intermediate need not be
+  is signed on the net rate of the last row's reaction. An intermediate need not be
   read, but is signed too where the rate reads it, by the rows it acts in and by what it is made
-  into (MEK, the A of `A -> B by U`, the RAF a drug binds). Where that reaction has no such rate (a
-  Michaelis–Menten step, a dimer, nothing left at steady state), nothing is claimed: each input is
-  unsigned, and the warning says why; so is one no rule making the claim takes.
-  Every sign is read on the expanded reactions, as the net rate is: mass action and the way each
-  runs are BioNetGen's; each such reading is kept and signed again on every version's bounds, as the
-  net rate is, a reversal refused and a sign that cannot be shown said. Each input is recorded as
+  into (MEK, the A of `A -> B by U`, the RAF a drug binds). Where that rate cannot be read, nothing
+  is claimed: each input is unsigned, and the warning says why.
+  Every sign is read on the expanded reactions, mass action BioNetGen's; each such reading is kept
+  and signed again on every version's bounds, a reversal refused and a sign that cannot be shown
+  said. Each input is recorded as
   the kind the reaction's rate shows for every value of its names within their bounds: inhibited
   where it never rises with it, activated where it never falls, modulated where neither can be
-  shown, or where the reaction has no one net rate; a rate shown to move a way no path of the rows
-  does is refused. That
-  rate is the row's net rate as the model builds it, read off the reactions its binding's rules make
-  expanded alone, from one molecule of each pattern they take: the row's own agents and its
-  bindings, no form another row makes, its intermediates steady and its products absent, since where
-  a step sits decides which way its own rate moves the reaction. A direction counts where sympy
+  shown; a rate shown to move a way no path of the rows does is refused. That
+  rate is the binding's one rule's as the model builds it, times what a turn of it makes of the
+  product, expanded alone from one molecule of each pattern it takes, no form another row makes, its
+  products absent. A direction counts where sympy
   proves it and the rate, read at points across its names' ranges, moves no other way; it is signed
-  again whenever a row, a binding or a bound changes. An input neither that rate nor any row's own
-  changes with, acting only on a step they cannot see (a product's degradation, a complex coming
-  apart), is refused, pointing to that step's own row: an input is a claim about the reaction of its
-  chain's last row, so each claim keeps one meaning. Products stay absent in that rate, so an input
+  again whenever a row, a binding or a bound changes. An input that rate does not change with is
+  refused: an input is a claim about the reaction of its chain's last row, so each claim keeps one
+  meaning. Products stay absent in that rate, so an input
   that acts only with the product present (feedback through it, autoregulation, autocatalysis) does
   not move it either, and is refused saying so ([`statements`](../src/petab_mcp/statements.py),
   [`mechanisms`](../src/petab_mcp/mechanisms.py), [`regulation`](../src/petab_mcp/regulation.py)). A

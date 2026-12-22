@@ -699,18 +699,6 @@ def test_a_bug_reading_the_net_rate_is_recorded_as_a_failure(monkeypatch):
                     "change for this.")
 
 
-def test_the_one_reaction_test_reads_names_apart():
-    """review of #128: three points at which every name moved together read `exp(a - b)` as one
-    value, so two reactions at unrelated rates passed as one."""
-    a, b = sympy.symbols("a b", positive=True)
-    assert not regulation._constant(sympy.exp(a), sympy.exp(b))
-    assert regulation._constant(2 * a + 2 * b, a + b)
-    # A piecewise branch where both are 0 says nothing against it.
-    t = sympy.Symbol("time", nonnegative=True)
-    switched = sympy.Piecewise((0, t < a), (b, True))
-    assert regulation._constant(-switched, switched)
-
-
 # ------------------------------------------------------------------------------- the prover
 _FUZZ_NAMES = ["k", "K", "a", "n", "H", "rho", "t1"]
 
@@ -2152,8 +2140,7 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
         (("b: A binds B binds C", "p: K phosphorylates A{!B, !C} at S1"), "k",
          r"row 'b' binds 3 molecules"),
         (("j: P is produced", "p: S -> P by K"), "k",
-         r"row 'j' makes what the reaction of row 'p' makes beside it from nothing, with no "
-         r"subject"),
+         r"row 'j' folds into the rate of row 'p' .*: it has no subject, no row drives it"),
         (("a: DHAP -> G3P by TPI", "z: F16BP -> DHAP + G3P by ALDO"), "k",
          r"row 'a' .* is on no way through the reaction of row 'z'"),
         (("k: K phosphorylates R at Y1", "c: R{pY1} -> R{pY1, @endosome} by DNM"), "k*enz_0",

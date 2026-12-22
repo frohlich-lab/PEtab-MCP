@@ -5,7 +5,7 @@ from __future__ import annotations
 import pysb
 import pytest
 
-from petab_mcp.overlap import actions, carry, drives, glue, molecules, partners, tokens
+from petab_mcp.overlap import actions, drives, glue, molecules, partners, tokens
 
 _U_P = ["u", "p"]
 M = pysb.Monomer("M", ["S1", "S5", "loc", "k"], {"S1": _U_P, "S5": _U_P,
@@ -59,19 +59,6 @@ def test_a_way_drives_another_only_through_a_site_the_other_reads_and_leaves():
     assert any(drives(t, reader) for t in made)
     assert any(drives(t, reader) for t in taken)  # it takes away what the reader takes
     assert not any(drives(t, phosphatase) for t in made)  # it puts back, entered by its own site
-
-
-def test_a_way_taking_a_token_unread_carries_its_marks_to_a_later_reader():
-    prime = _way("prime", A() + M(S5="u", loc="cytoplasm") >> A() + M(S5="p", loc="cytoplasm"))
-    move = _way("move", M(loc="cytoplasm") >> M(loc="nucleus"))
-    reader = _way("reader", K() + M(S5=("p", pysb.WILD), loc="nucleus", S1="u") >> K() + M(
-        S5=("p", pysb.WILD), loc="nucleus", S1="p"))
-    made = [t for t in tokens(prime) if t.sign == 1]
-    assert not any(drives(t, reader) for t in made)  # made in the cytoplasm
-    assert not any(drives(t, move) for t in made)
-    moved = [c for t in made for c in carry(t, move)]
-    assert moved and all(dict(c.complex[0][2])["loc"][0] == "nucleus" for c in moved)
-    assert any(drives(t, reader) for t in moved)
 
 
 def test_a_molecule_made_new_drives_no_way_taking_it_away_again():

@@ -278,20 +278,6 @@ def drives(t: Token, way: Action, last: bool = True
             for q, states in _reads(t, way, d, pairs, last).items()}
 
 
-def carry(t: Token, way: Action) -> list[Token]:
-    """``t`` as ``way`` leaves it where ``way`` takes it without reading it and changes what it
-    takes otherwise, its marks kept: a phosphorylation moved with its molecule, a partner bound to
-    it. Each complex of what ``way`` makes that holds a mark."""
-    out = []
-    for d, pairs in _glueings(t.complex, way):
-        touched = {key for key in way.changed if key[0] == d and key[1] in pairs.values()}
-        if touched and not _reads(t, way, d, pairs) and not any(
-                (d, q) in way.gone for q in pairs.values()) and not any(
-                (d, pairs[p], s) in touched for p, s in t.marks if p in pairs):
-            out += _rewrite(t, way, d, pairs)
-    return out
-
-
 def _glueings(a: list[Molecule], way: Action):
     """Each glueing of ``a`` with a complex ``way`` takes, as ``(complex, pairs)``."""
     for d, taken in enumerate(way.takes):

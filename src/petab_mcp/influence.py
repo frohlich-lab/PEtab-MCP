@@ -6,11 +6,10 @@ default, else a basal step), its rules read as ways (:mod:`overlap`). A row chan
 last row changes drives it by direct effect: up turning the site as the last row does, or making
 the molecule new or taking it away as it does, down putting it back. Every row drives it along
 paths through the rows too, each row once: what a way leaves drives a way that reads it in a state
-it refutes, or is carried through one taking it unread, to the last row or a row's direct effect;
-each signs the row by the product of its steps. What a way leaves is no way into one putting it
-back as it was, nor, through ways each converting what it reads one for one, into the last row
-reading what the row took as it took it; and a way leaves no less of a molecule whose supply
-drives it.
+it refutes, to the last row or a row's direct effect; each signs the row by the product of its
+steps. What a way leaves is no way into one putting it back as it was, nor, through ways each
+converting what it reads one for one, into the last row reading what the row took as it took it; and
+a way leaves no less of a molecule whose supply drives it.
 One path of a sign supports that sign, as INDRA's model checker holds a statement supported by one
 path; a row with paths of both is unsigned."""
 
@@ -29,7 +28,7 @@ from indra.statements import (
 
 from .errors import MechanismError
 from .overlap import (
-    UNSTATED, Action, Token, _split, actions, agree, carry, drives, glue, made_alike, partners,
+    UNSTATED, Action, Token, _split, actions, agree, drives, glue, made_alike, partners,
     tokens,
 )
 from .statements import JOIN, rows_key
@@ -246,10 +245,10 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
     def walk(frontier: list[Token], seen: frozenset[int], took: tuple = (), via: tuple = ()
              ) -> tuple[set[int], set[int]]:
         """The signs of the paths from ``frontier`` to the last row, and the rows they drive on the
-        way, each through a row once: into a row reading a token, on from what that row leaves, or
-        carried through a row taking it unread; ending in the last row, or, going on too, by its
-        direct effect in a row changing what the last row changes; through a way back, into no row
-        it turns back but the last (:func:`start`). A path of what its rows make gives a row nothing
+        way, each through a row once: into a row reading a token, on from what that row leaves;
+        ending in the last row, or, going on too, by its direct effect in a row changing what the
+        last row changes; through a way back, into no row it turns back but the last
+        (:func:`start`). A path of what its rows make gives a row nothing
         of a molecule conserved back as its row ``took`` it (:func:`_conserved`): it can bring back
         no more (LDH's NAD, turned back into NADH by GAPDH, for MDH1; E of `E + S2 -> ES2`, `ES2 ->
         E + P2`)."""
@@ -273,11 +272,6 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
                                            else ((), ())))
                     found |= {t.sign * y for y in direct[j] | ways}
                     by |= {j, *on_them} if direct[j] or ways else set()
-                if j != end:
-                    ways, on_them = walk([x for way in forward[j] for x in carry(t, way)],
-                                         seen | start(j), took, via)
-                    found |= ways
-                    by |= on_them
         return found, by
 
     def start(i: int) -> frozenset[int]:  # a way back walks into no row it turns back but the last
@@ -399,10 +393,10 @@ def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
     molecule it makes new (``X increases M``), nor a row turning the molecule itself but the last.
     A molecule made new that control rows only turn off is made active (``XIAP inhibits CASP3``)."""
     from .constraints import _subject
-    from .mechanisms import _CONTROL, _facets, _far, _links, _roles, _start_locations, _turns
+    from .mechanisms import _CONTROL, _facets, _far, _links, _roles, _turns
     from .statements import taken_and_made
 
-    end, starts, back = len(over) - 1, _start_locations(over), _roles(over)[0]
+    end, back = len(over) - 1, _roles(over)[0]
     links = {(i, j): set() if i in back else _links(over[i], over[j])
              for i in range(end) for j in range(end + 1) if i != j}
     far = _far(links, end)
@@ -427,14 +421,10 @@ def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
                 writes += [(agent, k, True) for k, v in given if v is False and (
                     k, True) not in given]
                 continue
-            if j != end and own:
-                continue
             others = [i for i in range(end) if i != j and (
                 j == end or not links[(j, i)] or far[i] > far[j])]
             values: dict[tuple, object] = {}
             for key, value in stated.items():
-                if value is False or key == ("location",) and value == starts.get(name):
-                    continue  # the state it starts in, made by no row alone
                 if forms := [f for i in others for n, f in made[i] if n == name
                              and f.get(key) == value and (n not in turns[i] or turns[i][n].get(
                                  key) == value)]:

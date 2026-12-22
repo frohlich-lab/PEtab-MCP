@@ -1628,9 +1628,8 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
     rate says why; the rows ``unsigned`` (built before their net rate was kept) say they kept the
     kinds they had; the rows the check ``failed`` on (a bug of the server's) say so, never as a
     reason to change their mechanism. A row whose rate law can go negative or pass a pole says
-    so, and a new or changed row whose regulator also acts on a step taking the product away names
-    that step. ``None`` where there is nothing to say."""
-    from . import notation, regulation
+    so. ``None`` where there is nothing to say."""
+    from . import notation
     from .statements import JOIN, REGULATORS, bound_by
 
     def text(agent: dict) -> str:
@@ -1650,7 +1649,7 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
         say, each once."""
         return dict.fromkeys(
             f"`{row['prefix']}`: {reading['says']}, but "
-            + (reading["why"] if "why" in reading else regulation.rate_of(reading) + (
+            + (reading["why"] if "why" in reading else "its net rate" + (
                 " can go negative, or pass a pole, for values of its names within their ranges"
                 if reading.get("ill_posed") else
                 f" cannot be shown to move one way as {reading['agent']} rises"))
@@ -1665,7 +1664,6 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
     changed: dict[tuple[str, str, str, str, str], list[str]] = {}
     restored: dict[tuple[str, str, str], list[str]] = {}
     negative: list[tuple[str, list[str]]] = []
-    taking: dict[tuple[str, str, str], list[str]] = {}
     unshown: list[str] = []
     broken = []
     for row in record.get("rows", []):
@@ -1688,10 +1686,6 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
         was = (old.get("emission") or {}).get("derived") or {} if same else {}
         how = f"the paths through `{'`, `'.join(emission.get('folded') or ())}` give"
         unshown += [m for m in unshown_of(row) if not (same and m in unshown_of(old))]
-        if not same:
-            for name, steps in (rate.get("consumes") or {}).items():
-                stated, agent = said(row, name)
-                taking.setdefault((stated, agent, " and ".join(steps)), []).append(row["prefix"])
         for name in sorted(set(was) - set(derived)):
             stated, agent = said(row, name)
             restored.setdefault((how, stated, agent), []).append(row["prefix"])
@@ -1726,13 +1720,6 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
         for prefix, moved in negative
     ]
     parts += [
-        f"`{', '.join(prefixes)}`: `{REGULATORS[stated]} {agent}` also acts on {steps}, a step "
-        "that takes the product away, which the reaction's rate (the product absent) does not see, so "
-        "what it does to the product's amount is not shown"
-        + (": it stays `modulated by`" if stated == "modulated_by" else "")
-        for (stated, agent, steps), prefixes in taking.items()
-    ]
-    parts += [
         f"`{', '.join(prefixes)}`: its rate shows `{REGULATORS[stated]} {agent}` again, as {how} it"
         for (how, stated, agent), prefixes in restored.items()
     ]
@@ -1750,11 +1737,8 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
         )
     if not parts:
         return None
-    split = any(why for *_, why in changed)
     advice = (
         " Check that each mechanism does what you meant; if not, rewrite its rate"
-        + ("; a mechanism with no one net rate (two reactions, say) is one statement for each "
-           "reaction" if split else "")
         + ("; a rate law that can go negative is one to rewrite (`k/(1 + X/K)`, not "
            "`k*(1 - X)`)" if negative else "")
         + ". The statements stay as you wrote them; the model as text marks each binding's input "

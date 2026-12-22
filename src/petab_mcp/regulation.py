@@ -10,24 +10,13 @@ rate of the binding as built: its own agents, its bindings, and every species a 
 reads, however the mechanism spells it. Two names for one agent, an agent that is also a role:
 each reads the same species, so each is one amount in J.
 
-J is the reaction's initial rate, the way an enzymologist measures inhibition: the row's
-intermediates at steady state, its products absent. Which species are which is the statement's to
-say (:data:`statements._REACTIONS`), not the rules': an enzyme parked in a form that makes nothing
-and a product released by a reversible step sit alike, each on the right of a ``|``, and a substrate
-a step back makes again looks like an intermediate. So a product is what the statement makes, or
-what the row's reactions make and none uses, held at 0; a reactant is what the statement consumes,
-or what the reactions use and never make; a regulator's species, and a partner's that holds no
-role's agent, are held at their amounts, and read by its pattern as an amount of its own, a
-product's too; a reactant a row makes a regulator too is read as an amount of its own,
-apart from the reactant held (:func:`read_coefficients`); every other species of the reactions is an
-intermediate (the enzyme and its forms, ``EI`` among them, and, the statement's enzyme folded away,
-those of the molecule standing for it). A pattern matching every form of the enzyme reads its
-conserved total, held as well; one matching only some reads an amount the steady state solves for,
-not one held apart from the reaction, so there is no J. With the intermediates linear in each rate
-(one intermediate per step, as in every enzyme mechanism) their steady state is one linear solve,
-each conserved total a name of its own (King and Altman's), and J is a product's net rate, or a
-removed reactant's loss. A step into a dead end, a step back, a branch: each moves J as it really
-does, which no rule on a step's own rate can say.
+J is the reaction's initial rate, the way an enzymologist measures inhibition: its products absent.
+A joint binding builds one irreversible rule, so J is that rule's rate times what each turn of it
+makes of the product, or takes of a removed reactant. Which species are which is the statement's
+to say (:data:`statements._REACTIONS`), not the rule's: a product is what the statement makes, or
+what the reactions make and none uses, held at 0; every other species is held at its own amount, a
+regulator's read by its pattern as an amount of its own, a product's too, and a reactant a row
+makes a regulator too apart from the reactant held (:func:`read_coefficients`).
 
 A direction counts as shown where sympy proves it (:func:`mechanisms._direction`) and J, read at
 :data:`SAMPLES` points across its names' ranges, moves no other way (:func:`sampled`); a refusal
@@ -37,7 +26,6 @@ rests only on what is shown so.
 from __future__ import annotations
 
 import logging
-import random
 import re
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -48,33 +36,14 @@ import numpy as np
 import pysb
 import sympy
 from indra.assemblers.pysb.assembler import _n
-from indra.statements import (
-    Activation,
-    Agent,
-    BoundCondition,
-    Complex,
-    Conversion,
-    DecreaseAmount,
-    IncreaseAmount,
-    Inhibition,
-    Modification,
-    RegulateActivity,
-    modclass_to_inverse,
-)
+from indra.statements import Agent
 from pysb.core import time
 from sympy.core.relational import Relational
 
 from .errors import MechanismError
-from .statements import JOIN, REGULATOR_NAME, REGULATORS, named_agents
+from .statements import JOIN, REGULATOR_NAME, REGULATORS
 
 logger = logging.getLogger(__name__)
-
-#: The most terms the intermediates' steady state may have (:func:`_arborescences`): a row past it
-#: has no net rate to read.
-NET_TERMS = 400
-
-#: The most intermediates and steps a row may have for its steady state to be solved for.
-NET_FORMS, NET_STEPS = 16, 64
 
 #: Seconds a row's regulators are signed in, at most: past it, one not yet signed is not shown.
 ROW_SECONDS = 30.0
@@ -98,10 +67,6 @@ class NetRate:
 
     value: sympy.Expr
     regulators: dict[str, tuple[sympy.Symbol, ...]]
-    #: J over its steps' coefficients, each a name of its own, and what each name is: the small
-    #: form :func:`_through_steps` signs J by.
-    over_steps: sympy.Expr | None = None
-    steps: dict[sympy.Symbol, sympy.Expr] = field(default_factory=dict)
     #: Each name in J that is a parameter, and its id: what a version's table signs it by.
     parameters: dict[str, str] = field(default_factory=dict)
 
@@ -112,21 +77,15 @@ def position(name: str) -> str:
     return name if name[-1].isdigit() else f"{name}_0"
 
 
-def net_rate(model: pysb.Model, rules, stmt, standing: set[str] = frozenset(),
-             acted_on: set[str] = frozenset(),
+def net_rate(model: pysb.Model, rules, stmt,
              taken: dict[str, tuple[set[int], set[int]]] | None = None) -> NetRate:
     """The net rate J of the row whose ``rules`` built ``stmt``, on ``model`` expanded (see the
     module docstring). ``taken``, by a key, the species of each input the reaction takes, free and
     in any complex, what a rate reads of them but its products an amount of its own, ``[key]``,
-    apart from what mass action takes. Raises :class:`MechanismError` saying why there is none: a
-    reaction the row shares with another row, an intermediate meeting another in one step, a steady
-    state too large or not unique, or products made at rates no constant ratio relates, two
-    reactions rather than one."""
-
-    from pysb.pattern import match_complex_pattern
-
-    from .mechanisms import _vanishes, agent_pattern, over
-    from .statements import _products, _reactants
+    apart from what mass action takes. Raises :class:`MechanismError` saying why there is none: no
+    reaction, one it shares with another row, or a rate not finite with its products absent."""
+    from .mechanisms import _vanishes, over
+    from .statements import _products
 
     rules = set(rules)
     reactions = [rx for rx in model.reactions if set(rx["rule"]) & rules]
@@ -134,15 +93,6 @@ def net_rate(model: pysb.Model, rules, stmt, standing: set[str] = frozenset(),
         raise MechanismError("its rules make no reaction in the model")
     if any(set(rx["rule"]) - rules for rx in reactions):
         raise MechanismError("BioNetGen merged one of its reactions with another row's")
-    rep, reactions = _lumped(model, rules, stmt, reactions)
-
-    def lumped(indices) -> set[int]:
-        return {rep.get(i, i) for i in indices}
-
-    def reads(o: pysb.Observable) -> dict[int, int]:
-        """What ``o`` reads, lumped: each form's coefficient, once for its lump."""
-        return {rep.get(i, i): c for c, i in zip(o.coefficients, o.species)}
-
     read: dict[str, set[pysb.Observable]] = {}
     for rule in (model.rules[name] for name in rules):
         for obs in _observables(rule.rate_forward) | _observables(rule.rate_reverse):
@@ -150,373 +100,62 @@ def net_rate(model: pysb.Model, rules, stmt, standing: set[str] = frozenset(),
                 read.setdefault(position(found.group(1)), set()).add(obs)
     made = {i for rx in reactions for i in rx["products"]}
     used = {i for rx in reactions for i in rx["reactants"]}
-    observed = {i for rate in _all_observables(model, rules) for i in lumped(rate.species)}
-    roles = {_n(agent.name) for agent in stmt.real_agent_list()}
-    holds = {i: {mp.monomer.name for mp in model.species[i].monomer_patterns} for i in made | used}
-    # With the statement's own enzyme folded away (MEK of RAF -> MEK -> ERK), the molecules
-    # ``standing`` for it (RAF phosphorylating ERK, :func:`mechanisms._standing`) are the enzyme,
-    # free or bound, its total conserved: no ligands.
-    enzyme = roles - {_n(a.name) for a in [*_reactants(stmt), *(x for x, _ in _products(stmt))]}
-    if not any(names & enzyme for names in holds.values()):
-        roles |= {_n(name) for name in standing}
-    # Nor is a regulator bound to another molecule apart from them: the one a row acts on (R of
-    # `D inhibits R` bound by D) is held at its total, D free moving what is left of it.
-    inputs = {
-        s: cps[0].monomer_patterns[0].monomer.name for s, found in read.items()
-        for cps in [next(iter(found)).reaction_pattern.complex_patterns]}
-    roles |= {name for names in holds.values() if len(names) > 1 and not names & roles
-              and names & set(inputs.values()) for name in names & acted_on or names}
+    observed = {i for rate in _all_observables(model, rules) for i in rate.species}
+    agents = {_n(agent.name) for agent in stmt.real_agent_list()}
+    products = _containing(model, [a for a, e in _products(stmt) if e > 0], alone=True) | {
+        i for i in made - used
+        if {mp.monomer.name for mp in model.species[i].monomer_patterns} & agents}
+    regulators = {i for observables in read.values() for o in observables for i in o.species}
 
-    def apart(i: int, names: set[str] = roles) -> bool:
-        """Whether species ``i`` holds none of the statement's agents (of ``names``)."""
-        return not {mp.monomer.name for mp in model.species[i].monomer_patterns} & names
-
-    regulator_species = {
-        i for observables in read.values() for o in observables for i in lumped(o.species)
-    }
-
-    effects = {rep.get(i, i): e for i, e in _effects(model, stmt).items()}
-    # Else what the reactions make and never use, if it holds a statement's agent: another
-    # step's product (an activated catalyst) is no product of this reaction.
-    products = {i for i, e in effects.items() if e > 0} | {
-        i for i in made - used if not apart(i)}
-    # A reactant a step back makes again (`obj_to >> obj_from`) is still the statement's; of the
-    # forms an agent written without states matches, the one a molecule is made new in is held,
-    # the others on the way (`S` of "E3 decreases S", ubiquitinated before it is degraded).
-    stated = set()
-    for agent in _reactants(stmt):
-        new = pysb.ComplexPattern(agent_pattern(model, agent, fresh=lambda _: True), None)
-        stated |= lumped(_containing(model, [agent], alone=True) & {
-            i for i, species in enumerate(model.species) if match_complex_pattern(new, species)}
-        ) or lumped(_containing(model, [agent], alone=True))
-    # Else what the reactions use and never make, however their lines are written.
-    reactants = (stated | used - made) - products
-    # A partner of no role's agent (the `C` of `E{~C}`, binding the enzyme) is a ligand, held at
-    # its amount as a regulator is; the intermediates are the forms of the statement's agents.
-    ligands = {i for i in made & used if apart(i)}
-    # A form the row makes and uses on its way (its enzyme, a complex of its own) stays an
-    # intermediate though a regulator's pattern matches it: held, it would freeze that form.
-    own = (made & used) - products - reactants - ligands
-    intermediates = sorted(
-        own | ((made | used) - products - reactants - regulator_species - ligands)
-    )
-    within = sympy.Matrix([
-        [rx["products"].count(i) - rx["reactants"].count(i) for rx in reactions]
-        for i in intermediates
-    ]) if intermediates else sympy.zeros(0, len(reactions))
-    conserved = within.T.nullspace() if intermediates else []
-    totals = [sympy.Symbol(f"total{k}", positive=True) for k in range(len(conserved))]
-    # Each input acting as one of the reaction's agents, or bound to another molecule: its totals.
-    acting = {s: tuple(total for vector, total in zip(conserved, totals) if any(
-        c and name in holds[intermediates[k]] for k, c in enumerate(vector)))
-        for s, name in inputs.items() if name in roles}
-    acting = {s: found for s, found in acting.items() if found}
-    # A regulator reading a form the net rate solves for reads no amount held apart from the
-    # reaction: refused.
-    for stated_at, observables in sorted(read.items()):
-        for o in observables if stated_at not in acting else ():
-            if set(reads(o)) & set(intermediates):
-                raise MechanismError(_own_form(model, stated_at, observables,
-                                               sorted(lumped(o.species) & own)))
-
-    def held(i: int, regulator: bool) -> sympy.Symbol:
-        sign = {"nonnegative": True} if regulator else {"positive": True}
+    def held(i: int) -> sympy.Symbol:
+        sign = {"nonnegative": True} if i in regulators else {"positive": True}
         return sympy.Symbol(f"[{model.species[i]}]", **sign)
 
-    amounts: dict[int, sympy.Expr] = {}
-    for i in made | used | observed:
-        if i in products:
-            amounts[i] = sympy.Integer(0)
-        elif i in intermediates:
-            amounts[i] = sympy.Symbol(f"__x{i}")
-        else:
-            amounts[i] = held(i, i in regulator_species)
-    regulator_amounts = {i: held(i, True) for i in regulator_species - own}
-    regulator_observables = {o for s, observables in read.items() for o in observables
-                             if s not in acting}
-    inputs_taken = {key: (sympy.Symbol(f"[{key}]", positive=True), lumped(free) - products,
-                          lumped(found)) for key, (free, found) in (taken or {}).items()}
+    amounts = {i: sympy.Integer(0) if i in products else held(i) for i in made | used | observed}
+    inputs = {key: (sympy.Symbol(f"[{key}]", positive=True), free - products, found)
+              for key, (free, found) in (taken or {}).items()}
 
     def input_read(o: pysb.Observable) -> sympy.Expr | None:
         """The input the reaction takes whose molecules ``o`` counts, free among them (S, bound to
         the enzyme or not), products aside: one amount, whatever its forms, beside each other form
         it counts (S{uS5} of all S, the input S{pS5}). Of two, the one it counts more of, else the
         narrower (S{pS5} beside S)."""
-        counted = lumped(o.species)
+        counted = set(o.species)
         symbol, found = max(((len(found & counted), -len(found), symbol, found)
-                             for symbol, free, found in inputs_taken.values() if free & counted),
+                             for symbol, free, found in inputs.values() if free & counted),
                             key=lambda at: at[:2], default=(None, None))[-2:]
         return symbol and symbol + sympy.Add(*(
-            c * amounts.get(i, 0) for i, c in reads(o).items() if i not in found))
+            c * amounts.get(i, 0) for i, c in zip(o.species, o.coefficients) if i not in found))
 
-    def value(rate, names: dict[str, sympy.Symbol]) -> sympy.Expr:
-        return over(rate, {
+    stated = {o for observables in read.values() for o in observables}
+    written = [_inlined(rx["rate"]) for rx in reactions]
+    names = _named(model.parameters, written)
+    change = dict.fromkeys(made | used, sympy.Integer(0))
+    for rx, rate in zip(reactions, written):
+        rate = over(rate, {
             o.name: input_read(o) or sympy.Add(*(
-                c * (regulator_amounts if o in regulator_observables else amounts).get(i, 0)
-                for i, c in reads(o).items()
-            ))
+                c * (held(i) if o in stated else amounts[i])
+                for i, c in zip(o.species, o.coefficients)))
             for o in rate.atoms(pysb.Observable)
         } | {f"__s{i}": amount for i, amount in amounts.items()} | names | {time.name: TIME})
-
-    if len(intermediates) > NET_FORMS or len(reactions) > NET_STEPS:
-        raise MechanismError("its intermediates' steady state is too large to solve symbolically")
-    # A removal's way back, a step that makes what it removes and leaves its intermediates as they
-    # were (`None >> obj`, synthesis), is silent as a product's way back is with the product
-    # absent: a regulator of synthesis is a synthesis statement's, as one of degradation is.
-    removing = {i for i, e in effects.items() if e < 0} & reactants
-    back = [
-        bool(removing)
-        and any(rx["products"].count(i) > rx["reactants"].count(i) for i in removing)
-        and all(rx["products"].count(i) == rx["reactants"].count(i) for i in intermediates)
-        for rx in reactions
-    ]
-    written = [None if b else _inlined(rx["rate"]) for rx, b in zip(reactions, back)]
-    names = _named(model.parameters, [rate for rate in written if rate is not None])
-    rates = [sympy.Integer(0) if rate is None else value(rate, names) for rate in written]
-    involved = sorted(made | used)
-    unknown = [amounts[i] for i in intermediates]
-    # Linear in the intermediates: at most one among a step's reactants, and none in its rate
-    # constant. Read off the network rather than expanded: expanding a large rate never ended.
-    # Each step's coefficient, its intermediate apart, is solved for as a name of its own: sympy
-    # cancelled the rates themselves for minutes (the review of #128 timed 400 s on two steps).
-    # A form no reaction changes (the last row's catalyst beside a step's product) is its own
-    # conserved total, and meets no intermediate. Where two others meet, the forms solved block by
-    # block where they can be (:func:`_peeled`: MEK{pS218} before ERK's step it catalyses).
-    fixed = {}
-    for vector, total in zip(conserved, totals):
-        at = [k for k, c in enumerate(vector) if c]
-        if len(at) == 1 and not any(within.row(at[0])):
-            fixed[amounts[intermediates[at[0]]]] = total / vector[at[0]]
-    regulated = {
-        stated: tuple(
-            regulator_amounts[i]
-            for i in sorted({i for o in observables for i in lumped(o.species)} - own)
-        )
-        for stated, observables in read.items()
-    }
-    regulated |= acting
-    for s, observables in read.items():  # taken too, bound to what the reaction takes
-        if own_amount := {x for o in observables if (x := input_read(o)) is not None}:
-            regulated[s] = tuple(own_amount)
-    absent = [set(found) for found in regulated.values()]  # each regulator, every form of it
-    regulated |= {key: (symbol,) for key, (symbol, *_) in inputs_taken.items()}  # taken: never absent
-    if any(_meets(rx, rate.xreplace(fixed), {amounts[i]: i for i in intermediates
-                                              if amounts[i] not in fixed})
-           for rx, rate in zip(reactions, rates)):
-        fixed = _peeled(reactions, rates, intermediates, amounts, conserved, totals, fixed, absent)
-    xs, unknown = unknown, [x for x in unknown if x not in fixed]
-    coefficients, opaque = {}, []
-    for k, (rx, rate) in enumerate(zip(reactions, rates)):
-        rate = rate.xreplace(fixed)
-        inside = [amounts[i] for i in rx["reactants"] if amounts.get(i) in set(unknown)]
-        if rate == 0:
-            opaque.append(sympy.Integer(0))
-            continue
-        coefficient = rate / sympy.Mul(*inside)
-        if len(inside) > 1 or coefficient.free_symbols & set(unknown):
-            raise MechanismError(
-                "two of its intermediates meet in one step, or one rate reads an intermediate's "
-                "amount, so their steady state has no closed form"
-            )
-        coefficients[name := sympy.Symbol(f"__c{k}")] = coefficient
-        opaque.append(name * sympy.Mul(*inside))
-    if _arborescences(reactions, [i for i in intermediates if amounts[i] in set(unknown)]) > NET_TERMS:
-        raise MechanismError("its intermediates' steady state is too large to solve symbolically")
-    change = {i: sympy.Integer(0) for i in involved}
-    for rx, rate in zip(reactions, opaque):
-        for i in rx["reactants"]:
-            change[i] -= rate
-        for i in rx["products"]:
-            change[i] += rate
-    equations = [change[i] for i in intermediates if amounts[i] in set(unknown)] + [
-        sum(c * x for c, x in zip(vector, xs)) - total
-        for vector, total in zip(conserved, totals)
-        if all(x in set(unknown) for c, x in zip(vector, xs) if c)
-    ]
-    if unknown and (solution := _solved(equations, unknown, coefficients, absent)) is None:
-        raise MechanismError("its intermediates have no unique steady state, or none where a "
-                             "regulator is absent")
-    steady = dict(zip(unknown, solution)) if unknown else {}
-    # Kept as built, its factors apart, for the sign prover; cancelled only to tell zero. A
-    # regulator held at its amount moves with no reaction of the row's but the one it is.
-    held_regulators = regulator_species - products - set(effects)
-    over_steps = {
-        i: change[i].xreplace(steady)
-        for i in involved if i not in intermediates and i not in held_regulators
-    }
-    net = {i: rate.xreplace(coefficients) for i, rate in over_steps.items()}
-    moving = {i for i, rate in net.items() if not _vanishes(rate)}
+        for i in change:
+            change[i] += (rx["products"].count(i) - rx["reactants"].count(i)) * rate
+    regulated = {s: tuple({x for o in observables if (x := input_read(o)) is not None}) or tuple(
+        held(i) for i in sorted({i for o in observables for i in o.species}))
+        for s, observables in read.items()} | {
+            key: (symbol,) for key, (symbol, *_) in inputs.items()}
     # A stated agent is every form of it the row makes or takes, alone or in a complex (ERK
-    # phosphorylated at T185, Y187 either way, bound to DUSP or not): one lump, its net rate the sum
-    # over its forms.
-    made_lump = lumped(_containing(model, [a for a, e in _products(stmt) if e > 0])) & set(net)
-    removed_lump = lumped(_containing(model, [a for a, e in _products(stmt) if e < 0])) & set(net)
-    stated = stated | (lumped(_containing(model, _reactants(stmt))) & set(net) - made_lump)
-    made_now = sorted(made_lump & moving) or [i for i in sorted(products) if i in moving]
-    removed = sorted(removed_lump & moving)
-    if not made_now and not removed:
-        stated_products = {i for i, e in effects.items() if e > 0}
-        making = [k for k, rx in enumerate(reactions) if set(rx["products"]) & stated_products]
-        if making and all(set(reactions[k]["reactants"]) & products or _vanishes(rates[k])
-                          for k in making):
-            # Every step that makes a product takes one (`A + B >> 2B`) or reads its amount:
-            # with its products absent the reaction does not run, and J is 0 whatever its
-            # regulators.
-            return NetRate(sympy.Integer(0), regulated)
-        raise MechanismError("it makes nothing from its reactants alone")
-    lump = made_lump if made_lump & moving else (
-        removed_lump if removed_lump & moving else {made_now[0]})
-    sign = 1 if lump is not removed_lump else -1
-    j = sign * sympy.Add(*(net[i] for i in sorted(lump)))
-    j_over_steps = sign * sympy.Add(*(over_steps[i] for i in sorted(lump)))
-    if j.has(sympy.zoo, sympy.nan, sympy.oo, -sympy.oo):
-        raise MechanismError("its net rate is not finite with its products absent")
-    groups = [sorted(lump), sorted((stated - removed_lump) & set(net))]
-    groups += [[i] for i in sorted(moving - lump - stated)]
-    # A removal's rule taking intermediates of the reaction's own agents to nothing (a branch
-    # degraded; not a step's catalyst turning over) changes no species J lumps: a group of its own.
-    way = {_n(agent.name) for agent in stmt.real_agent_list()}
-    sinks: dict[tuple, list[int]] = {}
-    for k, rx in enumerate(reactions):
-        if sign < 0 and all(rx["products"].count(i) <= rx["reactants"].count(i) for i in involved
-                            ) and any(rx["reactants"].count(i) > rx["products"].count(i)
-                                      for i in intermediates if not apart(i, way)):
-            sinks.setdefault(tuple(rx["rule"]), []).append(k)
-    groups += [[tuple(ks)] for ks in sinks.values()]
-    for group in (g for g in groups if g):
-        if isinstance(group[0], tuple):
-            part = sympy.Add(*(opaque[k] for k in group[0])).xreplace(steady).xreplace(
-                coefficients)
-            group = sorted({i for k in group[0] for i in reactions[k]["reactants"]})
-            if _vanishes(part):
-                continue
-        elif set(group) & moving:
-            part = sympy.Add(*(net[i] for i in group))
-        else:
-            continue
-        if not _constant(part, j):
-            raise MechanismError(
-                f"it changes {', '.join(str(model.species[i]) for i in sorted(lump))} and "
-                f"{', '.join(str(model.species[i]) for i in group)} at rates no constant ratio "
-                "relates: two reactions, with no one net rate"
-            )
-    return NetRate(
-        j, regulated, j_over_steps,
-        {c: e for c, e in coefficients.items() if c in j_over_steps.free_symbols},
-        {p.name: p.name for p in model.parameters},
-    )
-
-
-def _lumped(model: pysb.Model, rules: set, stmt, reactions: list) -> tuple[dict[int, int], list]:
-    """The row's ``reactions`` with the forms that differ only in states of sites the row never
-    reads (sites other rows set, `EGFR` phosphorylated at sites this row ignores) lumped into one,
-    each lump named by its first form, and the reactions alike but for those states made one: the
-    same reactions on the lumps' amounts, so its intermediates are the forms its own rules tell
-    apart. Checked at a point where each form has an amount of its own; where the lumped reactions'
-    rates do not add up to the forms' (a rate reading such a site after all), none are lumped."""
-    from .mechanisms import agent_pattern
-    from .statements import _products, _reactants
-
-    seen: set[tuple[str, str]] = set()
-
-    def note(pattern) -> None:
-        if isinstance(pattern, pysb.MonomerPattern):
-            seen.update((pattern.monomer.name, site) for site in pattern.site_conditions)
-        elif isinstance(pattern, pysb.ComplexPattern):
-            for mp in pattern.monomer_patterns:
-                note(mp)
-        elif isinstance(pattern, pysb.ReactionPattern):
-            for cp in pattern.complex_patterns:
-                note(cp)
-
-    for name in rules:
-        note(model.rules[name].reactant_pattern)
-        note(model.rules[name].product_pattern)
-    observables = _all_observables(model, rules)
-    for o in observables:
-        note(o.reaction_pattern)
-    for agent in [*_reactants(stmt), *(a for a, _ in _products(stmt))]:
-        try:
-            for mp in agent_pattern(model, agent):
-                note(mp)
-        except (MechanismError, KeyError):  # an agent the model never forms
-            continue
-
-    involved = sorted({i for rx in reactions for i in (*rx["reactants"], *rx["products"])}
-                      | {i for o in observables for i in o.species})
-    groups: dict[str, list[int]] = {}
-    for i in involved:
-        kept = [
-            pysb.MonomerPattern(mp.monomer, {
-                site: c for site, c in mp.site_conditions.items()
-                if (mp.monomer.name, site) in seen or not isinstance(c, str)
-            }, mp.compartment)
-            for mp in model.species[i].monomer_patterns
-        ]
-        groups.setdefault(str(pysb.ComplexPattern(kept, None)), []).append(i)
-    if all(len(g) == 1 for g in groups.values()):
-        return {}, reactions
-    rep = {i: g[0] for g in groups.values() for i in g}
-    if any(len({c for c, i in zip(o.coefficients, o.species) if rep[i] == r}) > 1
-           or {i for i in involved if rep[i] == r} - set(o.species)
-           for o in observables for r in {rep[i] for i in o.species}):
-        return {}, reactions  # an observable reading some forms of a lump only
-    alike: dict[tuple, list] = {}
-    for rx in reactions:
-        key = (rx["rule"], rx["reverse"], tuple(sorted(rep[i] for i in rx["reactants"])),
-               tuple(sorted(rep[i] for i in rx["products"])))
-        alike.setdefault(key, []).append(rx)
-    to_lump = {sympy.Symbol(f"__s{i}"): sympy.Symbol(f"__s{rep[i]}") for i in involved}
-    generator = random.Random(0)
-    point = {sympy.Symbol(f"__s{i}"): generator.uniform(0.5, 2) for i in involved}
-    lumped_point = dict.fromkeys(set(to_lump.values()), 0.0)
-    for i in involved:
-        lumped_point[to_lump[sympy.Symbol(f"__s{i}")]] += point[sympy.Symbol(f"__s{i}")]
-    values = {p: generator.uniform(0.5, 2) for p in model.parameters} | {
-        time: generator.uniform(0.5, 2)}
-    # Each observable's and expression's value, once for the forms and once for the lumps.
-    numbers = []
-    for lumps in (False, True):
-        known = dict(values)
-        for o in model.observables:
-            pairs = ({rep.get(i, i): c for c, i in zip(o.coefficients, o.species)}.items() if lumps
-                     else zip(o.species, o.coefficients))
-            known[o] = sum(c * (lumped_point.get(sympy.Symbol(f"__s{i}"), 0.0) if lumps
-                                else point.get(sympy.Symbol(f"__s{i}"), 0.0)) for i, c in pairs)
-        for e in model.expressions:
-            known[e] = e.expand_expr().xreplace(known)
-        numbers.append(known | (lumped_point if lumps else point))
-
-    def at(rate, lumps: bool) -> complex:
-        rate = sympy.sympify(rate)
-        rate = rate.xreplace(to_lump) if lumps else rate
-        return complex(sympy.sympify(rate.xreplace(numbers[lumps])).evalf())
-
-    out = []
-    for (rule, reverse, reactants, products), members in alike.items():
-        whole = sum(at(rx["rate"], False) for rx in members)
-        one = at(members[0]["rate"], True)
-        if not (abs(whole - one) <= 1e-9 * max(abs(whole), abs(one))):
-            return {}, reactions
-        out.append({"rule": rule, "reverse": reverse, "reactants": reactants, "products": products,
-                    "rate": members[0]["rate"].xreplace(to_lump)})
-    return rep, out
-
-
-def _own_form(model: pysb.Model, stated_at: str, observables, inside: list[int]) -> str:
-    """Why a regulator whose pattern matches forms of the row's own (``inside``) gives no net
-    rate, and, where they are bound, how to state one that does."""
-    mine = {mp.monomer.name for o in observables for cp in o.reaction_pattern.complex_patterns
-            for mp in cp.monomer_patterns}
-    partners = sorted({mp.monomer.name for i in inside for mp in model.species[i].monomer_patterns}
-                      - mine)
-    return (
-        f"the regulator implied at `{stated_at}` reads "
-        f"{', '.join(str(model.species[i]) for i in inside)}, a form this row makes and uses on "
-        "its way, which the net rate solves for rather than holds: a regulator reads an amount "
-        "held apart from the reaction"
-        + (f" (write on it the bond it lacks there, `~{partners[0]}`)" if partners else "")
-    )
+    # phosphorylated at T185, Y187 either way, bound to DUSP or not): one lump, its net rate the
+    # sum over its forms.
+    lumps = [(way, _containing(model, [a for a, e in _products(stmt) if e == way]))
+             for way in (1, -1)] + [(1, products)]
+    for way, lump in lumps:
+        if any(not _vanishes(change[i]) for i in lump & set(change)):
+            j = way * sympy.Add(*(change[i] for i in sorted(lump & set(change))))
+            if j.has(sympy.zoo, sympy.nan, sympy.oo, -sympy.oo):
+                raise MechanismError("its net rate is not finite with its products absent")
+            return NetRate(j, regulated, {p.name: p.name for p in model.parameters})
+    return NetRate(sympy.Integer(0), regulated)  # each takes its product, or reads its amount
 
 
 def _containing(model: pysb.Model, agents, alone: bool = False) -> set[int]:
@@ -536,154 +175,6 @@ def _containing(model: pysb.Model, agents, alone: bool = False) -> set[int]:
         found |= {i for i in matcher.match(pattern, index=True) if not alone
                   or len(model.species[i].monomer_patterns) == len(pattern.monomer_patterns)}
     return found
-
-
-def _effects(model: pysb.Model, stmt) -> dict[int, int]:
-    """The species ``stmt`` makes, each ``1``, or takes away, ``-1`` (:func:`statements._products`)."""
-    from .statements import _products
-
-    effects = {i: effect for agent, effect in _products(stmt)
-               for i in _containing(model, [agent], alone=True)}
-    if isinstance(stmt, Complex):
-        # Its members joined in one complex, in a chain or around one of them alike.
-        members = sorted(_n(m.name) for m in stmt.members)
-        effects |= {
-            i: 1 for i, species in enumerate(model.species)
-            if sorted(mp.monomer.name for mp in species.monomer_patterns) == members
-        }
-    return effects
-
-
-def _claim(model: pysb.Model, stmt) -> dict[int, int]:
-    """What ``stmt`` changes, as its net rate reads it: each species holding an agent it makes,
-    by how many of it (:func:`pysb.pattern.match_complex_pattern`, a homodimer two), or takes
-    away, negative, alone or in a complex, its members joined (:func:`_effects`)."""
-    from pysb.pattern import match_complex_pattern
-
-    from .mechanisms import agent_pattern
-    from .statements import _products
-
-    out = {}
-    for a, e in _products(stmt):
-        found = _containing(model, [a])
-        pattern = pysb.ComplexPattern(agent_pattern(model, a), None) if found else None
-        out |= {i: e * match_complex_pattern(pattern, model.species[i], count=True)
-                for i in found}
-    return _effects(model, stmt) | out  # a homodimer's count, not 1
-
-
-def _runs(rx: dict, claim: dict[int, int]) -> int:
-    """The way reaction ``rx`` runs ``claim`` (:func:`_claim`), by the net count of molecules it
-    makes as the claim does: ``1``, ``-1`` back, ``0`` where it changes none."""
-    net = sum((rx["products"].count(i) - rx["reactants"].count(i)) * e for i, e in claim.items())
-    return (net > 0) - (net < 0)
-
-
-def _meets(rx: dict, rate: sympy.Expr, unknown: dict[sympy.Symbol, int]) -> bool:
-    """Whether reaction ``rx``'s ``rate`` is not linear in the ``unknown`` amounts (each to its
-    species): two among its reactants, or one read in its rate constant."""
-    inside = [x for x, i in unknown.items() for _ in range(rx["reactants"].count(i))]
-    return len(inside) > 1 or bool(
-        (rate / sympy.Mul(*inside)).free_symbols & set(unknown)) if rate != 0 else False
-
-
-def _peeled(reactions, rates, intermediates, amounts, conserved, totals, solved: dict,
-            absent: set) -> dict:
-    """``solved`` (an intermediate's amount to its steady state) with each block of the others
-    solved before the blocks that read it: the forms a reaction changes together are a block,
-    solved where every reaction changing it is linear in it and reads no block still unsolved
-    (RAF's product MEK{pS218}, which ERK's step only catalyses), its steady state put into the
-    rates of the blocks after it, block by block, as each step's coefficient is solved for."""
-    from sympy.utilities.iterables import connected_components
-
-    x = {i: amounts[i] for i in intermediates}
-    left = [i for i in intermediates if x[i] not in solved]
-    changed = [[i for i in left if rx["products"].count(i) != rx["reactants"].count(i)]
-               for rx in reactions]
-    blocks = set(map(frozenset, connected_components((left, [
-        pair for forms in changed for pair in zip(forms, forms[1:])]))))
-    solved, grew = dict(solved), True
-    while grew:
-        grew = False
-        for forms in [b for b in blocks if x[next(iter(b))] not in solved]:
-            mine = {x[i]: i for i in forms}
-            others = {x[i] for i in left if x[i] not in solved} - set(mine)
-            steps = [(rx, now) for rx, rate in zip(reactions, rates)
-                     if any(rx["products"].count(i) != rx["reactants"].count(i) for i in forms)
-                     and (now := rate.xreplace(solved)) != 0]  # a step that stops runs no way
-            if any(rate.free_symbols & others or _meets(rx, rate, mine) for rx, rate in steps):
-                continue
-            names, change = {}, dict.fromkeys(forms, sympy.Integer(0))
-            for k, (rx, rate) in enumerate(steps):
-                inside = [x[i] for i in rx["reactants"] if i in forms]
-                names[name := sympy.Symbol(f"__b{k}")] = rate / sympy.Mul(*inside)
-                for i in forms:
-                    change[i] += (rx["products"].count(i) - rx["reactants"].count(i)) * (
-                        name * sympy.Mul(*inside))
-            order = sorted(mine, key=str)
-            solution = _solved(list(change.values()) + [
-                sum(c * x[i] for c, i in zip(vector, intermediates) if c) - total
-                for vector, total in zip(conserved, totals)
-                if any(vector) and all(i in forms for c, i in zip(vector, intermediates) if c)
-            ], order, names, absent)
-            if solution is not None:
-                solved |= {s: v.xreplace(names) for s, v in zip(order, solution)}
-                grew = True
-    return solved
-
-
-def _solved(equations, unknown, names: dict, absent: set) -> list | None:
-    """The one solution of ``equations``, linear in ``unknown``, each cancelled; ``None`` where
-    there is none or many, or many with any one of ``absent`` at 0 (a regulator's forms), each of ``names`` (a step's
-    coefficient) read so: a step only a regulator drives stops, an enzyme it activates for good
-    keeps whatever form it starts in, and J is the seed's. Fraction-free
-    (:meth:`DomainMatrix.solve_den`): a fraction field's Gauss-Jordan (:func:`sympy.linsolve`)
-    cancels at every step, a minute on nine intermediates."""
-    from sympy.polys.matrices import DomainMatrix
-    from sympy.polys.matrices.exceptions import DMNonInvertibleMatrixError, DMShapeError
-
-    from .mechanisms import _vanishes
-
-    a, b = sympy.linear_eq_to_matrix(equations, unknown)
-    for gone in absent:
-        stopped = {c: 0 for c, e in names.items() if _vanishes(e.xreplace(dict.fromkeys(gone, 0)))}
-        if stopped and DomainMatrix.from_Matrix(a.xreplace(stopped)).rank() < len(unknown):
-            return None
-    m = DomainMatrix.from_Matrix(a.row_join(b))
-    try:
-        num, den = m[:, :-1].solve_den(m[:, -1:])
-    except (DMNonInvertibleMatrixError, DMShapeError):
-        return None
-    return list((num.to_field() / den).to_Matrix())
-
-
-def _arborescences(reactions, intermediates) -> int:
-    """How many terms the intermediates' steady state has, by King and Altman's count: the trees
-    of steps that reach each intermediate from all the others, counted by the matrix-tree theorem
-    on the steps from one intermediate to another. What the solve costs grows with it, the
-    expression past any bound (six enzyme forms all joined took over 15 minutes)."""
-    index = {i: k for k, i in enumerate(intermediates)}
-    laplacian = np.zeros((len(index), len(index)))
-    group = list(range(len(index)))
-
-    def find(k: int) -> int:
-        while group[k] != k:
-            k = group[k]
-        return k
-
-    for rx in reactions:
-        before = [index[i] for i in rx["reactants"] if i in index]
-        for b in before:
-            for a in (index[i] for i in rx["products"] if i in index):
-                if a != b:
-                    laplacian[b, b] += 1
-                    laplacian[b, a] -= 1
-                    group[find(a)] = find(b)
-    total = 0
-    for root in range(len(index)):
-        rest = [k for k in range(len(index)) if k != root and find(k) == find(root)]
-        total += round(abs(np.linalg.det(laplacian[np.ix_(rest, rest)]))) if rest else 1
-    return total
 
 
 def _inlined(rate: sympy.Expr) -> sympy.Expr:
@@ -729,101 +220,16 @@ def _all_observables(model: pysb.Model, rules) -> set[pysb.Observable]:
     }
 
 
-def _constant(part: sympy.Expr, whole: sympy.Expr) -> bool:
-    """Whether ``part`` is ``whole`` times one number for every value of their names, by their
-    values at eight points of positive ones drawn apart for each name, so a ratio of differences of
-    names (``exp(a - b)``) is not read at points where they agree; a point where ``whole`` is 0 (a
-    piecewise branch) says so only of ``part`` there. Cancelling the ratio to lowest terms took
-    seconds on a large rate. Eight float points and a 1e-9 relative tolerance decide, so a ratio
-    nearly but not exactly constant passes; only whether a row is one reaction rests on it (the
-    two-reactions refusal), never a sign."""
-    names = sorted(part.free_symbols | whole.free_symbols, key=str)
-    if not names:
-        return True
-    draw = random.Random(0)
-    ratios = []
-    for _ in range(8):
-        point = {s: 10 ** draw.uniform(-1, 1) for s in names}
-        p, w = complex(part.evalf(subs=point)), complex(whole.evalf(subs=point))
-        if p != p or w != w:
-            return False
-        if abs(w) <= 1e-300:
-            if abs(p) > 1e-300:
-                return False
-            continue
-        ratios.append(p / w)
-    return all(abs(r - ratios[0]) <= 1e-9 * (1 + abs(ratios[0])) for r in ratios)
-
-
 def direction(rate: NetRate, stated: str) -> int | None:
     """How J moves as the regulator at ``stated`` rises, as :func:`mechanisms._direction` shows it
     for each amount its pattern reads: ``0`` where it reads none J changes with, else the one way
     every one moves it; ``None`` where one cannot be shown or two disagree."""
     from .mechanisms import _direction
 
-    moves = set()
-    for symbol in rate.regulators.get(stated, ()):
-        found = _direction(rate.value, symbol)
-        moves.add(_through_steps(rate, symbol) if found is None else found)
-    moves -= {0}
+    moves = {_direction(rate.value, symbol) for symbol in rate.regulators.get(stated, ())} - {0}
     if None in moves or len(moves) > 1:
         return None
     return moves.pop() if moves else 0
-
-
-#: The most terms the numerator of :func:`_degree_one`'s derivative may expand to.
-CHAIN_TERMS = 4096
-
-
-def _degree_one(value: sympy.Expr, c: sympy.Symbol) -> int | None:
-    """How ``value``, J over its steps' coefficients, moves with the coefficient ``c`` where it is
-    of degree one in ``c`` above and below, as King and Altman's form of a network of single steps
-    is: with ``value = (N1*c + N0)/(D1*c + D0)``, its derivative has the sign of
-    ``N1*D0 - N0*D1``, expanded within :data:`CHAIN_TERMS` and signed term by term. ``None`` where
-    it is not of degree one, or too large."""
-    from .mechanisms import _sign, _terms, _vanishes
-
-    if _terms(value) > CHAIN_TERMS:
-        return None
-    numerator, denominator = sympy.fraction(sympy.together(value))
-    n1, d1 = sympy.diff(numerator, c), sympy.diff(denominator, c)
-    if not (_vanishes(sympy.diff(n1, c)) and _vanishes(sympy.diff(d1, c))):
-        return None
-    n0, d0 = numerator.xreplace({c: 0}), denominator.xreplace({c: 0})
-    if _terms(n1) * _terms(d0) + _terms(n0) * _terms(d1) > CHAIN_TERMS:
-        return None
-    return _sign(sympy.expand(n1 * d0 - n0 * d1))
-
-
-def _through_steps(rate: NetRate, x: sympy.Symbol) -> int | None:
-    """How J moves with ``x`` by the chain rule through its steps' coefficients: dJ/dx is the sum
-    over the steps whose coefficient reads ``x`` of dJ/dc times dc/dx, each signed apart, J over
-    its coefficients small (King and Altman's form) and each coefficient one step's rate. Shown
-    where every such product has one sign; ``None`` otherwise, or where J reads ``x`` but through
-    its coefficients."""
-    from .mechanisms import _direction, _sign
-
-    if rate.over_steps is None or x in rate.over_steps.free_symbols:
-        return None
-    signed = {}
-    for c, coefficient in rate.steps.items():
-        sign = _sign(coefficient)
-        signed[c] = (sympy.Symbol(c.name, positive=True) if sign == 1
-                     else sympy.Symbol(c.name, negative=True) if sign == -1 else c)
-    over_steps = rate.over_steps.xreplace(signed)
-    ways = set()
-    for c, coefficient in rate.steps.items():
-        if x not in coefficient.free_symbols:
-            continue
-        inner = _direction(coefficient, x)
-        outer = _direction(over_steps, signed[c]) if inner else 0
-        if inner and outer is None:
-            outer = _degree_one(over_steps, signed[c])
-        if inner is None or outer is None:
-            return None
-        ways.add(inner * outer)
-    ways -= {0}
-    return ways.pop() if len(ways) == 1 else (None if ways else 0)
 
 
 def sampled(
@@ -948,8 +354,7 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
     cannot see (:func:`_unseen`); one nothing in the model forms is refused before
     (:func:`problem_sbml.to_antimony`). Where a row has no one net rate, nothing is claimed:
     ``modulated_by``, the reason kept. A rate that can go negative or pass a pole
-    (:func:`_well_posed`) claims no direction: ``modulated_by``. A ``modulated_by`` that also acts
-    on a step taking the product away (:func:`_consuming`) is not signed. ``rows`` are
+    (:func:`_well_posed`) claims no direction: ``modulated_by``. ``rows`` are
     :func:`mechanisms.assemble`'s, ``model`` the rows' rules as written, each binding's read on a
     model of its own (:func:`binding_model`), ``time`` over ``times`` (:func:`times`)."""
     models: dict[tuple, pysb.Model] = {}
@@ -971,7 +376,7 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
         failed = False
         try:
             model_ = _model_of(model, emission, models)
-            rate = rates.get(_key(emission)) or _chain_rate(model_, emission, reaction, stmts)
+            rate = rates.get(_key(emission)) or net_rate(model_, emission.rules, reaction)
         except MechanismError as exc:
             none = str(exc)
         except Exception:  # noqa: BLE001 - a check that breaks claims nothing; never a crash
@@ -981,30 +386,17 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
             out.append(replace(emission, derived=_unsigned(positions),
                                rate={"none": none} | ({"failed": True} if failed else {})))
             continue
-        consumes = _consuming(model_, emission, reaction, stated)
         signed, domain = _timed(rate, times)
         ill = not _well_posed(signed.value)
         deadline = monotonic() + ROW_SECONDS
         found = {s: None if ill else _shown_safely(signed, s, prefix, domain)
                  if monotonic() < deadline else None for s in positions}
         for s in (s for s, way in found.items() if way == 0):
-            raise MechanismError(_unseen(model_, emission, stmt, reaction, policy, prefix, stated,
-                                         s))
-        kept = stored(rate) | ({"consumes": consumes} if consumes else {}) | (
-            {"ill_posed": True} if ill else {})
-        out.append(replace(emission, derived=_derived(_unupgraded(found, consumes)), rate=kept))
+            raise MechanismError(_unseen(rate, emission, policy, prefix, stated, s))
+        kept = stored(rate) | ({"ill_posed": True} if ill else {})
+        out.append(replace(emission, derived=_derived(found), rate=kept))
     return [replace(e, rate={**e.rate, "coefficients": readings[_key(e)]})
             if _key(e) in readings else e for e in out]
-
-
-def _chain_rate(model: pysb.Model, emission, reaction, stmts: dict, taken=None) -> NetRate:
-    """The net rate (:func:`net_rate`) of the ``reaction`` (:func:`_reaction_of`) of ``emission``'s
-    chain, on its binding's ``model``."""
-    from .mechanisms import _CONTROL, _object, _standing
-
-    over = tuple(stmts[p] for p in emission.joint)
-    return net_rate(model, emission.rules, reaction, _standing(over, list(emission.joint)),
-                    {_n(_object(s).name) for s in over[:-1] if isinstance(s, _CONTROL)}, taken)
 
 
 def _reading(model: pysb.Model, rx: dict, inputs: dict[str, set[int]]
@@ -1131,19 +523,15 @@ def _concrete(model: pysb.Model, cp: pysb.ComplexPattern, bonds: dict
 def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, models: dict,
                       rates: dict[tuple, NetRate]) -> dict[tuple, list[dict]]:
     """How each joint binding's reaction moves with the inputs it takes, beside what mass action
-    does: its net rate (:func:`_chain_rate`, kept in ``rates`` by :func:`_key` for :func:`record`
+    does: its net rate (:func:`net_rate`, kept in ``rates`` by :func:`_key` for :func:`record`
     to sign every other input by), what its rates read of each an amount of its own, on the
     binding's own model (:func:`binding_model`, kept in ``models`` so), signed as J is
-    (:func:`_coefficient`), ``time`` over ``times``; where there is none, the coefficient
-    (:func:`_reading`) of each rule making the last row's claim, unless another step reads the input
-    too: nothing is claimed then, nor of an input the rules only bind, but a step's, which
-    mass action carries, or that no rule making the claim takes, and ``why``. Each
+    (:func:`_coefficient`), ``time`` over ``times``. Nothing is claimed, and ``why``, where there is
+    none, nor of an input the rules only bind, which mass action carries. Each
     binding's readings, by the :func:`_key` of its row joined last, for :func:`resign` to sign
     again on a version's bounds and :func:`operations.refuse_reversed_chains` to refuse one
     against its chain. Refused: an input read only where the net rate does not move with it."""
-    from collections import Counter
-
-    from .mechanisms import _agent_said, _fits
+    from .mechanisms import _agent_said
 
     stmts = {row[2]: row[0] for row in rows}
     readings: dict[tuple, list[dict]] = {}
@@ -1153,18 +541,10 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
         key, binding = emission.joint, JOIN.join(emission.joint)
         own = _model_of(model, emission, models)
         claim = _reaction_of(stmts[key[-1]], emission, stmts)
-        effects = _claim(own, claim)
         drivers = [(d["rows"], x, d["sign"], _containing(own, [x], alone=True),
                     _containing(own, [x]))
                    for d in emission.drivers for x in [Agent._from_json(d["agent"])]]
         steps = [rx for rx in own.reactions if set(rx["rule"]) & set(emission.rules)]
-
-        def makes(rx: dict) -> bool:
-            return _runs(rx, effects) == 1 and _fits(claim, *(
-                Counter(mp.monomer.name for i in rx[side] for mp in own.species[i].monomer_patterns)
-                for side in ("reactants", "products")))
-
-        making = [rx for rx in steps if makes(rx)]
 
         def says(by: list[str], agent, want: int) -> dict:
             return {
@@ -1172,38 +552,30 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
                 "says": f"by row {', '.join(map(repr, by))}, {_agent_said(agent)} "
                         f"{'raises' if want > 0 else 'lowers'} the reaction of row {key[-1]!r}"}
 
-        # Each input the reaction takes and a rate reads, with those rates.
+        # Each input the reaction takes and a rate reads.
         found = []
         for by, agent, want, species, holding in drivers:
-            if not making and want and any(
-                    amounts["c"] in value.free_symbols for rx in steps
-                    if any(rx["reactants"].count(i) > rx["products"].count(i) for i in holding)
-                    for value, amounts in [_reading(own, rx, {"c": species})]):
+            if not any(rx["reactants"].count(i) > rx["products"].count(i)
+                       for rx in steps for i in holding):
+                continue
+            if any(amounts["c"] in value.free_symbols for rx in steps
+                   for value, amounts in [_reading(own, rx, {"c": species})]):
+                found.append((by, agent, want, (species, holding)))
+            elif want:
                 readings.setdefault(_key(emission), []).append(says(by, agent, want) | {
-                    "way": None,
-                    "why": f"no rule of the binding makes the claim of row {key[-1]!r}"})
-            elif any(rx["reactants"].count(i) > rx["products"].count(i)
-                     for rx in making for i in holding):
-                reads = [(rx, NetRate(value, {"c": (amounts["c"],)},
-                                      parameters={p.name: p.name for p in own.parameters}))
-                         for rx in steps for value, amounts in [_reading(own, rx, {"c": species})]
-                         if amounts["c"] in value.free_symbols]
-                if reads:
-                    found.append((by, agent, want, (species, holding), reads))
-                elif want:
-                    readings.setdefault(_key(emission), []).append(says(by, agent, want) | {
-                        "way": None, "why": f"its rules only bind {agent.name}, reading its amount "
-                                            "nowhere beside what the reaction takes"})
+                    "way": None, "why": f"its rules only bind {agent.name}, reading its amount "
+                                        "nowhere beside what the reaction takes"})
         whole = none = None
         try:
             if found:
-                whole = rates[_key(emission)] = _chain_rate(own, emission, claim, stmts, {
-                    f"c{k}": at for k, (*_, at, _) in enumerate(found)})
+                whole = rates[_key(emission)] = net_rate(own, emission.rules, claim, {
+                    f"c{k}": at for k, (*_, at) in enumerate(found)})
         except MechanismError as exc:
-            none = str(exc)  # no one net rate: step by step
+            none = f"it has no one net rate ({exc})"
         except Exception:  # noqa: BLE001 - a check that breaks claims nothing; never a crash
             logger.exception("binding %r: reading its net rate failed", binding)
-        for k, (by, agent, want, _, reads) in enumerate(found):
+            none = "its net rate could not be read"
+        for k, (by, agent, want, _) in enumerate(found):
             if not want:  # both ways: either moves with its rows
                 continue
             said = says(by, agent, want)
@@ -1218,12 +590,8 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
                         "with it: read it in a step the reaction runs through, or bind the row apart"
                     )
                 kept.append(said | {"rate": stored(rate), "way": way})
-            elif all(rx in making for rx, _ in reads):
-                kept += [said | {"rate": stored(rate), "rule": rx["rule"][0], "way": _coefficient(
-                    *_timed(rate, times), emission.prefix, want)} for rx, rate in reads]
             else:
-                kept.append(said | {"way": None} | (
-                    {"why": f"it has no one net rate ({none})"} if none else {}))
+                kept.append(said | {"way": None, "why": none})
     return readings
 
 
@@ -1242,15 +610,10 @@ def _coefficient(rate: NetRate, domain, prefix: str, want: int) -> int | None:
 def against(reading: dict) -> str:
     """The refusal of a reading of :func:`read_coefficients` moving against its chain."""
     return (
-        f"binding {reading['binding']!r}: {reading['says']}, but {rate_of(reading)} "
+        f"binding {reading['binding']!r}: {reading['says']}, but its net rate "
         f"{'falls' if reading['want'] > 0 else 'rises'} as {reading['agent']} rises"
         ", beside what mass action does: write it to move the way the chain says"
     )
-
-
-def rate_of(reading: dict) -> str:
-    """What a reading of :func:`read_coefficients` reads, in words."""
-    return f"the rate of rule {reading['rule']!r}" if "rule" in reading else "its net rate"
 
 
 def _reaction_of(stmt, emission, stmts: dict):
@@ -1266,46 +629,6 @@ def _reaction_of(stmt, emission, stmts: dict):
     back = _roles(tuple(stmts[p] for p in emission.joint))[0] if emission.joint else {}
     return _as_read(stmt, [stmts[p] for p in emission.folded
                            if emission.joint.index(p) not in back])
-
-
-def _unupgraded(found: dict[str, int | None], consumes: dict) -> dict[str, int | None]:
-    """``found``, a ``modulated_by`` that also acts on a step taking the product away left
-    unsigned: J, its products absent, does not see that step, and at steady state the product can
-    move the other way (sweep case33/gexpr5: obj falls from 1 to 0.68 as M rises, J rises)."""
-    return {s: None if s in consumes and s.startswith("modulated_by") else way
-            for s, way in found.items()}
-
-
-def _consuming(model: pysb.Model, emission, stmt, stated: dict) -> dict[str, list[str]]:
-    """For each regulator ``stated`` (kind to agents), by position, the steps of the row that read
-    it (:func:`_reading`) or bind it and take a product away (a degradation of what a synthesis
-    makes), each as ``before >> after``."""
-    from .statements import taken_and_made
-
-    inputs = {f"{kind}_{i}": _containing(model, [agent], alone=True)
-              for kind, agents in stated.items() for i, agent in enumerate(agents)}
-    # Not what it takes, its products inside (`A{!B} -> A + B` takes no product away).
-    products = {i for i, effect in _claim(model, stmt).items() if effect > 0} - _containing(
-        model, taken_and_made(stmt)[0])
-    out: dict[str, list[str]] = {}
-    for rx in model.reactions:
-        if not set(rx["rule"]) & set(emission.rules) or not any(
-                rx["reactants"].count(i) > rx["products"].count(i) for i in products):
-            continue
-        value, amounts = _reading(model, rx, inputs)
-        step = "`{} >> {}`".format(*map(_side, _sides(model, rx)))
-        for s, x in amounts.items():
-            if (x in value.free_symbols or set(rx["reactants"]) & inputs[s]) \
-                    and step not in out.get(s, []):
-                out.setdefault(s, []).append(step)
-    return out
-
-
-def _sides(model: pysb.Model, rx: dict) -> tuple:
-    """The patterns reaction ``rx`` runs from and to: its rule's, the way it runs."""
-    rule = model.rules[rx["rule"][0]]
-    sides = (rule.reactant_pattern, rule.product_pattern)
-    return sides[::-1] if rx["reverse"][0] else sides
 
 
 def _well_posed(value: sympy.Expr) -> bool:
@@ -1383,11 +706,7 @@ def _timed(rate: NetRate, span) -> tuple[NetRate, dict[str, tuple[float, float]]
         return rate, None
     if span[0] < 0:
         either = {TIME: sympy.Symbol(TIME.name, real=True)}
-        rate = replace(
-            rate, value=rate.value.xreplace(either),
-            over_steps=None if rate.over_steps is None else rate.over_steps.xreplace(either),
-            steps={c: e.xreplace(either) for c, e in rate.steps.items()},
-        )
+        rate = replace(rate, value=rate.value.xreplace(either))
     return rate, {TIME.name: span}
 
 
@@ -1413,14 +732,10 @@ def _shown_safely(rate: NetRate, s: str, prefix: str, domain=None) -> int | None
 # ------------------------------------------------------------------------------- a version's bounds
 def stored(rate: NetRate) -> dict:
     """``rate`` as a version's record keeps it: J as text over names of its own (``p0`` a
-    parameter, ``a1`` an amount, ``t2`` a conserved total, ``time``), what each name is, the names
-    each regulator reads, and J over its steps (``c0`` a step's coefficient) with each step's."""
-    over = rate.over_steps.free_symbols - set(rate.steps) if rate.over_steps is not None else set()
-    symbols = sorted(
-        rate.value.free_symbols | {x for xs in rate.regulators.values() for x in xs} | over
-        | {x for coefficient in rate.steps.values() for x in coefficient.free_symbols},
-        key=str,
-    )
+    parameter, ``a1`` an amount, ``time``), what each name is, and the names each regulator
+    reads."""
+    symbols = sorted(rate.value.free_symbols | {x for xs in rate.regulators.values() for x in xs},
+                     key=str)
     names, kinds = {}, {}
     for k, symbol in enumerate(symbols):
         if symbol == TIME:
@@ -1429,21 +744,14 @@ def stored(rate: NetRate) -> dict:
             name = f"p{k}"
             kinds[name] = {"parameter": rate.parameters[symbol.name]} | (
                 {} if symbol.is_positive else {"nonnegative": True})
-        elif symbol.name.startswith("total"):
-            name, kinds[f"t{k}"] = f"t{k}", {"total": symbol.name}
         else:
             name = f"a{k}"
             kinds[name] = {"amount": symbol.name, "nonnegative": not symbol.is_positive}
         names[symbol] = sympy.Symbol(name)
-    steps = {c: sympy.Symbol(f"c{k}") for k, c in enumerate(sorted(rate.steps, key=str))}
     return {
         "J": str(rate.value.xreplace(names)),
         "names": kinds,
         "regulators": {s: [names[x].name for x in xs] for s, xs in rate.regulators.items()},
-        **({
-            "over_steps": str(rate.over_steps.xreplace(names).xreplace(steps)),
-            "steps": {steps[c].name: str(e.xreplace(names)) for c, e in rate.steps.items()},
-        } if rate.over_steps is not None else {}),
     }
 
 
@@ -1458,17 +766,14 @@ def restored(data: dict) -> NetRate:
             "positive": True}
         symbols[name] = sympy.Symbol(name, **sign)
     plain = {name: sympy.Symbol(name) for name in data["names"]}
-    steps = {name: sympy.Symbol(name) for name in data.get("steps", {})}
 
     def read(text: str) -> sympy.Expr:
-        return over(sympy.sympify(text, locals={**plain, **steps, "Piecewise": sympy.Piecewise}),
+        return over(sympy.sympify(text, locals={**plain, "Piecewise": sympy.Piecewise}),
                     symbols)
 
     return NetRate(
         read(data["J"]),
         {s: tuple(symbols[n] for n in names) for s, names in data["regulators"].items()},
-        read(data["over_steps"]) if "over_steps" in data else None,
-        {steps[name]: read(text) for name, text in data.get("steps", {}).items()},
         {name: kind["parameter"] for name, kind in data["names"].items() if "parameter" in kind},
     )
 
@@ -1534,11 +839,7 @@ def bounded(rate: NetRate, problem, keep: bool = False
             swap[TIME] = _ranged(TIME.name, span[0], span[1], domain)
         else:
             domain[TIME.name] = span
-    return replace(
-        rate,
-        value=rate.value.xreplace(swap),
-        steps={c: coefficient.xreplace(swap) for c, coefficient in rate.steps.items()},
-    ), domain
+    return replace(rate, value=rate.value.xreplace(swap)), domain
 
 
 def _on_bounds(rates, problem, sign) -> int | None:
@@ -1646,7 +947,7 @@ def resign(record: dict, problem) -> tuple[dict, int, list[str]]:
             emission["derived"] = _unsigned(positions)
             failed.append(row.get("prefix"))
             continue
-        emission["derived"] = _derived(_unupgraded(found, data.get("consumes") or {}))
+        emission["derived"] = _derived(found)
         if ill:
             data["ill_posed"] = True
         else:
@@ -1658,140 +959,15 @@ def resign(record: dict, problem) -> tuple[dict, int, list[str]]:
     return record, failed, unsigned
 
 
-def _unseen(model, emission, stmt, reaction, policy, prefix, stated, s: str) -> str:
-    """The refusal of a regulator J does not change with: the steps that read it, and, where one
-    step does and a statement makes it alone (a degradation, a dissociation, a way back), that
-    step's row."""
-    from .mechanisms import _direction
-
-    kind_, i = s.rpartition("_")[0], int(s.rpartition("_")[2])
-    species = _containing(model, [stated[kind_][i]], alone=True)
-    steps = {}  # each step of the row reading it, as it runs: its sides, and the way its rate moves
-    for rx in (rx for rx in model.reactions if set(rx["rule"]) & set(emission.rules)):
-        value, amounts = _reading(model, rx, {s: species})
-        if amounts[s] in value.free_symbols:
-            ways = steps.setdefault((rx["rule"][0], rx["reverse"][0]), (_sides(model, rx), set()))
-            ways[1].add(_direction(value, amounts[s]))
-    steps = [(*sides, ways.pop() if len(ways) == 1 else None) for sides, ways in steps.values()]
-    agent = _agent(stated, s)
-    rewrite = f"Or rewrite the rows folded into its rate ({', '.join(emission.folded)})"
-    if not steps:  # read where nothing moves with it: `k*(1 + a*I)` at a=0
-        return (
-            f"row {prefix!r}: {policy!r} reads `{_said(s, stated)}`, and the net rate of its "
-            f"reaction, its products absent, does not change with it on any step. {rewrite}"
-        )
-    shown_steps = " and ".join(f"`{_side(before)} >> {_side(after)}`" for before, after, _ in steps)
-    if _product_needed(model, emission, reaction, species):
-        return (
-            f"row {prefix!r}: {policy!r} reads `{_said(s, stated)}` only in {shown_steps}, where "
-            "what it does needs the product present, and the net rate of its reaction holds its "
-            "products at 0 (absent), so that rate does not change with it. Put that step on a row "
-            f"of its own. {rewrite}"
-        )
-    advice = ""
-    if len(steps) == 1:
-        before, after, moves = steps[0]
-        if (found := _step_row(stmt, before, after, moves, stated[kind_][i])) is not None:
-            what, row, on = found
-            shown_steps += f", {what}"
-            advice = f"That step is a row of its own, `{row}`" + (
-                f": join a row of {agent} acting on {on} to it instead. " if on else ". ")
+def _unseen(rate: NetRate, emission, policy, prefix, stated, s: str) -> str:
+    """The refusal of a regulator J (``rate``) does not change with."""
     return (
-        f"row {prefix!r}: {policy!r} reads `{_said(s, stated)}` only in {shown_steps}, and the net "
-        "rate of its reaction, its products absent, does not change with it: a chain's input is "
-        f"about the reaction of its last row. {advice}{rewrite}"
+        f"row {prefix!r}: {policy!r} reads `{_said(s, stated)}`, and the net rate of its reaction, "
+        "its products absent, " + (
+            "is 0: what it does needs the product present. Put that on a row of its own. "
+            if rate.value == 0 else "does not change with it. ")
+        + f"Or rewrite the rows folded into its rate ({', '.join(emission.folded)})"
     )
-
-
-def _product_needed(model, emission, stmt, species) -> bool:
-    """Whether each step of the row whose rate reads the regulator of ``species`` (:func:`_reading`)
-    needs a product of ``stmt`` present, all alike: reading its amount, or taking it as a reactant
-    and giving it back with more (autocatalysis). Not where one such step does neither, or takes a
-    product away (a way back, a degradation: the C cases)."""
-    from .statements import _products
-
-    products = {i for i, effect in _claim(model, stmt).items() if effect > 0}
-    holding = _containing(model, [agent for agent, effect in _products(stmt) if effect > 0])
-    how = set()
-    for rx in (rx for rx in model.reactions if set(rx["rule"]) & set(emission.rules)):
-        value, amounts = _reading(model, rx, {"input": species} | {f"{i}": {i} for i in holding})
-        if amounts["input"] not in value.free_symbols:
-            continue
-        if any(rx["reactants"].count(i) > rx["products"].count(i) for i in products):
-            return False
-        if set(rx["reactants"]) & products:
-            how.add("reactant")
-        elif any(amounts[f"{i}"] in value.free_symbols for i in holding):
-            how.add("amount")
-        else:
-            return False
-    return len(how) == 1
-
-
-def _step_row(stmt, before, after, moves: int | None, regulator) -> tuple[str, str, str] | None:
-    """A step of row ``stmt``'s rules as a row of its own: what the step is, the row's statement in
-    the notation, and the agent a row of ``regulator`` joined to it acts on, ``""`` where the row
-    names ``regulator`` itself (its subject); ``None`` for a step no statement makes alone.
-    ``moves`` is the way the step's own rate moves with ``regulator``."""
-    from indra.assemblers.pysb.sites import get_mod_site_name
-
-    from .notation import agent_text, statement_text
-
-    def agent(mp):
-        return next((a for a in named_agents(stmt) if _n(a.name) == mp.monomer.name), None)
-
-    def text(statement) -> str | None:
-        try:
-            return statement_text(statement.to_json())
-        except ValueError:  # what the notation cannot write
-            return None
-
-    left = [cp.monomer_patterns for cp in before.complex_patterns if cp is not None]
-    right = [cp.monomer_patterns for cp in after.complex_patterns if cp is not None]
-    if len(left) == 1 and len(left[0]) == 1 and not right and agent(left[0][0]) is not None:
-        gone = agent(left[0][0])
-        row = text(DecreaseAmount(None, gone))
-        return row and (f"{agent_text(gone.to_json())}'s degradation", row, gone.name)
-    if not left and len(right) == 1 and len(right[0]) == 1 and agent(right[0][0]) is not None:
-        # A synthesis takes nothing a row could act on: what speeds it is its subject, and nothing
-        # states what slows it.
-        if moves == -1:
-            return None
-        made = agent(right[0][0])
-        row = text(IncreaseAmount(regulator, made))
-        return row and (f"{agent_text(made.to_json())}'s synthesis", row, "")
-    if (len(left) == 1 and len(left[0]) == 2 and len(right) == 2 and all(len(c) == 1 for c in right)
-            and sorted(m.monomer.name for m in left[0]) == sorted(c[0].monomer.name for c in right)
-            and None not in (agent(m) for m in left[0])):
-        first, second = (agent(m) for m in left[0])
-        bound = deepcopy(first)
-        bound.bound_conditions = [*bound.bound_conditions, BoundCondition(second)]
-        row = text(Conversion(None, [bound], [first, second]))
-        return row and ("the dissociation", row, first.name)
-    if not (len(left) == len(right) == 1 and len(left[0]) == len(right[0]) == 1
-            and left[0][0].monomer is right[0][0].monomer):
-        return None
-    was, now = left[0][0].site_conditions, right[0][0].site_conditions
-    changed = {site for site in set(was) | set(now) if was.get(site) != now.get(site)}
-    molecule = agent(left[0][0])
-    if isinstance(stmt, Modification) and stmt.sub is not None and molecule is stmt.sub:
-        if changed == {get_mod_site_name(stmt._get_mod_condition())}:
-            inverse = modclass_to_inverse[type(stmt)]
-            row = text(inverse(None, stmt.sub, stmt.residue, stmt.position))
-            return row and ("the way back of its modification", row, stmt.sub.name)
-    if (isinstance(stmt, RegulateActivity) and molecule is stmt.obj
-            and changed == {stmt.obj_activity} and moves == 1):
-        back = Inhibition if stmt.is_activation else Activation
-        row = text(back(regulator, stmt.obj, stmt.obj_activity))
-        return row and ("the way back of its activity", row, "")
-    return None
-
-
-def _side(pattern) -> str:
-    return " + ".join(
-        " % ".join(mp.monomer.name for mp in cp.monomer_patterns)
-        for cp in pattern.complex_patterns if cp is not None
-    ) or "None"
 
 
 def _agent(stated: dict, s: str) -> str:
