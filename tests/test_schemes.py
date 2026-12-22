@@ -694,7 +694,7 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
          r"binding 'r1\+r2': a rate re-rates the reaction of the row it joins last .* \['r1'\]"),
         # Rows that share no agent are two networks, not one chain.
         (None, (_RAF_MEK, Phosphorylation(Agent("X"), Agent("Y"), "S", "1")), {"rate": "kcat"},
-         r"binding 'r1\+r2': \['r1'\] share no agent with row 'r2'"),
+         r"no path leads from \['r1'\] to what row 'r2' makes"),
         # A binding holding back what the last row takes, read nowhere...
         (None, (Complex([_A, _B]),
                 Conversion(None, [Agent("A", bound_conditions=[BoundCondition(_B, False)])],

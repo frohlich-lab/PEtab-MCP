@@ -71,9 +71,16 @@ def given_back(over: tuple[Statement, ...]) -> dict[tuple[int, int], set[str]]:
     return _once(_found_feeds, over)[1]
 
 
+def feeders(over: tuple[Statement, ...], k: int) -> dict[int, set[str]]:
+    """The rows but the last feeding row ``k`` of ``over`` (:func:`fed`), and what, but a catalyst
+    one gives back."""
+    feeds, given = _once(_found_feeds, over)[2], given_back(over)
+    back = {j: {n for (g, _), v in given.items() if g == j for n in v} for j in range(len(over))}
+    return {j: names - back[j] for (j, i), names in feeds.items() if i == k and names - back[j]}
+
+
 def through(over: tuple[Statement, ...], rows: list[str]) -> tuple[frozenset[int], ...]:
-    """The rows each of ``over``'s rows drives on its paths to the last, itself among them; not one
-    only carrying on what they changed (a kinase of another site of the molecule)."""
+    """The rows each of ``over``'s rows drives on its paths to the last, itself among them."""
     return _once(_signs, over, rows)[3]
 
 
@@ -145,7 +152,8 @@ def _found_feeds(over: tuple[Statement, ...]) -> tuple:
     returned = {(j, k): names for j in range(len(over)) for k in range(end) if j != k
                 if (names := carried(j, k))}
     return tuple(frozenset().union(*(feeds[(j, k)] - returned.get((j, k), set())
-                                     for j in sources(k))) for k in range(len(over))), returned
+                                     for j in sources(k))) for k in range(len(over))
+                 ), returned, feeds
 
 
 def _conserved(ways: list[Action]) -> frozenset[str]:

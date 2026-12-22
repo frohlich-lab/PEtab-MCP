@@ -1579,7 +1579,7 @@ def _statements_base(session, rebuilt: bool) -> dict | None:
 def refuse_reversed_chains(record: dict) -> None:
     """Refuse a row whose rate moves the way no path of the rows folded into it does
     (:attr:`mechanisms.Emission.implied`, :func:`influence.signs`), or whose reactions move against
-    its chain on the version's bounds (:func:`regulation.read_coefficients`). A direction the
+    its chain on the version's bounds (:func:`regulation._taken`). A direction the
     rate cannot show stays ``modulated by``."""
     from indra.statements import Agent, stmts_from_json
 
@@ -1649,13 +1649,15 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
         say, each once."""
         return dict.fromkeys(
             f"`{row['prefix']}`: {reading['says']}, but "
-            + (reading["why"] if "why" in reading else "its net rate" + (
+            + (f"it has no one net rate ({rate['none']})" if "none" in rate else
+               f"its rules only bind {reading['agent']}, reading its amount nowhere beside what "
+               "the reaction takes" if reading["way"] == 0 else "its net rate" + (
                 " can go negative, or pass a pole, for values of its names within their ranges"
-                if reading.get("ill_posed") else
+                if rate.get("ill_posed") else
                 f" cannot be shown to move one way as {reading['agent']} rises"))
             + ", so that is not checked"
-            for reading in ((row.get("emission") or {}).get("rate") or {}).get("coefficients") or ()
-            if not reading["way"])
+            for rate in [(row.get("emission") or {}).get("rate") or {}]
+            for reading in rate.get("coefficients") or () if not reading["way"])
 
     before = {row["prefix"]: row for row in (base or {}).get("rows", [])}
     now = {row["prefix"]: row for row in record.get("rows", [])}

@@ -10,8 +10,8 @@ state, a bond, a partner or a compartment they state apart refutes it. A rule's 
 BioNetGen does, by type and in order: the sites whose state or bond changes, the molecules made new
 and those taken away.
 
-One rule *raises* another (:func:`influence`) where a glueing of what it makes with what the other
-takes holds a molecule it makes new, or a site it changes from a value the other refuses; it
+One rule *raises* another (:func:`influence.signs`) where a glueing of what it makes with what the
+other takes holds a molecule it makes new, or a site it changes from a value the other refuses; it
 *lowers* it where a glueing of what both take holds a molecule it takes away, or a site it changes
 to a value the other refuses. A site the other rule turns to that value itself is no way in: a
 phosphatase entered through what the kinase phosphorylated only puts it back, and a second kinase
@@ -317,51 +317,3 @@ def _reads(t: Token, way: Action, d: int, pairs: dict[int, int], last: bool = Tr
         (d, q) in way.gone and (way.undoes(t.origin, True) if t.sign > 0 else (
             way.new and made_alike(t.origin, way)) or not (
             mine | theirs | way.changed.keys() | t.origin.changed.keys())))}
-
-
-def _rewrite(t: Token, way: Action, d: int, pairs: dict[int, int]) -> list[Token]:
-    """``t``'s complex glued as ``pairs`` with ``way``'s reactant complex ``d``, after ``way``:
-    each product molecule over the token molecule it was, the token's sites ``way`` leaves
-    unstated kept, as each complex holding a mark."""
-    image = {q: (c, m) for (c, m), (e, q) in way.kept.items() if e == d}
-    key = {p: ("way", *image[pairs[p]]) if p in pairs else ("token", p)
-           for p in range(len(t.complex))}
-    sites: dict[tuple, dict[str, tuple]] = {}
-    named: dict[tuple, tuple[str, str | None]] = {}
-    for p, (name, where, theirs) in enumerate(t.complex):
-        named[key[p]] = (name, where)
-        sites[key[p]] = {s: (v[0], ("at", key[v[1][0]], v[1][1]) if isinstance(v[1], tuple)
-                             else v[1]) for s, v in theirs.items()}
-    for c, cp in enumerate(way.makes):
-        for m, (name, where, theirs) in enumerate(cp):
-            k = ("way", c, m)
-            named[k] = (name, where or named.get(k, (None, None))[1])
-            sites.setdefault(k, {}).update({s: (v[0], ("at", ("way", c, v[1][0]), v[1][1])
-                                                    if isinstance(v[1], tuple) else v[1])
-                                            for s, v in theirs.items()})
-    for k, theirs in sites.items():  # a bond the way broke at one end is broken at both
-        for s, (state, bond) in theirs.items():
-            if isinstance(bond, tuple) and sites.get(bond[1], {}).get(bond[2], (None, None))[1] != (
-                    "at", k, s):
-                theirs[s] = (state, None)
-    out = []
-    marked = {key[p] for p, _ in t.marks} | {key[p] for p in t.whole}
-    left = set(sites)
-    while left:
-        part, todo = set(), [left.pop()]
-        while todo:
-            part.add(k := todo.pop())
-            todo += [v[1][1] for v in sites[k].values()
-                     if isinstance(v[1], tuple) and v[1][1] not in part]
-        left -= part
-        if not part & marked:
-            continue
-        order = sorted(part, key=repr)
-        at = {k: i for i, k in enumerate(order)}
-        cp = [(named[k][0], named[k][1], {s: (v[0], (at[v[1][1]], v[1][2]) if isinstance(
-            v[1], tuple) else v[1]) for s, v in sites[k].items()}) for k in order]
-        out.append(Token(t.sign, cp, {(at[key[p]], s): v for (p, s), v in t.marks.items()
-                                      if key[p] in at},
-                         frozenset(at[key[p]] for p in t.whole if key[p] in at), t.origin,
-                         {at[key[p]]: was for p, was in t.supplied.items() if key[p] in at}))
-    return out

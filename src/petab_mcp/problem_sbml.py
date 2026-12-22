@@ -353,8 +353,9 @@ def to_antimony(
             continue
         stated = {kind: [Agent._from_json(a) for a in given] for kind, given in e.implied.items()}
         for rule in (model.rules[r] for r in e.rules if r in model.rules.keys()):
-            for observable in (regulation._observables(rule.rate_forward)
-                               | regulation._observables(rule.rate_reverse)):
+            for observable in sorted(regulation._observables(rule.rate_forward)
+                                     | regulation._observables(rule.rate_reverse),
+                                     key=lambda o: o.name):
                 found = regulation._READ.search(observable.name)
                 s = found and regulation.position(found.group(1))
                 role = s and s.rpartition("_")[0] in stated

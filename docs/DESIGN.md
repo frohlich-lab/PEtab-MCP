@@ -94,21 +94,19 @@ Principles to hold onto when extending this package.
   HK{pH1} + ADP`, and then the `HK{pH1} + RR{-pD1} -> HK{-pH1} + RR{pD1}` it leads into); a step
   needs none, its catalyst left to the constant or read (the E of `E + S -> ES`, `ES -> E + P`;
   one both steps share is read as the last row's), and nothing is multiplied in for the rate. An
-  input is what a folded row names as its cause, its subject or a binding's members (a ligand of
-  the enzyme, IkB
-  holding back the NF-kB the last row moves), or what a row with no subject and nothing driving it
-  converts into something (a degradation, acting only by its target's loss, has none and is bound
-  apart), or a cause only what it drives gives back (E of `E + S -> ES`, `ES -> E + P`, and of
-  `E is degraded` or `ES is degraded` beside them). A cause
-  another row makes in the state the row names stands for that row's inputs (MEK of `MEK{pS218}`,
-  EGFR of `EGFR{!EGF}`, and of the `EGFR{pY1068}` GRB2 binds, made by its own autophosphorylation),
-  and a row with no subject fed all it converts for the rows feeding it (REN of `AGT -> ANG1 by
-  REN`, `ANG1 -> ANG2`). A row's own intermediate, which the rate may read or absorb, is no cause of
-  it while it has another: what it makes into a form another row names (`X binds K` then `K{!X}
-  phosphorylates M` reads X, K absorbed), or the member of a binding another row reads free of the
-  rest (`sorafenib binds RAF` then `RAF{~sorafenib}` reads sorafenib; S of `S binds S` is its only
-  cause, signed as holding S back); RAF -> MEK -> ERK reads RAF, and `M moves` then `M{@nucleus}`
-  reads M, the move's only cause. Each input's sign is the one the rate shows, and its row's claim
+  input is a folded row's own, whether another row makes it or not: its subject; a binding's members
+  (a ligand of the enzyme, IkB holding back the NF-kB the last row moves; S of `S binds S`, signed
+  as holding S back), but one another row reads bound to or free of the rest, which it acts on (`X
+  binds K` then `K{!X} phosphorylates M` reads X, `sorafenib binds RAF` then `RAF{~sorafenib}`
+  sorafenib); else what a row with no subject converts into something that no row but a way back
+  makes (S of `S{-pS1} -> W` beside a phosphatase and before `K phosphorylates S at S1`), or a
+  catalyst it takes that rows only give back (E of `E is degraded` or `ES is degraded` beside `E + S
+  -> ES`, `ES -> E + P`). A row with none is led by the rows feeding it (`ANG1 -> ANG2` by REN of
+  `AGT -> ANG1 by REN`; a degradation, acting only by its target's loss), or is bound apart. A path
+  may start anywhere round a loop: `K phosphorylates M at S1`, `M{pS1} inhibits K` before `M{pS1}
+  phosphorylates E at S2` read M alone, or K and M, not K alone, on whose path M's inhibition does
+  not lie. RAF -> MEK -> ERK reads RAF, and `M moves` then `M{@nucleus}` reads M, the move's only
+  cause. Each input's sign is the one the rate shows, and its row's claim
   must support it (`influence.signs`), read off the rows' own rules with no network expanded
   ([`overlap`](../src/petab_mcp/overlap.py)): each row is built alone by mass action, in whatever
   order the rows are written: a row's subject (INDRA's active position, an enzyme or a controller)
