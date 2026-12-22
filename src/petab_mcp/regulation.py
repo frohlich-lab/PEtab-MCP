@@ -1169,7 +1169,7 @@ def read_coefficients(model: pysb.Model, rows: list[tuple], emissions, times, mo
         def says(by: list[str], agent, want: int) -> dict:
             return {
                 "want": want, "binding": binding, "agent": _agent_said(agent),
-                "says": f"by row {', '.join(map(repr, dict.fromkeys(by)))}, {_agent_said(agent)} "
+                "says": f"by row {', '.join(map(repr, by))}, {_agent_said(agent)} "
                         f"{'raises' if want > 0 else 'lowers'} the reaction of row {key[-1]!r}"}
 
         # Each input the reaction takes and a rate reads, with those rates.

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pysb
 import pytest
 
-from petab_mcp.overlap import actions, carry, drives, glue, molecules, partners, reaches, tokens
+from petab_mcp.overlap import actions, carry, drives, glue, molecules, partners, tokens
 
 _U_P = ["u", "p"]
 M = pysb.Monomer("M", ["S1", "S5", "loc", "k"], {"S1": _U_P, "S5": _U_P,
@@ -74,12 +74,10 @@ def test_a_way_taking_a_token_unread_carries_its_marks_to_a_later_reader():
     assert any(drives(t, reader) for t in moved)
 
 
-def test_a_molecule_made_new_reaches_but_drives_no_way_taking_it_away_again():
+def test_a_molecule_made_new_drives_no_way_taking_it_away_again():
     made = [t for t in tokens(_way("make", A() >> A() + M(S1="u"))) if t.sign == 1]
     degraded = _way("degrade", M() >> None)
-    phosphorylated = _way("degrade_p", M(S1="p") >> None)
-    assert any(reaches(t, degraded) for t in made) and not any(drives(t, degraded) for t in made)
-    assert not any(reaches(t, phosphorylated) for t in made)  # made unphosphorylated
+    assert not any(drives(t, degraded) for t in made)
     assert any(drives(t, _way("kinase", K() + M(S1="u") >> K() + M(S1="p"))) for t in made)
 
 

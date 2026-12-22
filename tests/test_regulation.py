@@ -3248,6 +3248,21 @@ def test_a_chain_on_a_seeded_molecule_builds(rows, law, seed, implied):
             ("a: A -> B by C", "d: B -> C"), ("a: A -> B by B", "d: B -> C"),
             ("a: A -> B", "b: B -> C by E", "c: C -> D + E", "d: D -> F")]],
     ]],
+    # A drain on the substrate folds nothing away another row takes; a catalyst a bond takes and
+    # gives back is no step's, as the complex spelt out.
+    *[(*_folded(rows, law, apart=[(apart, "indra_default")]), {"implied": implied})
+      for rows, law, apart, implied in [
+        (("b: P dephosphorylates K at S1", "c: K{pS1} -> E by A"), "k*subj/(1+enz)",
+         "q: Q phosphorylates K at S1", {"inhibited_by": ["P"]}),
+        (("b: K{pS1} -> K{-pS1} by P", "c: K{pS1} -> E by A"), "k*subj_1/(1+subj_0)",
+         "q: Q phosphorylates K at S1", {"inhibited_by": ["P"]}),
+        *[((bind, "b: A moves from cytoplasm to nucleus", free,
+            "d: A{@nucleus} phosphorylates S at T2"), law, "q: Q phosphorylates C at S1", implied)
+          for bind, free, law, implied in [
+              ("a: A binds C", "c: A{!C} -> C + E{pT2}", "k/(1+members_1_0)",
+               {"inhibited_by": ["C"]}),
+              ("a: A + C -> AC", "c: AC -> C + E{pT2}", "k*agent_1/(1+obj_from_1_0)",
+               {"modulated_by": ["A"], "inhibited_by": ["C"]})]]]],
     # What the reaction takes, read against mass action or not, claims no sign; the last row's own
     # catalyst read as the row turning it reads it.
     *[(*_folded(rows, law), {"implied": implied, "derived": {}, "ways": {}})
@@ -3621,7 +3636,7 @@ def test_a_degradation_takes_its_partners_and_feeds_nothing():
     assert set(influence.signs(over(*rows), ["b", "d", "p"])[1]) == {-1}
     rows = ("d: D decreases A", "c: A -> K", "r: K phosphorylates E at S1")
     assert [set(s) for s in influence.signs(over(*rows), ["d", "c", "r"])] == [{-1}, {1}, {1}]
-    assert influence.fed(over(*rows), ["d", "c", "r"]) == (set(), set(), {"K"})
+    assert influence.fed(over(*rows)) == (set(), set(), {"K"})
 
 
 @pytest.mark.parametrize("last, given", [
@@ -3631,7 +3646,7 @@ def test_a_ping_pong_gives_its_catalyst_back_whichever_product_the_last_row_take
     near as each other each to the other, whichever is written first (round forty-one)."""
     rows = ("a: E + S1 -> EP + P1", "b: EP + S2 -> E + P2", last)
     over = tuple(stmts_from_json([with_defaults(_row(r)["statement"]) for r in rows]))
-    assert influence.given_back(over, ["a", "b", "u"]) == given
+    assert influence.given_back(over) == given
 
 
 _E9, _J10 = "e: E phosphorylates K at S9", "j: J phosphorylates K{pS9} at S10"

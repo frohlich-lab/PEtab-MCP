@@ -24,13 +24,13 @@ from itertools import count, product
 import pysb
 from indra.assemblers.pysb.assembler import _n
 from indra.statements import (
-    ActivityCondition, Complex, Conversion, ModCondition, SelfModification, Statement,
+    ActivityCondition, Agent, Complex, Conversion, ModCondition, SelfModification, Statement,
 )
 
 from .errors import MechanismError
 from .overlap import (
     UNSTATED, Action, Token, _split, actions, agree, carry, drives, glue, made_alike, partners,
-    reaches, tokens,
+    tokens,
 )
 from .statements import JOIN, rows_key
 
@@ -40,22 +40,22 @@ _known: dict[tuple, tuple] = {}
 def signs(over: tuple[Statement, ...], rows: list[str]) -> tuple[frozenset[int], ...]:
     """For each of ``over``'s rows, prefixed ``rows``, the signs it drives the last row with (see
     the module docstring); empty where nothing leads there. The last row drives itself up."""
-    return _signed(over, rows)[0]
+    return _once(_signs, over, rows)[0]
 
 
 def member_signs(over: tuple[Statement, ...], rows: list[str]) -> dict[tuple[int, str], frozenset]:
     """:func:`signs` of each member of a binding row, ``(row, name)``, from the ways binding it
     alone."""
-    return _signed(over, rows)[1]
+    return _once(_signs, over, rows)[1]
 
 
 def supplied_signs(over: tuple[Statement, ...], rows: list[str]) -> tuple[frozenset[int], ...]:
     """:func:`signs` of what each row uses up, by what the row makes of it alone (A of ``A -> B by
     U``, by B)."""
-    return _signed(over, rows)[3]
+    return _once(_signs, over, rows)[2]
 
 
-def fed(over: tuple[Statement, ...], rows: list[str]) -> tuple[frozenset[str], ...]:
+def fed(over: tuple[Statement, ...]) -> tuple[frozenset[str], ...]:
     """The molecules each of ``over``'s rows takes that another row but the last makes or changes
     into what it takes, or that it carries on to the last row so changed (a move of what a kinase
     phosphorylated): steps on the way, not sources. Only from a row with a source of its own, a
@@ -63,28 +63,90 @@ def fed(over: tuple[Statement, ...], rows: list[str]) -> tuple[frozenset[str], .
     by ``ES -> E + P``); not a catalyst a row nearer the last gives back to the row feeding it,
     taken and given back each beside another molecule (E of ``E + S1 -> EP + P1``, ``EP + S2 -> E +
     P2``; not EP)."""
-    return _signed(over, rows)[2]
+    return _once(_found_feeds, over)[0]
 
 
-def given_back(over: tuple[Statement, ...], rows: list[str]) -> dict[tuple[int, int], set[str]]:
+def given_back(over: tuple[Statement, ...]) -> dict[tuple[int, int], set[str]]:
     """The catalysts a row of ``over`` gives back to a row feeding it, by ``(giver, taker)``
     positions: taken and given back each beside another molecule (:func:`fed`)."""
-    return _signed(over, rows)[4]
+    return _once(_found_feeds, over)[1]
 
 
 def through(over: tuple[Statement, ...], rows: list[str]) -> tuple[frozenset[int], ...]:
     """The rows each of ``over``'s rows drives on its paths to the last, itself among them; not one
     only carrying on what they changed (a kinase of another site of the molecule)."""
-    return _signed(over, rows)[5]
+    return _once(_signs, over, rows)[3]
 
 
-def _signed(over: tuple[Statement, ...], rows: list[str]) -> tuple:
-    key = rows_key(over)
-    if key not in _known:
-        if len(_known) > 256:
+def _once(find, over: tuple[Statement, ...], *more) -> tuple:
+    """``find(over, *more)``, found once per chain."""
+    if (key := (find.__name__, rows_key(over))) not in _known:
+        if len(_known) > 512:
             _known.clear()
-        _known[key] = _signs(over, rows)
+        _known[key] = find(over, *more)
     return _known[key]
+
+
+def _found_feeds(over: tuple[Statement, ...]) -> tuple:
+    """What :func:`fed` and :func:`given_back` say of a chain ``over``, its rows read as one
+    (:func:`_chained`)."""
+    from .constraints import _subject
+    from .mechanisms import _bound_both, _compatible, _feeds, _given, _one, _roles
+    from .statements import taken_and_made
+
+    end, back = len(over) - 1, _roles(over)[0]
+    over = _chained(tuple(deepcopy(stmt) for stmt in over))  # rows may share an agent
+    given = [_given(*_bound_both(s)) for s in over]
+    takes = [[*_bound_both(s)[0], *([c] if (c := _subject(s)) is not None else [])] for s in over]
+
+    def carries(j: int, k: int, m: Agent, c: set | None) -> bool:
+        """Whether row ``k`` leaves ``m`` in the states ``c`` row ``j`` turned it to, turning
+        others, for a row reading both that ``j`` does not turn back (two kinases of AKT{pT308,
+        pS473})."""
+        return any(c and d and not c & d and _feeds([(m, c)], y) and _feeds([(o, d)], y)
+                   for o, d in given[k] for i, reads in enumerate(takes)
+                   if i != k and i not in back.get(j, ()) for y in reads)
+
+    def feed(j: int, k: int) -> set[str]:
+        """The molecules row ``j`` feeds row ``k`` (:func:`mechanisms._feeds`), or ``k`` carries on.
+        A way back feeds no row it turns back (:func:`mechanisms._roles`)."""
+        return set() if k in back.get(j, ()) else {
+            _n(m.name) for m, c in given[j] for t in takes[k]
+            if _feeds([(m, c)], t) or _one(m, t) and carries(j, k, m, c)}
+
+    feeds = {(j, k): feed(j, k) for j in range(end) for k in range(end + 1) if j != k}
+
+    def sources(but: int) -> set[int]:
+        """The rows with a source of their own (:func:`fed`) that row ``but`` is not."""
+        out = {k for k, s in enumerate(over[:-1]) if isinstance(s, Complex)
+               or _subject(s) is not None} - {but}
+        while grew := {k for k in set(range(end)) - out - {but} if any(
+                feeds[(j, k)] for j in out) or {_n(t.name) for t in takes[k]} - set().union(
+                *(feeds[(j, k)] for j in range(end) if j != k))}:
+            out |= grew
+        return out
+
+    sides = [taken_and_made(s) for s in over]
+    near = {end: 0}  # each row's fewest feeds to the last
+    while grew := {j: 1 + min(near[k] for k in near if feeds[(j, k)]) for j in set(range(end))
+                   - near.keys() if any(feeds[(j, k)] for k in near)}:
+        near |= grew
+
+    def carried(j: int, k: int) -> set[str]:
+        """What row ``j`` gives back to row ``k`` feeding it, a catalyst of theirs (:func:`fed`),
+        in a form ``k`` takes; ``k`` no nearer the last row."""
+        far = near.get(k, end + 1) >= near.get(j, end + 1)
+        if not feeds[(k, j)] or not far:
+            return set()
+        if len(sides[k][0]) < 2 or sum(e > 0 for _, e in sides[j][1]) < 2:
+            return set()
+        return {_n(x.name) for x, e in sides[j][1] if e > 0 and any(
+            _compatible(x, t, set()) for t in sides[k][0] if t.name == x.name)}
+
+    returned = {(j, k): names for j in range(len(over)) for k in range(end) if j != k
+                if (names := carried(j, k))}
+    return tuple(frozenset().union(*(feeds[(j, k)] - returned.get((j, k), set())
+                                     for j in sources(k))) for k in range(len(over))), returned
 
 
 def _conserved(ways: list[Action]) -> frozenset[str]:
@@ -115,10 +177,9 @@ def _conserved(ways: list[Action]) -> frozenset[str]:
 
 
 def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
-    from .constraints import _subject
     from .mechanisms import (
-        BASAL, INDRA_DEFAULT, MASS_ACTION, REGISTRY, _compatible, _emit, _roles,
-        _state_unwritten, default_state,
+        BASAL, INDRA_DEFAULT, MASS_ACTION, REGISTRY, _emit, _roles, _state_unwritten,
+        default_state,
     )
 
     binding = JOIN.join(rows)
@@ -237,51 +298,10 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
                                      for (c, m, _), (_, new) in w.changes.items())
         for t in tokens(w)], start(i))[0])
         for i, stmt in enumerate(over[:-1]) if isinstance(stmt, Complex) for member in stmt.members}
-    # A way back feeds no row it turns back (:func:`mechanisms._roles`).
-    feeds = {(j, k): frozenset() if k in back.get(j, ()) else frozenset(
-        name for v, w in product(forward[j], forward[k]) for t in tokens(v) if t.sign > 0
-        for name in reaches(t, w) or {
-            t.complex[p][0] for p, _ in t.marks if walk(carry(t, w), frozenset({j, k}))[0]})
-             for j in range(end) for k in range(len(over)) if j != k}
-
-    def sources(but: int) -> set[int]:
-        """The rows with a source of their own (:func:`fed`) that row ``but`` is not."""
-        out = {k for k, s in enumerate(over[:-1]) if isinstance(s, Complex)
-               or _subject(s) is not None} - {but}
-        while grew := {k for k in set(range(end)) - out - {but} if any(
-                feeds[(j, k)] for j in out) or {
-                m[0] for w in forward[k] for cp in w.takes for m in cp} - set().union(
-                *(feeds[(j, k)] for j in range(end) if j != k))}:
-            out |= grew
-        return out
-
-    from .statements import taken_and_made
-
-    sides = [taken_and_made(s) for s in over]
-    near = {end: 0}  # each row's fewest feeds to the last
-    while grew := {j: 1 + min(near[k] for k in near if feeds[(j, k)]) for j in set(range(end))
-                   - near.keys() if any(feeds[(j, k)] for k in near)}:
-        near |= grew
-
-    def carried(j: int, k: int) -> set[str]:
-        """What row ``j`` gives back to row ``k`` feeding it, a catalyst of theirs (:func:`fed`),
-        in a form ``k`` takes; ``k`` no nearer the last row."""
-        far = near.get(k, end + 1) >= near.get(j, end + 1)
-        if not feeds[(k, j)] or not far:
-            return set()
-        if len(sides[k][0]) < 2 or sum(e > 0 for _, e in sides[j][1]) < 2:
-            return set()
-        return {_n(x.name) for x, e in sides[j][1] if e > 0 and any(
-            _compatible(x, t, set()) for t in sides[k][0] if t.name == x.name)}
-
-    given = {(j, k): names for j in range(len(over)) for k in range(end) if j != k
-             if (names := carried(j, k))}
-    fed = tuple(frozenset().union(*(feeds[(j, k)] - given.get((j, k), set())
-                                    for j in sources(k))) for k in range(len(over)))
     made = tuple(direct[i] | frozenset(walk([t for w in forward[i] for t in tokens(w) if t.sign > 0],
                                             start(i), taken(i), (i,))[0]) for i in range(len(over)))
     on = tuple(frozenset({i, *by}) for i, (_, by) in enumerate(walked))
-    return rows_found, members, fed, made, given, on
+    return rows_found, members, made, on
 
 
 def _claimed(stmt: Statement) -> tuple:
@@ -383,7 +403,7 @@ def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
     from .statements import taken_and_made
 
     end, starts, back = len(over) - 1, _start_locations(over), _roles(over)[0]
-    links = {(i, j): set() if i in back else _links(over[i], over[j], starts)
+    links = {(i, j): set() if i in back else _links(over[i], over[j])
              for i in range(end) for j in range(end + 1) if i != j}
     far = _far(links, end)
     turns = [_turns(s) for s in over]

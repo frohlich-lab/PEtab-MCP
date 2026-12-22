@@ -300,13 +300,6 @@ def _glueings(a: list[Molecule], way: Action):
                 yield d, pairs
 
 
-def reaches(t: Token, way: Action) -> set[str]:
-    """The molecules ``way`` takes as ``t`` changed them, however it reads them: one of its
-    ``whole`` or with a marked site."""
-    return {t.complex[p][0] for d, pairs in _glueings(t.complex, way) for p, q in pairs.items()
-            if p in t.whole or any(at == p and s in way.takes[d][q][2] for at, s in t.marks)}
-
-
 def _changed_sites(way: Action) -> set[tuple[str, str]]:
     return {(way.takes[c][m][0], s) for c, m, s in way.changed}
 
