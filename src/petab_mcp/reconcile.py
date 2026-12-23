@@ -918,12 +918,7 @@ def plausibility_sigma_ids(problem) -> set[str]:
     where which coordinate looks large is arbitrary.
 
     Deliberately a SEPARATE function rather than a narrowing of ``noise_sigma_ids`` itself: that
-    primitive has other consumers with different needs. In particular
-    :func:`classify_inner_parameters` relies on a parameter being in BOTH sets to detect the
-    ambiguous dual-role case and leave it OUTER — narrowing the primitive made the two sets
-    disjoint by construction, silently reclassifying one problem's 8 gel factors as hierarchical
-    scaling parameters and handing them to an inner solver whose independence assumption they
-    violate.
+    primitive has other consumers with different needs.
     """
     return noise_sigma_ids(problem) - observable_scaling_ids(problem)
 
@@ -931,9 +926,7 @@ def plausibility_sigma_ids(problem) -> set[str]:
 def observable_scaling_ids(problem) -> set[str]:
     """Parameter ids resolved through the observable table's ``observableFormula`` column or
     the measurement table's ``observableParameters`` overrides — i.e. observable-scaling /
-    offset factors. The counterpart of :func:`noise_sigma_ids` on the observable side; used to
-    classify inner parameters for hierarchical optimization (see
-    :func:`classify_inner_parameters`)."""
+    offset factors. The counterpart of :func:`noise_sigma_ids` on the observable side."""
     names: set[str] = set()
     odf = problem.observable_df
     if odf is not None and OBSERVABLE_FORMULA in odf.columns:
@@ -1044,54 +1037,47 @@ def _formula_roles(formula, candidates: set[str]) -> dict[str, str | None]:
             and sp.simplify(expr - s * d - sum(offsets)) == 0
         ):
             roles[name] = INNER_TYPE_SCALING
-    for kind in (INNER_TYPE_SCALING, INNER_TYPE_OFFSET):
-        of_kind = [n for n, r in roles.items() if r == kind]
-        if len(of_kind) > 1:  # pyPESTO solves one of each per observable
-            roles.update(dict.fromkeys(of_kind))
+    scalings = [n for n, r in roles.items() if r == INNER_TYPE_SCALING]
+    if len(scalings) > 1:  # pyPESTO solves one of each per observable
+        roles.update(dict.fromkeys(scalings))
+    if len(offsets) > 1:  # nor a scaling beside either
+        roles = dict.fromkeys(roles)
     return roles
 
 
-def observable_parameter_roles(problem) -> dict[str, str | None]:
-    """``{parameter_id: "scaling" | "offset" | None}`` for every parameter the observable formulas
-    read, directly or through a measurement's ``observableParameters`` override of a placeholder.
-    The role is the one :func:`_formula_roles` gives it in each formula it is read in, and ``None``
-    if any two disagree. (Every observable parameter used to count as a scaling, offsets
-    included, so pyPESTO refused the hierarchical setup and the fit ran jointly.)"""
-    odf, mdf = problem.observable_df, problem.measurement_df
-    if odf is None or OBSERVABLE_FORMULA not in odf.columns:
-        return {}
-    params = set(problem.parameter_df.index) if problem.parameter_df is not None else set()
-    seen: dict[str, set[str | None]] = {}
-    for obs_id, formula in odf[OBSERVABLE_FORMULA].items():
-        held = placeholders(odf, obs_id, "observable")
-        named = formula_symbols(formula)
-        roles = _formula_roles(formula, (named & params) | (named & set(held)))
-        for name, role in roles.items():
-            if name not in held:
-                seen.setdefault(name, set()).add(role)
-        if not held or mdf is None or OBSERVABLE_PARAMETERS not in mdf.columns:
-            continue
-        rows = mdf[mdf[OBSERVABLE_ID] == obs_id] if OBSERVABLE_ID in mdf.columns else mdf.iloc[:0]
-        for cell in rows[OBSERVABLE_PARAMETERS]:
-            values = [] if not isinstance(cell, str) else split_overrides(cell)
-            for name, value in zip(held, values):
-                if isinstance(value, str) and value in params:
-                    seen.setdefault(value, set()).add(roles.get(name))
-    return {pid: next(iter(r)) if len(r) == 1 else None for pid, r in seen.items()}
+def _observation_rows(problem) -> list[dict[str, set[str | None]]]:
+    """Per distinct measurement, the roles of each parameter its formulas read, named there or
+    filling a placeholder: in the observable formula the one :func:`_formula_roles` gives, and in
+    the noise formula ``"sigma"`` if it is the whole of it. ``None`` is any other reading, a noise
+    formula's of an observable by its id included, and a placeholder no formula reads."""
+    odf, params = problem.observable_df, set(problem.parameter_df.index)
+    columns = [OBSERVABLE_ID, OBSERVABLE_PARAMETERS, NOISE_PARAMETERS]
+    overrides = problem.measurement_df.reindex(columns=columns).drop_duplicates()
+    in_noise = set().union(*map(formula_symbols, odf[NOISE_FORMULA]))
+    out = []
+    for obs_id, formula, noise in odf[[OBSERVABLE_FORMULA, NOISE_FORMULA]].itertuples():
+        held = [placeholders(odf, obs_id, kind) for kind in ("observable", "noise")]
+        known = params.union(*held)
+        roles = _formula_roles(formula, formula_symbols(formula) & known)
+        read = {n: {r, None} if obs_id in in_noise else {r} for n, r in roles.items()}
+        for name in formula_symbols(noise) & known:
+            whole = name == str(noise).strip()
+            read.setdefault(name, set()).add(INNER_TYPE_SIGMA if whole else None)
+        for _, *cells in overrides[overrides[OBSERVABLE_ID] == obs_id].itertuples(index=False):
+            filled = {n: v for ns, c in zip(held, cells) for n, v in zip(ns, split_overrides(c))}
+            row: dict[str, set[str | None]] = {}
+            for name in read.keys() | filled.keys():
+                if (pid := filled.get(name, name)) in params:
+                    row.setdefault(pid, set()).update(read.get(name, {None}))
+            out.append(row)
+    return out
 
 
-def classify_inner_parameters(problem) -> dict[str, str]:
-    """Which ESTIMATED parameters can be solved analytically in a hierarchical (inner) problem,
-    and as what type — ``{parameter_id: "sigma" | "scaling" | "offset"}``.
-
-    A parameter is inner-eligible only if it belongs purely to the fixed OBSERVATION model:
-    a noise sigma (via ``noiseFormula`` / measurement ``noiseParameters``) → ``"sigma"``, or an
-    observable parameter (via ``observableFormula`` / ``observableParameters``) in the role
-    :func:`observable_parameter_roles` gives it → ``"scaling"`` or ``"offset"``. A parameter that
-    is BOTH (or that also appears in the model's own math — a reused observation-model parameter,
-    which ``validation`` already rejects), or an observable parameter in no clean role, is left
-    OUT: it is not cleanly separable, so it stays an ordinary outer parameter. Only
-    currently-ESTIMATED parameters are returned (a fixed sigma/scaling has nothing to solve).
+def separable_parameters(problem) -> dict[str, str]:
+    """The ESTIMATED parameters that belong purely to the fixed OBSERVATION model, and as what:
+    ``{parameter_id: "sigma" | "scaling" | "offset"}``. Each is in that one role
+    (:func:`_observation_rows`) for every measurement that reads it, and the model's own math does
+    not read it. A gain in both the observable and its noise is in neither role.
 
     A problem with any observable whose noise is not normal has none. pyPESTO refuses a
     non-normal noise distribution only on an observable that HAS inner parameters, and scores
@@ -1099,29 +1085,47 @@ def classify_inner_parameters(problem) -> dict[str, str]:
     (``calculate_quantitative_result``): a log-normal observable beside an inner-solved sigma comes
     out with a wrong likelihood, silently (5.8 nll on a two-observable toy). Such a problem is
     fitted jointly.
-
-    Hierarchical optimization is best-effort — see ``fitting`` — so anything this misclassifies
-    fails pyPESTO's own validation there and falls back to a joint fit rather than corrupting
-    anything.
     """
     if (problem.observable_df[NOISE_DISTRIBUTION] != NORMAL).any():
         return {}
-    sigmas = noise_sigma_ids(problem)
-    scalings = observable_scaling_ids(problem)
-    roles = observable_parameter_roles(problem)
+    seen: dict[str, set[str | None]] = {}
+    for row in _observation_rows(problem):
+        for pid, roles in row.items():
+            seen.setdefault(pid, set()).update(roles)
     model_names = _model_math_names(problem.model.sbml_model)
-    out: dict[str, str] = {}
-    for pid in sorted((sigmas | scalings)):
-        if not is_parameter_estimated(problem, pid):
-            continue
-        if pid in model_names:
-            continue  # reused inside the model's own math — not a clean inner parameter
-        in_sigma, in_scaling = pid in sigmas, pid in scalings
-        if in_sigma and not in_scaling:
-            out[pid] = INNER_TYPE_SIGMA
-        elif in_scaling and not in_sigma and roles.get(pid) is not None:
-            out[pid] = roles[pid]
-        # both, or no clean observable role → leave outer
+    return {
+        pid: role
+        for pid, (role, *others) in sorted(seen.items())
+        if role and not others and pid not in model_names and is_parameter_estimated(problem, pid)
+    }
+
+
+def classify_inner_parameters(problem) -> dict[str, str]:
+    """The :func:`separable_parameters` the fit solves analytically, in pyPESTO's hierarchical
+    (inner) problem. The build and every report of what is solved read this, so it claims only what
+    pyPESTO takes: one parameter it refuses makes the whole fit joint. The outer search keeps:
+
+    * one an observable or noise formula names itself. pyPESTO finds an inner parameter's
+      measurements only through their overrides: it raises on one named directly, and solves one
+      that is both over its override rows alone, silently (9 nll off on a two-observable toy).
+    * a scaling beside an offset that is not solved: pyPESTO keeps only a constant out of the
+      scaled term.
+    * a scaling or offset that is not beside the same solved parameters in all its measurements, as
+      one scale over two sigmas. That has no closed form: pyPESTO refuses it or, where the other
+      sigma is not solved, misses the optimum."""
+    odf = problem.observable_df
+    named = set().union(*map(formula_symbols, [*odf[OBSERVABLE_FORMULA], *odf[NOISE_FORMULA]]))
+    out = {pid: role for pid, role in separable_parameters(problem).items() if pid not in named}
+    rows = _observation_rows(problem)
+
+    def solvable(pid: str) -> bool:
+        mine = [row for row in rows if pid in row]
+        beside = {frozenset(out.keys() & row.keys()) for row in mine}
+        offsets = {q for row in mine for q, roles in row.items() if INNER_TYPE_OFFSET in roles}
+        return len(beside) == 1 and (out[pid] == INNER_TYPE_OFFSET or offsets <= out.keys())
+
+    while lost := {p for p, role in out.items() if role != INNER_TYPE_SIGMA and not solvable(p)}:
+        out = {pid: role for pid, role in out.items() if pid not in lost}
     return out
 
 

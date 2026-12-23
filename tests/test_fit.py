@@ -712,6 +712,100 @@ def test_pypesto_takes_a_scale_and_an_offset_hierarchically(fit_session):
     assert set(problem.objective.calculator.get_interpretable_inner_par_ids()) == set(inner)
 
 
+_O, _N = "observableParameter1_obs_B", "noiseParameter1_obs_B"
+
+
+def _observed(session, formula, noise, cells):
+    """The toy with ``obs_B`` read by ``formula`` and its noise by ``noise``, ``cells`` the
+    ``(observableParameters, noiseParameters)`` its measurements take in turn, and every parameter
+    these name estimated."""
+    p = session.problem
+    observable, sigma = zip(*(cells[i % len(cells)] for i in range(len(p.measurement_df))))
+    p = session.problem = p.replace(
+        observable_df=p.observable_df.assign(
+            observableFormula=formula,
+            observablePlaceholders=_O if _O in formula else "",
+            noiseFormula=noise,
+            noisePlaceholders=_N if _N in noise else "",
+        ),
+        measurement_df=p.measurement_df.assign(
+            observableParameters=observable, noiseParameters=sigma
+        ),
+    )
+    for pid in ("scale_B", "offset_B", "sigma_B", "sigma_2"):
+        if pid in " ".join([formula, noise, *observable, *sigma]):
+            p.parameter_df.loc[pid] = p.parameter_df.loc["k1"]
+            p.parameter_df.loc[pid, ["parameterScale", "nominalValue"]] = ["lin", 1.0]
+    return p
+
+
+@pytest.mark.parametrize(
+    ("formula", "noise", "cells", "inner"),
+    [
+        ("scale_B*B", _N, [("", "sigma_B")], ["sigma_B"]),
+        (f"{_O}*B", "sigma_B", [("scale_B", "")], ["scale_B"]),
+        ("sigma_B*B", _N, [("", "sigma_B")], []),
+        # pyPESTO can keep only a constant, not an outer offset, out of the scaled term
+        (f"{_O}*B + offset_B", _N, [("scale_B", "sigma_B")], ["sigma_B"]),
+        # a sigma is the whole noise formula
+        (f"{_O}*B", f"{_N}*B", [("scale_B", "sigma_B")], ["scale_B"]),
+        # the noise reads the scale too: solved from 1, it scored -3.1 where the likelihood is -2.3
+        (f"{_O}*B", "0.1*obs_B + 0.05", [("scale_B", "")], []),
+        # one scale over two noises has no closed form
+        (f"{_O}*B", _N, [("scale_B", "sigma_B"), ("scale_B", "sigma_2")], ["sigma_2", "sigma_B"]),
+        (f"{_O}*B", _N, [("scale_B", "sigma_B"), ("scale_B", "0.1")], ["sigma_B"]),
+    ],
+)
+def test_only_what_pypesto_solves_is_called_inner(session, formula, noise, cells, inner):
+    """One parameter pyPESTO refuses makes the whole fit joint, while every report still called the
+    rest solved analytically."""
+    from petab_mcp import fitting
+
+    p = _observed(session, formula, noise, cells)
+    assert sorted(fitting._reconcile.classify_inner_parameters(p)) == inner
+
+
+def test_a_sigma_one_observable_overrides_and_another_names_stays_outer(session):
+    """pyPESTO solved it from the override's rows alone and scored the others at that value: -1.3
+    where the likelihood's own optimum is -10.3."""
+    import pandas as pd
+
+    from petab_mcp import fitting
+
+    p = _observed(session, "B", _N, [("", "sigma_B")])
+    named = p.observable_df.assign(
+        observableFormula="A", noiseFormula="sigma_B", noisePlaceholders=""
+    ).rename(index={"obs_B": "obs_A"})
+    p = p.replace(
+        observable_df=pd.concat([p.observable_df, named]),
+        measurement_df=pd.concat(
+            [p.measurement_df, p.measurement_df.assign(observableId="obs_A", noiseParameters="")]
+        ),
+    )
+    assert fitting._reconcile.classify_inner_parameters(p) == {}
+
+
+def test_a_sigma_is_still_solved_beside_a_scale_the_formula_names(fit_session):
+    """pyPESTO finds an inner parameter's measurements only through their overrides, so it raised
+    on `scale_B*B` and the whole fit went joint, the overridden sigma with it. The scale is an outer
+    parameter now, and the objective is the joint one at the solved sigma."""
+    import numpy as np
+
+    from petab_mcp import fitting
+
+    _observed(fit_session, "scale_B*B", _N, [("", "sigma_B")])
+    problem, inner = fitting.estimation_problem(fit_session, fit_session.engine)
+    assert inner == {"sigma_B": "sigma"}
+    assert [problem.x_names[i] for i in problem.x_free_indices] == ["k1", "k2", "scale_B"]
+    x = [*np.log10([0.4, 0.08]), 1.2]
+    solved = problem.objective(x, sensi_orders=(0,), return_dict=True)
+    (sigma,) = solved["inner_parameters"]
+    joint, _ = fitting.estimation_problem(fit_session, fit_session.engine, solve_inner=False)
+    at = dict(zip(["k1", "k2", "scale_B", "sigma_B"], [*x, sigma]))
+    x_joint = [at[joint.x_names[i]] for i in joint.x_free_indices]
+    assert solved["fval"] == pytest.approx(joint.objective(x_joint), rel=1e-6)
+
+
 def test_every_inner_value_must_come_back_from_the_fit():
     """Every inner parameter the server classified must come back from pyPESTO's result. A missing
     one was skipped silently, leaving its pre-fit value in the table beside a score taken at the
