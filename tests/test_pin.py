@@ -8,6 +8,7 @@ import math
 import pytest
 
 from petab_mcp import operations as O
+from petab_mcp.identifiability import identifiability
 
 # k1 and kx enter only as their product, so the data pin k1*kx and leave the split free.
 _SYMMETRIC = """model conversion_reaction
@@ -39,6 +40,12 @@ def test_a_pin_fixes_one_member_and_keeps_the_fit_until_the_model_changes(fit_se
     O.set_model(sess, _SYMMETRIC, justification="split rate")
     first = sess.fit(n_starts=2)
     product = float(_row(sess, "k1")["nominalValue"]) * float(_row(sess, "kx")["nominalValue"])
+
+    # the diagnosis says what the pin acts on: the split is undetermined, one against the other
+    diagnosis = identifiability(sess)
+    assert diagnosis["correlations"] == [{"a": "k1", "b": "kx", "r": -1.0}]
+    se = {p["id"]: p["se_scaled"] for p in diagnosis["parameters"]}
+    assert min(se["k1"], se["kx"]) > 1e3 > se["k2"]
 
     # an identifiable parameter is not pinned: the data set it
     with pytest.raises(O.OperationError, match="no flat direction"):

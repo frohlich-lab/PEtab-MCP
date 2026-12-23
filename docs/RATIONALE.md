@@ -77,10 +77,11 @@ happens under `session.lock` and is restored in a `finally`; the remaining hazar
 `get_fit_diagnosis` racing a simulate on another thread, which doubles that simulation's
 residuals.
 
-#245 The three eigenvalue floors this matrix feeds — `pinv` in `_identifiability_stats`,
-truncation in `effective_parameter_count`, the CLAMP in `merge_candidates` — are deliberately NOT
-unified: truncating in `merge_candidates` would price the one FREE merge as the report's most
-expensive. Unifying the FIM is not a licence to unify its inverses.
+#245 The CLAMP in `identifiability._clamped_inverse` (standard errors, correlations, merge prices,
+pins) and the truncation in `effective_parameter_count` are deliberately NOT unified. Truncating
+gives a direction the data never determined variance 0: it priced the one FREE merge as the report's
+most expensive, and as `pinv` it reported `k1` and `kx`, fitted only as `k1*kx`, as each known to
+1.6%. A trace over the determined subspace is what has to leave that direction out.
 
 #243 A `make_changes` result carries no flat `warnings` list — the payload diet cut it at the tool
 boundary (17% of payload bytes, duplicated on 62.8% of 915 payloads) while `bundle_result` went on

@@ -50,16 +50,23 @@ _MEMBER_WEIGHT = 0.15
 PIN_NLL_TOLERANCE = 1e-3
 
 
-def _inside_spectrum(H, at_bound):
-    """``(inside, eigenvalues, eigenvectors, largest)`` of ``H``'s block over the parameters inside
-    their bounds. A pinned one is held by its bound, not the data, so the flat axis through it is
-    no combination to remove: ``at_bound`` names it, and naming it as a direction sent agents hours
-    into remapping it, and the rank it dropped refused true models (issue #338)."""
+def _clamped_inverse(H):
+    """``(inverse, eigenvalues)`` of the symmetric ``H``, its eigenvalues CLAMPED at numpy's rank
+    tolerance, not truncated by a pseudo-inverse, because truncation inverts the limit on the case
+    that matters most. Where ``H`` is flat the data never determined that direction and its
+    variance diverges; a pinv sets ``1/lambda`` to 0 there instead of infinity, so a parameter
+    nothing determines reads as perfectly known, and the one free merge as the dearest in the
+    report. Clamping keeps the inverse continuous in ``H``, and it does not depend on the arbitrary
+    basis ``eigh`` returns for several flat directions.
+    """
     import numpy as np
 
-    inside = [i for i, pinned in enumerate(at_bound) if not pinned]
-    evals, evecs = np.linalg.eigh(H[np.ix_(inside, inside)])
-    return inside, evals, evecs, float(evals.max()) if evals.size else 0.0
+    evals, evecs = np.linalg.eigh(H)
+    eps, tiny = float(np.finfo(float).eps), float(np.finfo(float).tiny)
+    # Floored at `tiny` so a FIM with no curvature at all still inverts to "nothing is determined"
+    # instead of dividing by zero.
+    tol = max(len(evals) * eps * float(np.abs(evals).max(initial=0.0)), tiny)
+    return (evecs / np.maximum(evals, tol)) @ evecs.T, evals
 
 
 def _identifiability_stats(
@@ -113,25 +120,22 @@ def _identifiability_stats(
 
     if fim is not None and m >= 1:
         H = np.asarray(fim, dtype=float)
-        cov = np.linalg.pinv(H)
-        var = np.clip(np.diag(cov), 0.0, None)
-        se = np.sqrt(var)
+        cov, _ = _clamped_inverse(H)
+        se = np.sqrt(np.diag(cov))
         for i, pid in enumerate(names):
             per[pid]["se_scaled"] = round(float(se[i]), 4)
             sc = (params_meta[i].get("scale") or "").lower()
-            if np.isfinite(se[i]):
-                # a legible multiplicative uncertainty for log-scaled params
-                if sc in ("log10", "log"):
-                    base = 10.0 if sc == "log10" else math.e
-                    # base ** se overflows to inf for a practically-unidentifiable parameter
-                    # (huge-but-finite se) — keep the JSON NaN/Inf-free like the rest of the API.
+            # a legible multiplicative uncertainty for log-scaled params
+            if sc in ("log10", "log"):
+                base = 10.0 if sc == "log10" else math.e
+                # base ** se overflows to inf for an unidentifiable parameter (huge-but-finite
+                # se) — keep the JSON NaN/Inf-free like the rest of the API.
+                with np.errstate(over="ignore"):
                     fold = float(base ** se[i])
-                    if math.isfinite(fold):
-                        per[pid]["fold_uncertainty"] = round(fold, 3)
+                if math.isfinite(fold):
+                    per[pid]["fold_uncertainty"] = round(fold, 3)
         # marginal correlations from the covariance
-        dvar = np.sqrt(np.outer(var, var))
-        with np.errstate(divide="ignore", invalid="ignore"):
-            marg = np.where(dvar > 0, cov / dvar, 0.0)
+        marg = cov / np.outer(se, se)
         # partial correlations from the FIM (precision matrix) itself
         dh = np.sqrt(np.outer(np.abs(np.diag(H)), np.abs(np.diag(H))))
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -152,10 +156,12 @@ def _identifiability_stats(
         partials = partials[:top_n]
         # The rank, the conditioning and the flat directions (eigenvectors with near-zero
         # eigenvalue = non-identifiable combinations) are those of the parameters inside their
-        # bounds (see _inside_spectrum).
-        inside, evals, evecs, emax = _inside_spectrum(
-            H, [bool(p.get("at_bound")) for p in params_meta]
-        )
+        # bounds. A pinned one is held by its bound, not the data, so the flat axis through it is
+        # no combination to remove: `at_bound` names it, and naming it here sent agents hours into
+        # remapping it, and the rank it dropped refused true models (issue #338).
+        inside = [i for i, p in enumerate(params_meta) if not p.get("at_bound")]
+        evals, evecs = np.linalg.eigh(H[np.ix_(inside, inside)])
+        emax = float(evals.max()) if evals.size else 0.0
         for idx in range(len(evals)):
             ev = float(evals[idx])
             rel = ev / emax if emax > 0 else 0.0
@@ -486,7 +492,8 @@ def effective_parameter_count(problem, x_free, *, k: int | None = None) -> float
 
 def _multistart_spread(optimization, free_names: list[str]) -> dict[str, Any]:
     """Per-parameter spread across near-optimal multistarts (scaled space), from the FROZEN
-    optimization payload's per-start ``x``. Empty when x/x_names were not recorded."""
+    optimization payload's per-start ``x``. Empty when x/x_names were not recorded, or fewer than
+    two starts came within 1 nll of the best."""
     import numpy as np
 
     opt = optimization or {}
@@ -503,7 +510,6 @@ def _multistart_spread(optimization, free_names: list[str]) -> dict[str, Any]:
     if not fvals:
         return {}
     best = min(fvals)
-    # near-optimal band; fall back to the best few starts if the band is too tight
     band = [
         s
         for s in starts
@@ -512,11 +518,6 @@ def _multistart_spread(optimization, free_names: list[str]) -> dict[str, Any]:
         and math.isfinite(float(s["fval"]))
         and float(s["fval"]) <= best + 1.0
     ]
-    if len(band) < 3:
-        band = sorted(
-            [s for s in starts if s.get("x") is not None and s.get("fval") is not None],
-            key=lambda s: float(s["fval"]),
-        )[:5]
     out: dict[str, Any] = {}
     for n in free_names:
         j = col.get(n)
@@ -585,13 +586,9 @@ def merge_candidates(
 
     and the shared-value merge is ``c = e_i - e_j``.
 
-    ``inv(H)`` runs through the eigendecomposition with the eigenvalues CLAMPED at numpy's rank
-    tolerance, not truncated by a pseudo-inverse, because truncation inverts the limit on the case
-    that matters most. Where H is flat along ``c`` the data never determined that direction:
-    ``c @ inv(H) @ c`` diverges and the tie is FREE. A pinv sets ``1/lambda`` to 0 there instead of
-    infinity, which collapses the denominator to a rounding artifact and prices the one free merge
-    as the most expensive in the report. Clamping keeps the price continuous in H and in the pair's
-    overlap with the flat direction, so no threshold on an eigenvector component decides a verdict.
+    ``inv(H)`` is :func:`_clamped_inverse`: where H is flat along ``c``, ``c @ inv(H) @ c`` diverges
+    and the tie is FREE, and the price is continuous in the pair's overlap with the flat direction,
+    so no threshold on an eigenvector component decides a verdict.
 
     ``move_scaled`` is how far the furthest parameter has to travel, on the estimation scale, to
     reach that constrained optimum. Read it against the gap the tie closes: a near-free price bought
@@ -630,18 +627,11 @@ def merge_candidates(
         return None
     if any(t is not None and len(t) != k for t in (scales, at_bound)):
         return None  # module-public: a mis-sized table is None like every other unusable input
-    evals, evecs = np.linalg.eigh(H)  # the FIM is symmetric by construction
-    eps = float(np.finfo(float).eps)
-    emax = float(np.abs(evals).max(initial=0.0))
-    # numpy's own rank tolerance — the scale at which an eigenvalue stops being distinguishable from
-    # zero. Floored at `tiny` so a FIM with no curvature at all still inverts to "nothing is
-    # determined" instead of dividing by zero.
-    tol = max(k * eps * emax, float(np.finfo(float).tiny))
-    if evals.min(initial=0.0) < -math.sqrt(eps) * emax:
+    Hinv, evals = _clamped_inverse(H)  # the FIM is symmetric by construction
+    if evals.min() < -math.sqrt(np.finfo(float).eps) * np.abs(evals).max():
         # Curving DOWN by more than the sensitivity solve's own accuracy: the point is not a
         # minimum, so no pair has a constrained-optimum cost. Refuse rather than price it.
         return None
-    Hinv = (evecs / np.maximum(evals, tol)) @ evecs.T
     d = np.diag(Hinv)
     curv = d[:, None] + d[None, :] - 2.0 * Hinv  # c @ inv(H) @ c for every c = e_i - e_j at once
     gap = th[:, None] - th[None, :]  # c @ theta likewise
@@ -950,12 +940,14 @@ def pin_image(session, pid: str, value: float) -> dict[str, float] | str:
     """Where pinning ``pid`` at ``value`` moves the other members of its flat direction, as each
     one's new (linear) value, or why it cannot be pinned, as text for the refusal.
 
-    The fit's optimum moves along the FIM's flattest axis through ``pid`` (on the estimation scale,
-    over the parameters inside their bounds) until ``pid`` reaches ``value``, and on to a decade
-    beyond it. The fit must not change at either point. The second is what tells a symmetry from a
-    value frozen where the fit left it: at ``value`` equal to the fit the first point IS the
-    optimum, so only a direction the data truly leave free keeps the fit a decade on. Two objective
-    evaluations on the frozen problem; nothing is built or fitted.
+    The fit's optimum moves along ``pid``'s profile direction, ``inv(H)[:, pid] / inv(H)[pid, pid]``
+    (:func:`_clamped_inverse`, on the estimation scale, over the parameters inside their bounds):
+    where the others refit to as ``pid`` moves, which costs ``1 / (2 * inv(H)[pid, pid])`` nll for a
+    move of one, a decade on log10. Only where that is within :data:`PIN_NLL_TOLERANCE` is ``pid``
+    moved to ``value``, and on to a decade beyond it. The fit must not change at either point. The
+    second is what tells a symmetry from a value frozen where the fit left it: at ``value`` equal to
+    the fit the first point IS the optimum, so only a direction the data truly leave free keeps the
+    fit a decade on. Two objective evaluations on the frozen problem; nothing is built or fitted.
     """
     import numpy as np
 
@@ -980,28 +972,30 @@ def pin_image(session, pid: str, value: float) -> dict[str, float] | str:
         return (
             "this fit's FIM could not be computed (see the server log), so no direction is known."
         )
-    at_bound = [p["at_bound"] for p in meta]
-    inside, evals, evecs, emax = _inside_spectrum(np.asarray(H, dtype=float), at_bound)
+    inside = [j for j, p in enumerate(meta) if not p["at_bound"]]
+    inverse, _ = _clamped_inverse(H[np.ix_(inside, inside)])
     k = inside.index(i)
-    axes = [evecs[:, a] for a in range(len(evals)) if emax > 0 and evals[a] / emax < FLAT_REL]
-    vec = max(axes, key=lambda v: abs(v[k]), default=None)
-    if vec is None or abs(vec[k]) <= _MEMBER_WEIGHT:
+    cost = float(1.0 / (2.0 * inverse[k, k]))
+    if cost > PIN_NLL_TOLERANCE:
         return (
-            f"`{pid}` is in no flat direction of this fit: the data set it, so it stays estimated."
+            f"`{pid}` is in no flat direction of this fit: moving it by 1 on its {sc} scale costs "
+            f"{cost:.2g} nll with the others refitted, so the data set it and it stays estimated."
         )
+    profile = inverse[:, k] / inverse[k, k]
     lb, ub = np.asarray(record.lb, dtype=float), np.asarray(record.ub, dtype=float)
     x = np.asarray(record.x_free, dtype=float)
 
     def image(v: float):
         point = x.copy()
-        point[inside] += (float(scale(v, sc)) - x[i]) / vec[k] * vec
+        point[inside] += (float(scale(v, sc)) - x[i]) * profile
         return point
 
     target = image(value)
     if not lb[i] <= target[i] <= ub[i]:
         return f"`{pid}` can only be pinned inside its bounds."
     probe = image(value * 10 if scale(value * 10, sc) <= ub[i] else value / 10)
-    moved = [j for j in inside if j != i and abs(target[j] - x[j]) > 1e-9]
+    # The sensitivities a symmetry relates agree to 1e-8 or so: a smaller move is their noise.
+    moved = [j for j in inside if j != i and abs(target[j] - x[j]) > 1e-6]
     if outside := [names[j] for j in moved if not lb[j] <= target[j] <= ub[j]]:
         return (
             f"pinning `{pid}` at {value:g} moves {outside} past their bounds: widen them first, "

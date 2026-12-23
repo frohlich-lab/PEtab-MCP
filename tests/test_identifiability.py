@@ -11,7 +11,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from petab_mcp.identifiability import _identifiability_stats, identifiability
+from petab_mcp.identifiability import (
+    _identifiability_stats,
+    _multistart_spread,
+    identifiability,
+    pin_image,
+)
 
 
 def _meta(*ids, scale="log10", est_scaled=1.0, at_bound=False):
@@ -97,9 +102,9 @@ def test_collinear_pair_flagged_via_singular_fim():
     assert out["n_estimated"] == 3
     assert out["fim"]["rank"] == 2 and out["fim"]["rank_deficient"] is True
 
-    # marginal correlation a-b ~ +1
+    # the data fix a+b, so what one gains the other loses: marginal correlation a-b ~ -1
     ab = [c for c in out["correlations"] if {c["a"], c["b"]} == {"a", "b"}]
-    assert ab and ab[0]["r"] == pytest.approx(1.0, abs=1e-6)
+    assert ab and ab[0]["r"] == pytest.approx(-1.0, abs=1e-6)
     # partial correlation a-b ~ -1 (from the precision/FIM directly)
     pab = [p for p in out["partial_correlations"] if {p["a"], p["b"]} == {"a", "b"}]
     assert pab and pab[0]["pr"] == pytest.approx(-1.0, abs=1e-6)
@@ -115,6 +120,79 @@ def test_collinear_pair_flagged_via_singular_fim():
     # collinearity reason names the partner
     reasons_a = next(c["reasons"] for c in out["candidates"] if c["id"] == "a")
     assert any("collinear_with:b" in r for r in reasons_a)
+
+
+@pytest.mark.parametrize("noise", [0.0, 1e-7])
+def test_a_parameter_the_data_cannot_determine_has_no_small_standard_error(noise):
+    """REGRESSION: a pseudo-inverse gives a flat direction variance 0, so with only k1*kx
+    identifiable each was reported known to 1.6%, correlated +1, and a relative noise of 1e-7 in
+    the sensitivities flipped that to undetermined and -1."""
+    rows = np.array([[3.0, 3.0, 2.0], [5.0, 5.0 * (1 + noise), -4.0], [7.0, 7.0, 2.0]])
+    out = _identifiability_stats(_meta("k1", "kx", "k2"), rows.T @ rows, {})
+    p = {x["id"]: x for x in out["parameters"]}
+    assert min(p["k1"]["se_scaled"], p["kx"]["se_scaled"]) > 1e4
+    assert p["k1"]["fold_uncertainty"] is None or p["k1"]["fold_uncertainty"] > 1e100
+    assert 0.2 < p["k2"]["se_scaled"] < 0.3  # 24**-0.5, and what the noise adds
+    assert out["correlations"] == [{"a": "k1", "b": "kx", "r": -1.0}]
+
+
+class _QuadraticObjective:
+    """``|rows @ (x - x0)|² / 2``: a fit whose nll is exactly the quadratic its Hessian says."""
+
+    def __init__(self, rows, x0):
+        self.rows, self.x0 = np.asarray(rows, float), np.asarray(x0, float)
+
+    def __call__(self, x, sensi_orders=(0,), return_dict=False):
+        fval = float(((self.rows @ (np.asarray(x) - self.x0)) ** 2).sum() / 2)
+        return {"fval": fval, "hess": self.rows.T @ self.rows} if return_dict else fval
+
+
+def _fit_quadratic(session, names, rows):
+    n = len(names)
+    session.fit_record = _record(
+        session,
+        names=names,
+        x=(0.0,) * n,
+        scales=("log10",) * n,
+        lb=(-4.0,) * n,
+        ub=(4.0,) * n,
+        objective=_QuadraticObjective(rows, np.zeros(n)),
+    )
+
+
+def test_a_pin_moves_only_the_members_of_its_own_symmetry(session):
+    """REGRESSION: with a*b and c*d fixed and both in every readout, the two flat eigenvectors are
+    an arbitrary basis of the plane they span, and pinning `a` along one of them moved c and d.
+    The 1e-8 is a real fit's: the sensitivities of a and b agree only that far."""
+    rows = np.array([[20.0, 20.0, 10.0, 10.0], [10.0, 10.0, 30.0, 30.0], [5.0, 5.0, 0.0, 0.0]])
+    rows[0, 0] *= 1 + 1e-8
+    _fit_quadratic(session, ("a", "b", "c", "d"), rows)
+    assert pin_image(session, "a", 10.0) == {"b": pytest.approx(0.1, rel=1e-5)}
+    assert pin_image(session, "c", 10.0) == {"d": pytest.approx(0.1, rel=1e-5)}
+
+
+def test_a_pin_follows_a_symmetry_many_parameters_share(session):
+    """REGRESSION: a unit eigenvector shared by 60 parameters has components of 0.13, below the
+    weight that made a member, so none of them could be pinned."""
+    names = tuple(f"p{i}" for i in range(60))
+    _fit_quadratic(session, names, 10 * (np.eye(60) - np.ones((60, 60)) / 60))
+    assert pin_image(session, "p0", 10.0) == {n: pytest.approx(10.0) for n in names[1:]}
+
+
+def test_a_parameter_the_data_set_is_not_pinned(session):
+    """One flat relative to the FIM's largest eigenvalue is still set where a decade costs nll."""
+    _fit_quadratic(session, ("a", "b"), np.diag([1000.0, 1.0]))
+    assert "no flat direction" in pin_image(session, "b", 1.0)
+
+
+def test_the_multistart_spread_reads_near_optimal_starts_only():
+    """REGRESSION: with fewer than three starts within 1 nll of the best, the best five were read
+    instead, however bad, so one good start among failed ones made every parameter unstable."""
+    starts = [{"fval": f, "x": [x]} for f, x in ((0.0, 1.0), (50.0, -3.0), (90.0, 2.0))]
+    assert _multistart_spread({"x_names": ["a"], "starts": starts}, ["a"]) == {}
+    starts.append({"fval": 0.5, "x": [1.2]})
+    spread = _multistart_spread({"x_names": ["a"], "starts": starts}, ["a"])
+    assert spread["a"]["n"] == 2 and spread["a"]["min"] == 1.0 and spread["a"]["max"] == 1.2
 
 
 def test_a_flat_direction_names_no_parameter_pinned_at_a_bound():
