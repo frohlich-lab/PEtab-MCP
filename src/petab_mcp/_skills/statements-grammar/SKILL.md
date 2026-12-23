@@ -63,16 +63,16 @@ table never sets.
 
 ## A regulator is a row of its own, joined to the row it drives
 
-    statements=["c: C inhibits S", "r1: E phosphorylates S at T20"], bindings={"c+r1": "mm"}
+    statements=["c: C inhibits E", "r1: E phosphorylates S at T20"], bindings={"c+r1": "mm"}
 
 One binding over rows that link up folds them into one rate law of the row joined last. An
-activation or inhibition is an input, read by its role; a rate moving with it the way no path of the
-rows does is refused, as is a row, no step, that nothing read drives. On what the last row takes (S)
-the enzyme stays; on the enzyme, it folds away, so read it (`enz`): RAF -> MEK -> ERK is ERK's step,
-RAF read. Rows feeding the last row's reaction are its steps: `A -> B` and `B -> C` fold to `A ->
-C`, two phosphorylations of one molecule to one; nothing else may need a form folded away. A role
-both fill alike is bare (`enz`), else by position (`subj_0`). A joint binding takes a `rate`; a
-`scheme` writes one row.
+activation or inhibition is an input, read by its role; a rate moving with it the way no path of
+the rows does is refused, as is a row, no step, that nothing read drives. An enzyme acts in the
+form rows turn it to: RAF -> MEK -> ERK is ERK's step, RAF read (`enz_0`). What a row takes is as
+written: `F activates C` drives `C{activity:on} -> B`, not `C -> B`. Rows feeding the last row's
+reaction are its steps: `A -> B` and `B -> C` fold to `A -> C`; nothing else may need a folded
+form. A role both fill alike is bare (`enz`), else by position (`subj_0`). A joint binding takes a
+`rate`; a `scheme` writes one row.
 
 ## The mechanism library
 

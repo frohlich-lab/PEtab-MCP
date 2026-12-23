@@ -389,21 +389,23 @@ def _alone(stmt: Statement, policy: str, prefix: str) -> dict[str, str]:
 
 def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
     """``over`` read as a chain, in whatever order its rows but the last come. A row's subject
-    (INDRA's active position: an enzyme, a controller), and what the last row takes, read a
-    molecule in the states the other rows but the last turn it to (MEK of RAF -> MEK -> ERK
-    phosphorylated; T185's phosphorylation under Y187's); any row a control row's object in the
-    activity it turns, as INDRA's ``MechLinker`` requires active forms. Not from a row it drives
-    (:func:`mechanisms._links`) but the last, unless that row is farther from the last
-    (:func:`mechanisms._far`: a loop feeds the way to the last row), nor a form another row
-    degrades or binds to a partner the reader is free of; rows turning one state both ways give its modified or active form, two activities
-    none. A row writing a molecule in a state it
-    does not start in reads what the rows making it so make, as far as they agree (FOXO in the
-    nucleus as ``FOXO{-pT24}`` moved it there), a row making it so turning it there or making it
-    new, not carrying it (a move of ``M{pS1}``). Never a state the row writes or turns itself, a
-    molecule it makes new (``X increases M``), nor a row turning the molecule itself but the last.
+    (INDRA's active position: an enzyme, a controller) reads a molecule in the states the other
+    rows but the last turn it to (MEK of RAF -> MEK -> ERK phosphorylated), as INDRA's
+    ``MechLinker`` requires active forms; what a row takes is as it writes it (``F inhibits C``
+    does nothing to ``C -> B``). Not from a row it drives (:func:`mechanisms._links`) but the last,
+    unless that row is no nearer the last (:func:`mechanisms._far`: a loop feeds the way to the
+    last row), nor a form another row degrades or binds to a partner the reader is free of; rows
+    turning one state both ways give its modified or active form, two activities none. A row
+    writing a molecule in a state it does not start in, or bound, reads what the rows making it so
+    make, as far as they agree (FOXO in the nucleus as ``FOXO{-pT24}`` moved it there, RAF bound as
+    ``RAS binds RAF{-pS259}`` took it), a row making it so turning it there or making it new, not
+    carrying it (a move of ``M{pS1}``). Never a state the row writes or turns itself, nor a
+    molecule it makes new (``X increases M``).
     A molecule made new that control rows only turn off is made active (``XIAP inhibits CASP3``)."""
     from .constraints import _subject
-    from .mechanisms import _CONTROL, _facets, _far, _links, _roles, _turns
+    from .mechanisms import (
+        _CONTROL, _bound_both, _facets, _far, _links, _roles, _states, _turns,
+    )
     from .statements import taken_and_made
 
     end, back = len(over) - 1, _roles(over)[0]
@@ -411,9 +413,10 @@ def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
              for i in range(end) for j in range(end + 1) if i != j}
     far = _far(links, end)
     turns = [_turns(s) for s in over]
-    made = [[(m.name, _facets(m)) for m, e in given if e > 0 and (
-        m.name in turns[i] or all(t.name != m.name for t in taken))]
-        for i, (taken, given) in enumerate(map(taken_and_made, over))]
+    made = [[(m.name, _states(m)) for m, e in given if e > 0 and (
+        m.name in turns[i] or any(b.is_bound for b in m.bound_conditions)
+        or all(t.name != m.name for t in taken))]
+        for i, (taken, given) in enumerate(map(_bound_both, over))]
     drained = {(t.name, key, value) for s in over if not any(
         e > 0 for _, e in taken_and_made(s)[1]) for t in taken_and_made(s)[0]
         for key, value in _facets(t).items()}
@@ -432,13 +435,16 @@ def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
                     k, True) not in given]
                 continue
             others = [i for i in range(end) if i != j and (
-                j == end or not links[(j, i)] or far[i] > far[j])]
+                j == end or not links[(j, i)] or far[i] >= far[j])]
             values: dict[tuple, object] = {}
-            for key, value in stated.items():
+            for key, value in (_states(agent) if agent is subject else stated).items():
+                if key[0] == "bond" and not value:
+                    continue
                 if forms := [f for i in others for n, f in made[i] if n == name
-                             and f.get(key) == value and (n not in turns[i] or turns[i][n].get(
-                                 key) == value)]:
-                    values |= {k: v for k, v in forms[0].items() if all(f.get(k) == v for f in forms)}
+                             and f.get(key) == value and (n not in turns[i] or key[0] == "bond"
+                                                          or turns[i][n].get(key) == value)]:
+                    values |= {k: v for k, v in forms[0].items()
+                               if k[0] != "bond" and all(f.get(k) == v for f in forms)}
             fed = set(values)
             # Bound away from a partner it is asked free of, as degraded (YAP1{pS127} held by
             # 14-3-3 is not the YAP1{~YWHAB} moving), itself or by the row that makes it so
@@ -453,7 +459,7 @@ def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
                            for key, value in _facets(t).items()}
             for i in others:
                 control = isinstance(over[i], _CONTROL)
-                if not (control or j == end or agent is subject):
+                if agent is not subject:
                     continue
                 for key, value in turns[i].get(name, {}).items():
                     value = True if control else value
@@ -468,22 +474,21 @@ def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
                        if value is not None and key not in own and key not in stated]
     for agent, key, value in writes:
         _write(agent, key, value)
-    for row in over:
-        _written_out(row)
-    return over
+    return tuple(map(_written_out, over))
 
 
-def _written_out(row: Statement) -> None:
-    """Write out on each side of a conversion what only the other writes of a molecule: a state it
-    takes it in stays, one it makes it in it takes in the other value, a bond it makes it takes
-    unmade; the partner in that bond alike (as :func:`_complete` completes its rule)."""
+def _written_out(row: Statement) -> Statement:
+    """``row``, written out on each side of a conversion what only the other writes of a molecule:
+    a state it takes it in stays, one it makes it in it takes in the other value, a bond it makes
+    it takes unmade; the partner in that bond alike (as :func:`_complete` completes its rule)."""
     from .mechanisms import _facets
 
     if not isinstance(row, Conversion):
-        return
+        return row
     left = list(row.obj_from)
-    partners = [b.agent for m in row.obj_to for b in m.bound_conditions if b.is_bound]
-    for m in [*row.obj_to, *partners]:
+    partners = [(b.agent, [m]) for m in row.obj_to for b in m.bound_conditions if b.is_bound]
+    for m, to in [*((m, [b.agent for b in m.bound_conditions if b.is_bound])
+                    for m in row.obj_to), *partners]:
         if (t := next((t for t in left if t.name == m.name), None)) is None:
             continue
         left.remove(t)
@@ -495,8 +500,8 @@ def _written_out(row: Statement) -> None:
                 _write(t, key, not now[key])
         held = {b.agent.name for b in t.bound_conditions}
         t.bound_conditions += [
-            BoundCondition(Agent(b.agent.name), False) for b in m.bound_conditions
-            if b.is_bound and b.agent.name not in held]
+            BoundCondition(Agent(o.name), False) for o in to if o.name not in held]
+    return row
 
 
 def _write(agent, key: tuple, value) -> None:

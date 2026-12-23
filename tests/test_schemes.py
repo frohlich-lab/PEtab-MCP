@@ -572,6 +572,7 @@ def test_a_chain_keeps_what_its_end_changes_and_reads_each_driver_once(
 
 
 _A, _B, _C, _PP = Agent("A"), Agent("B"), Agent("C"), Agent("PP")
+_A_ON = Agent("A", activity=ActivityCondition("activity", True))
 _U, _P = "'u'", "'p'"
 
 
@@ -599,9 +600,9 @@ _U, _P = "'u'", "'p'"
          f"PP() + ERK(Y187={_P}, T185={_U}) >> PP() + ERK(Y187={_U}, T185={_P})",
          {"activated_by": ["MEK"]}),
         # A control row composes nothing: D0 inhibiting A is an input of A's conversion.
-        ((Inhibition(Agent("D0"), _A), Conversion(None, [_A], [_B])), "k/(1 + subj_0/K)",
+        ((Inhibition(Agent("D0"), _A), Conversion(None, [_A_ON], [_B])), "k/(1 + subj_0/K)",
          "A() >> B()", {"inhibited_by": ["D0"]}),
-        ((Activation(Agent("X"), _A), Conversion(None, [_A], [_B])), "k*subj_0", "A() >> B()",
+        ((Activation(Agent("X"), _A), Conversion(None, [_A_ON], [_B])), "k*subj_0", "A() >> B()",
          {"activated_by": ["X"]}),
         # A phosphatase leaving the form an enzyme autophosphorylates is a step of it, and speeds
         # it, though that form also drives it.
@@ -717,7 +718,7 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
         (None, (_RAF_MEK, Phosphorylation(_MEK, _RAF, "S", "338")), {"rate": "kcat"},
          r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
         # What the reaction makes acts on it only with the product present, which J holds absent.
-        (None, (Inhibition(_B, _A), Conversion(None, [_A], [_B])), {"rate": "kcat"},
+        (None, (Inhibition(_B, _A), Conversion(None, [_A_ON], [_B])), {"rate": "kcat"},
          r"B, which row 'r2' makes, drives its reaction through row 'r1'.*Product "
          r"inhibition needs no row"),
         # Two rows making what the last steps take, of two molecules: two reactions.

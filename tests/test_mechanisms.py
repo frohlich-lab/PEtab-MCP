@@ -667,13 +667,15 @@ _DIVISIVE = {
     "parameters": ["k", "Ki"],
 }
 _DRUG = Inhibition(Agent("drug"), Agent("naive"))
+_ACTIVE_ONE = PopulationTransition(
+    Agent("naive", activity=ActivityCondition("activity", True)), Agent("effector"))
 
 
 def test_a_written_rate_reads_an_input_joined_to_its_row():
     """A drug that slows a transition without taking part in it is a row of its own, joined: the
     rate reads it by its role, the regulator of the transition the chain implies."""
     model, (_, end) = M.assemble(
-        [(_DRUG, "inhibited", "d", None, "d+r1"), (_TRANSITION, "inhibited", "r1", None, "d+r1")],
+        [(_DRUG, "inhibited", "d", None, "d+r1"), (_ACTIVE_ONE, "inhibited", "r1", None, "d+r1")],
         library=_library_with(_DIVISIVE),
     )
     assert [a["name"] for a in end.implied["inhibited_by"]] == ["drug"]
@@ -696,7 +698,7 @@ def test_several_inputs_are_read_by_position():
     model, _ = M.assemble(
         [(_DRUG, "inhibited", "d", None, "d+o+r1"),
          (Inhibition(Agent("other"), Agent("naive")), "inhibited", "o", None, "d+o+r1"),
-         (_TRANSITION, "inhibited", "r1", None, "d+o+r1")], library=library)
+         (_ACTIVE_ONE, "inhibited", "r1", None, "d+o+r1")], library=library)
     assert {"d_o_r1_inhibited_by_0", "d_o_r1_inhibited_by_1"} <= set(model.observables.keys())
 
 

@@ -56,9 +56,10 @@ Principles to hold onto when extending this package.
   downstream); a complex is used up whole, at any depth, a partner its row names let go (`A binds
   B`, `A{!B} -> X + B` compose into `A -> X`). A step turns with the reaction, so drives it up.
   Every other row drives that reaction, an input, unless it makes it a second way (below): a row
-  that changes an activity (an activation, an inhibition, a GEF, a GAP), its state left off, whether
-  it acts on the reaction's enzyme or on what the reaction takes (activated as its activators write
-  it: `X activates K{pS5}` leaves `K{pS5}`); a way back, the rows of a loop changing nothing off the
+  that changes an activity (an activation, an inhibition, a GEF, a GAP), its state left off, of the
+  reaction's enzyme, or of what the reaction takes where its row writes it (`C{activity:on} -> B`;
+  `F inhibits C` changes nothing for `C -> B`), activated as its activators write it: `X activates
+  K{pS5}` leaves `K{pS5}`; a way back, the rows of a loop changing nothing off the
   ways through turning back those on them (a phosphatase beside its kinase, in one row or two; `C ->
   A` beside `A -> B`, `B -> C` before `C -> P`; both, cycling what the last row takes, before
   `S{-pS1} is degraded`; off the reaction's way, a row undoing another as both are written, whose
@@ -78,16 +79,19 @@ Principles to hold onto when extending this package.
   through making what one with fewer of its rows makes (K's phosphorylation of S, undone before
   J's). "RAF phosphorylates MEK" and "MEK phosphorylates ERK" coarse-grain into ERK's
   phosphorylation, MEK folded away, read in the rate or not at all, RAF read; "A becomes B" and "B
-  becomes C" into A becoming C; two phosphorylations of one molecule into one step; ALDO's `F16BP ->
+  becomes C" into A becoming C; two phosphorylations of one molecule, the second row's `S{pS1}`,
+  into one step; ALDO's `F16BP ->
   DHAP + G3P` and TPI's `DHAP -> G3P` before GAPDH's `G3P + NAD -> BPG + NADH` into `F16BP + 2 NAD
   -> 2 BPG + 2 NADH`; `EGF binds EGFR` before `EGFR{!EGF} autophosphorylates` into `EGF + EGFR ->
-  EGFR{!EGF, pY1068}`. A form a chain folds away is formed nowhere, so nothing else in the model may
-  make or need it, nor a seed bind the members of a folded binding, from any side or in part; a
-  control row folds no form away, but the enzyme it acts on leaves the rule, and read nowhere its
-  amount is no longer followed, so no other rule may make, take away or read it as a species
-  (another binding's folded rows are its own), nor a seed start it at what the conditions set or in
-  no form its rows take, nor anything change the states the last row writes on it, which must then
-  be the ones it starts in (its activity, turned by a control row, may still be modelled elsewhere).
+  EGFR{!EGF, pY1068}`. What control rows of the binding only turn off starts on (C of `F inhibits
+  C` before `C{activity:on} -> B`). A form a chain folds away is formed nowhere, so nothing else in
+  the model may make or need it, nor a seed bind the members of a folded binding, from any side or
+  in part; a control row folds no form away, but the enzyme it acts on leaves the rule, and read
+  nowhere its amount is no longer followed, so no other rule may make, take away or read it as a
+  species (another binding's folded rows are its own), nor a seed start it at what the conditions
+  set or in no form its rows take, nor anything change the states the last row writes on it, which
+  must then be the ones it starts in (its activity, turned by a control row, may still be modelled
+  elsewhere).
   Every row before the last is a step of the reaction, or lies on a path of influence from something
   the rate reads (by its role) to the last row, else nothing in the binding would change without it:
   RAF -> MEK -> ERK reads RAF, a phosphatase beside its kinase is read beside it, `X activates E`
@@ -112,11 +116,12 @@ Principles to hold onto when extending this package.
   it), read off the rows' own rules with no network expanded
   ([`overlap`](../src/petab_mcp/overlap.py)): each row is built alone by mass action, in whatever
   order the rows are written: a row's subject (INDRA's active position, an enzyme or a controller)
-  and what the last row takes read a molecule as the other rows but the last turn it, and a control
-  row's object is read in the activity it turns (as the rows turning it there or making it new
-  agree, where a row takes their product; a site turned both ways, modified; not from a row it
-  drives unless that row is farther from the last, nor a form another row degrades or binds away
-  from a partner the reader is free of, as 14-3-3 holds YAP1{pS127}). A row changing what the last
+  reads a molecule as the other rows but the last turn it, one bound in the form its binding row
+  took it (RAF{!RAS} of `RAS binds RAF{-pS259}`; a site turned both ways, modified; not from a row
+  it drives unless that row is farther from the last, nor a form another row degrades or binds away
+  from a partner the reader is free of, as 14-3-3 holds YAP1{pS127}); what a row takes is taken as
+  written, any state it leaves out in any value (`RAF phosphorylates MEK at S218` drives `MEK{pS218}
+  -> X`, not `MEK -> X`). A row changing what the last
   row changes drives it by direct effect: up turning a site the same way, making new all it makes
   new, or, neither making anything new nor another molecule, taking away what it takes away (a
   second source: `J phosphorylates S at S1` beside `K phosphorylates S at S1`, `X inhibits EGFR`

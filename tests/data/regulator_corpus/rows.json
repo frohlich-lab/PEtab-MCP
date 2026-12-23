@@ -4,7 +4,7 @@
   "source": "review of #127/#128 (2026-10-24), prover/c1.py",
   "rows": [
    "x0: D0 inhibits A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+conv": "p"
@@ -27,7 +27,7 @@
   "source": "review of #127/#128 (2026-10-24), prover/c1.py",
   "rows": [
    "x0: D0 inhibits A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+conv": "p"
@@ -50,7 +50,7 @@
   "source": "review of #127/#128 (2026-10-24), prover/c1.py",
   "rows": [
    "x0: D0 inhibits A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+conv": "p"
@@ -73,7 +73,7 @@
   "source": "review of #127/#128 (2026-10-24), prover/c1.py",
   "rows": [
    "x0: D0 inhibits A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+conv": "p"
@@ -96,7 +96,7 @@
   "source": "review of #127/#128 (2026-10-24), prover/c1.py",
   "rows": [
    "x0: E0 activates A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+conv": "p"
@@ -119,7 +119,7 @@
   "source": "review of #127/#128 (2026-10-24), prover/c1.py",
   "rows": [
    "x0: E0 activates A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+conv": "p"
@@ -143,7 +143,7 @@
   "rows": [
    "x0: D0 inhibits A",
    "x1: E0 activates A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+x1+conv": "p"
@@ -165,7 +165,7 @@
   "source": "review of #127/#128 (2026-10-24), prover/c1.py",
   "rows": [
    "x0: E0 activates A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+conv": "p"
@@ -188,7 +188,7 @@
   "source": "review of #127/#128 (2026-10-24), prover/c4.py",
   "rows": [
    "x0: E0 activates A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+conv": "p"
@@ -211,7 +211,7 @@
   "source": "review of #127/#128 (2026-10-24), prover/c5.py",
   "rows": [
    "x0: E0 activates A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+conv": "p"
@@ -234,7 +234,7 @@
   "source": "review of #127/#128 (2026-10-24), prover/alias2.py: two names for one agent cancel",
   "rows": [
    "x0: drug inhibits naive",
-   "r2: naive becomes effector"
+   "r2: naive{activity:on} becomes effector"
   ],
   "bindings": {
    "x0+r2": "zero"
@@ -256,9 +256,9 @@
   "source": "review of #127/#128 (2026-10-24), prover/a_crossbind_e2e.py: a binding reads another row's rate",
   "rows": [
    "x0: C inhibits A",
-   "inh: A becomes B",
+   "inh: A{activity:on} becomes B",
    "x1: C activates B",
-   "act: B becomes A"
+   "act: B{activity:on} becomes A"
   ],
   "bindings": {
    "x0+inh": "inh k=x1_act_rate",
@@ -291,7 +291,7 @@
   "source": "review of #127/#128 (2026-10-24), rewrite/t2_bind.py: a binding flips or removes the sign",
   "rows": [
    "x0: C activates A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+conv": "lin a=0"
@@ -326,7 +326,7 @@
   "rows": [
    "x0: X inhibits B",
    "x1: Y inhibits B",
-   "r1: A phosphorylates B at S10"
+   "r1: A phosphorylates B{activity:on} at S10"
   ],
   "bindings": {
    "x0+x1+r1": "w1"
@@ -396,7 +396,7 @@
   "rows": [
    "k: K phosphorylates A at S10",
    "x0: U activates A",
-   "c: A -> B"
+   "c: A{activity:on} -> B"
   ],
   "bindings": {
    "k": "indra_default",
@@ -420,7 +420,7 @@
   "rows": [
    "k: K phosphorylates A at S10",
    "x0: U inhibits A",
-   "d: A is degraded"
+   "d: A{activity:on} is degraded"
   ],
   "bindings": {
    "k": "indra_default",
@@ -445,7 +445,7 @@
    "k: K phosphorylates A at S10",
    "k2: K phosphorylates A at Y20",
    "x0: U inhibits A",
-   "d: P dephosphorylates A at S10"
+   "d: P dephosphorylates A{activity:on} at S10"
   ],
   "bindings": {
    "k": "indra_default",
@@ -469,7 +469,7 @@
   "source": "second review of #127/#128 at 8b3ac1e (2026-10-24), e2e_time: an onset rate, time from 0",
   "rows": [
    "x0: C activates A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+conv": "written"
@@ -496,7 +496,7 @@
   "source": "second review of #127/#128 at 8b3ac1e (2026-10-24), e2e_time: an onset rate, an experiment from -5",
   "rows": [
    "x0: C activates A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+conv": "written"
@@ -545,7 +545,7 @@
   "source": "second review of #127/#128 at 8b3ac1e (2026-10-24), kept as handled correctly (t_types)",
   "rows": [
    "x0: X activates EGFR",
-   "a: EGFR autophosphorylates at Y1068"
+   "a: EGFR{activity:on} autophosphorylates at Y1068"
   ],
   "bindings": {
    "x0+a": "w"
@@ -589,7 +589,7 @@
   "source": "second review of #127/#128 at 8b3ac1e (2026-10-24), kept as handled correctly (t_types)",
   "rows": [
    "x0: X inhibits A",
-   "m: A moves from cytoplasm to nucleus"
+   "m: A{activity:on} moves from cytoplasm to nucleus"
   ],
   "bindings": {
    "x0+m": "w"
@@ -611,7 +611,7 @@
   "source": "second review of #127/#128 at 8b3ac1e (2026-10-24), b1_fraction: a = x - y, x in [2, 10], y in [0, 1]",
   "rows": [
    "x0: C activates A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+conv": "written a=\"x - y\""
@@ -662,7 +662,7 @@
   "source": "second review of #127/#128 at 8b3ac1e (2026-10-24), kept: a fixed negative nominal",
   "rows": [
    "x0: C activates A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+conv": "written"
@@ -705,9 +705,9 @@
   "source": "second review of #127/#128 at 8b3ac1e (2026-10-24), kept: a parameter two rows share",
   "rows": [
    "x0: C activates A",
-   "conv: A becomes B",
+   "conv: A{activity:on} becomes B",
    "x1: C activates B",
-   "conv2: B becomes A"
+   "conv2: B{activity:on} becomes A"
   ],
   "bindings": {
    "x0+conv": "written a=\"a_shared\"",
@@ -759,7 +759,7 @@
   "source": "PEtab-MCP#145 (2026-10-25), near miss: k*(1 - 2*exp(-X/K)) is negative below X = K*log(2)",
   "rows": [
    "x0: D activates ERK",
-   "p: MEK phosphorylates ERK at T202"
+   "p: MEK phosphorylates ERK{activity:on} at T202"
   ],
   "bindings": {
    "x0+p": "written"
@@ -782,7 +782,7 @@
   "source": "PEtab-MCP#145 (2026-10-25), near miss: k*(1 - exp(a*C)) is negative where a is above 0",
   "rows": [
    "x0: C activates A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+conv": "written"
@@ -825,7 +825,7 @@
   "source": "PEtab-MCP#138 (2026-10-24), t_gate: the binding's gate, ko set to 0 and 1 by the conditions",
   "rows": [
    "x0: C activates A",
-   "conv: A becomes B"
+   "conv: A{activity:on} becomes B"
   ],
   "bindings": {
    "x0+conv": "written g=\"piecewise(0, ko > 0, 1)\""

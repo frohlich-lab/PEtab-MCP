@@ -1527,7 +1527,7 @@ def _coarse_grained(
     (:func:`_refuse_placed_apart`), a row no path leads from, rows that are not one reaction
     (:func:`_one_reaction`), and a ``reaction`` they do not admit."""
     from .constraints import _subject
-    from .influence import given_back, reached, signs as signs_of
+    from .influence import _written_out, given_back, reached, signs as signs_of
     from .statements import taken_and_made
 
     end = len(over) - 1
@@ -1580,6 +1580,8 @@ def _coarse_grained(
                 or "Join the row the chain ends in last") + ", or bind them apart")
     out = _read(over, back)
     composed = composed if steps else None
+    if not steps:
+        out = (*out[:end], _written_out(deepcopy(out[end])))
     forms = _folded_forms(over, out, rows, driving, steps, aside, composed, kept)
 
     folded = {_n(x.name) for s in over[:-1] for x in _changes(s)}
@@ -1615,10 +1617,23 @@ def _coarse_grained(
 
 def _form_missed(over: tuple[Statement, ...], rows: list[str], i: int) -> str:
     """The form to write where a conversion, row ``i`` of a chain ``over``, makes what another row
-    takes in another (ASP made where it starts, taken from the mitochondria), or takes unwritten
-    what it turns it to (`S -> S{@nucleus}` where S starts there); else empty."""
+    takes in another (ASP made where it starts, taken from the mitochondria), turns what another
+    takes in any state (C of `F inhibits C`, `C -> B`), or takes unwritten what it turns it to (`S
+    -> S{@nucleus}` where S starts there); else empty."""
+    from .influence import _write
     from .statements import taken_and_made
 
+    for j, s in enumerate(over):
+        for t in taken_and_made(s)[0]:
+            turned = {k: isinstance(over[i], _CONTROL) or v
+                      for k, v in _turns(over[i]).get(t.name, {}).items()}
+            if j != i and turned and not turned.keys() & (
+                    _states(t).keys() | _turns(s).get(t.name, {}).keys()):
+                asks = deepcopy(t)
+                for k, v in turned.items():
+                    _write(asks, k, v)
+                return (f"Row {rows[j]!r} takes `{_agent_said(t)}` whichever state row {rows[i]!r} "
+                        f"leaves it in: write the one it takes (`{_agent_said(asks)}`)")
     made = [(m, _states(m)) for m, e in taken_and_made(over[i])[1]
             if e > 0 and isinstance(over[i], Conversion)]
     for j, s in enumerate(over):
@@ -1929,7 +1944,8 @@ def _unstarted(over: tuple[Statement, ...], met, model: pysb.Model, steps: set[i
     it, and whether those are only folded beside it: what drives the last row's reaction beside
     its ``steps`` (a kinase folded into its phosphatase's rate) forms nothing for it. A control
     row takes its object in the state it turns it from (an inhibition, RAF active), wanted where
-    it does not start so and only a row beside it forms that."""
+    it does not start so and only a row beside it forms that; what control rows only turn off
+    starts on (A{activity:on} beside `C inhibits A`)."""
     end, forming = len(over) - 1, [_forming(s) for s in over]
     back = _roles(over)[0]
     beside = {i for i in set(range(end)) - steps if (
@@ -1948,9 +1964,12 @@ def _unstarted(over: tuple[Statement, ...], met, model: pysb.Model, steps: set[i
     def formers(key: tuple, j: int) -> set[int]:
         return {h for h in range(len(over)) if h != j and key in forming[h]}
 
+    offs = {(n, k) for s in over if isinstance(s, _CONTROL) for n, k, v in [_turn(s)] if not v}
+
     def fed(j: int, x: Agent, key: tuple, fires: set[int]) -> bool:
         return bool((formers(key, j) - (beside if j == end else set())) & fires) or met(
-            _in_state(x, key))
+            _in_state(x, key)) or key[2] is True and key[:2] in offs and not any(
+                key in f for f in forming)
 
     fires: set[int] = set()
     while grew := {j for j in set(range(len(over))) - fires
@@ -2062,7 +2081,8 @@ def _bound_both(stmt: Statement) -> tuple[list[Agent], list[tuple[Agent, int]]]:
     writes among its products is let go (B of `A{!B} -> X + B`), the others used up (S of
     `E{!S} -> E{~S} + P`); either made, its bond to the other unwritten, is made free of it (R of
     `R{!L, pY1} -> R{pY1} + L`), as INDRA writes a product; a bond it makes new makes the partner
-    too (B of `A{~B} + B -> A{!B}`, the other R of `R{~R} + R{~R} -> R{!R}`)."""
+    too, in the states taken (B of `A{~B} + B -> A{!B}`, the other R of `R{~R} + R{~R} ->
+    R{!R}`)."""
     from .statements import taken_and_made
 
     if not isinstance(stmt, Complex):
@@ -2076,6 +2096,9 @@ def _bound_both(stmt: Statement) -> tuple[list[Agent], list[tuple[Agent, int]]]:
                         not any(x is not m and x.name == b.agent.name and _bound_to(x, m.name)
                                 for x, _ in made):
                     partner = deepcopy(b.agent)
+                    if was := next((t for t in taken if t.name == b.agent.name != m.name), None):
+                        partner = _with_facets(
+                            partner, was, set(_facets(was)) - set(_facets(partner)))
                     partner.bound_conditions = [BoundCondition(Agent(m.name))]
                     made.append((partner, 1))
                     for t in (t for t in taken if t.name == b.agent.name and not any(

@@ -8,6 +8,7 @@ import pytest
 import sympy
 from indra.statements import (
     Activation,
+    ActivityCondition,
     Agent,
     BoundCondition,
     Dephosphorylation,
@@ -212,7 +213,9 @@ def test_a_rate_may_switch_with_piecewise():
     rows = [
         (_TRANSITION, "stepped", "r1"),
         (Activation(Agent("D"), Agent("A")), "while_dosed", "d", None, "d+r2"),
-        (PopulationTransition(Agent("A"), Agent("B")), "while_dosed", "r2", None, "d+r2"),
+        (PopulationTransition(
+            Agent("A", activity=ActivityCondition("activity", True)), Agent("B")),
+         "while_dosed", "r2", None, "d+r2"),
     ]
     antimony, _ = PS.to_antimony(rows, {}, library)
     sbml = SbmlModel.from_antimony(antimony).sbml_model
@@ -956,10 +959,12 @@ def test_the_kind_a_rate_records_leaves_the_odes_as_they_are(rate):
              "parameters": ["k", "Ki"]},
             library,
         )
+    active = PopulationTransition(
+        Agent("naive", activity=ActivityCondition("activity", True)), Agent("effector"))
     odes = [
         _odes(PS.to_antimony(
             [(cls(Agent("drug"), Agent("naive")), "fold", "d", None, "d+r1"),
-             (_TRANSITION, "fold", "r1", None, "d+r1")], {}, library
+             (active, "fold", "r1", None, "d+r1")], {}, library
         )[0])
         for cls in (Inhibition, Activation)
     ]

@@ -2267,7 +2267,7 @@ _JOINED = {"statement_type": "PopulationTransition+PopulationTransition", "polic
 
 
 #: `x+conv`'s rate: x folded into conv's, C read by its role.
-_SLOWED = {"statement_type": "Inhibition+PopulationTransition", "policy": "slowed",
+_SLOWED = {"statement_type": "Inhibition+Conversion", "policy": "slowed",
            "based_on": "mass_action", "rate": "k/(1 + subj_0/Ki)", "parameters": ["k", "Ki"]}
 
 
@@ -2281,8 +2281,8 @@ def test_a_joint_binding_builds_one_mechanism_over_its_rows(tmp_path):
     def make(**args):
         return _call(mcp, "make_changes", {"justification": "x", **args})
 
-    out = make(statements=["x: C inhibits A", _CONV], bindings={"x+conv": "slowed Ki=K_i"},
-               mechanisms=[_SLOWED])
+    out = make(statements=["x: C inhibits K", "conv: A -> B by K"],
+               bindings={"x+conv": "slowed Ki=K_i"}, mechanisms=[_SLOWED])
     assert out["applied"] is True, out.get("error")
     record = _stored_rows(tmp_path, 0)
     assert record["bindings"] == {"x+conv": {"policy": "slowed", "parameters": {"Ki": "K_i"}}}
@@ -2295,7 +2295,7 @@ def test_a_joint_binding_builds_one_mechanism_over_its_rows(tmp_path):
         assert out["error_cause"] == "unbound_row", out
         assert "it takes binding `x+conv` away, which leaves `x` unbound" in out["error"]
     out = make(statement_edits=[{"op": "remove_row", "prefix": "x"},
-                                {"op": "add_row", "row": "y: C inhibits A"},
+                                {"op": "add_row", "row": "y: C inhibits K"},
                                 {"op": "rebind", "prefix": "y+conv", "binding": "slowed"}])
     assert out["applied"] is True, out.get("error")
     assert _stored_rows(tmp_path, 1)["bindings"] == {"y+conv": {"policy": "slowed"}}
@@ -2811,7 +2811,7 @@ def test_a_rate_that_reverses_its_chain_is_refused(tmp_path):
         "make_changes",
         {
             "justification": "C slows A becoming B",
-            "statements": ["x: C inhibits A", "conv: A becomes B"],
+            "statements": ["x: C inhibits A", "conv: A{activity:on} becomes B"],
             "bindings": {"x+conv": "inhibited"},
             "mechanisms": [{"statement_type": "Inhibition+PopulationTransition",
                             "policy": "inhibited", "based_on": "mass_action",
@@ -2847,13 +2847,14 @@ def test_a_regulator_enters_through_a_row_of_its_own(tmp_path):
     assert "mechanism 'inhibited' reads C, which its statement does not name" in unnamed["error"]
     _, modifier = change("modifier", ["conv: A becomes B"], {"conv": "mass_action inh:=C"})
     assert "`inh:=` binds nothing" in modifier["error"]
-    mcp, joined = change("joined", ["x: C inhibits A", "conv: A becomes B"],
+    mcp, joined = change("joined", ["x: C inhibits A", "conv: A{activity:on} becomes B"],
                          {"x+conv": "inhibited"}, {
         "statement_type": "Inhibition+PopulationTransition", "policy": "inhibited",
         "based_on": "mass_action", "rate": "k*Ki/(Ki + subj)", "parameters": ["k", "Ki"]})
     assert joined["applied"] is True, joined.get("error")
     rows = _text(mcp, "get_model", {"format": "statements"})
-    assert "x: C inhibits A\nconv: A becomes B\nbinding x+conv: inhibited; inhibited by C" in rows
+    assert ("x: C inhibits A\nconv: A{activity:on} becomes B\n"
+            "binding x+conv: inhibited; inhibited by C") in rows
 
 
 #: C phosphorylating E and dephosphorylating it again, E then phosphorylating A: folded into one

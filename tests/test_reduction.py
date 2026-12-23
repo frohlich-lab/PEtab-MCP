@@ -321,7 +321,8 @@ def test_a_written_rate_keeps_its_regulator_and_its_catalyst():
     )
     rows = [
         (Inhibition(Agent("I"), Agent("S")), "inhibited", "i", None, "i+s2"),
-        (Phosphorylation(_p("E", "Y1"), Agent("S"), "S", "2"), "inhibited", "s2", None, "i+s2"),
+        (Phosphorylation(_p("E", "Y1"), Agent("S", activity=ActivityCondition("activity", True)),
+                         "S", "2"), "inhibited", "s2", None, "i+s2"),
         (Phosphorylation(Agent("K"), Agent("E"), "Y", "1"), INDRA_DEFAULT, "y1"),
         (Phosphorylation(Agent("K"), Agent("E"), "S", "3"), INDRA_DEFAULT, "s3"),
         (Phosphorylation(Agent("K"), Agent("I"), "S", "4"), INDRA_DEFAULT, "i4"),
