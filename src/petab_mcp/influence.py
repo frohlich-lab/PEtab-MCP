@@ -23,7 +23,8 @@ from itertools import count, product
 import pysb
 from indra.assemblers.pysb.assembler import _n, get_monomer_pattern
 from indra.statements import (
-    ActivityCondition, Agent, Complex, Conversion, ModCondition, SelfModification, Statement,
+    ActivityCondition, Agent, BoundCondition, Complex, Conversion, ModCondition, SelfModification,
+    Statement,
 )
 
 from .errors import MechanismError
@@ -201,8 +202,10 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
     end = len(over) - 1
     forward = [_forward([w for rule in e.rules for w in actions(model.rules[rule])])
                for e in emissions]
-    direct = [frozenset() if i == end else _direct(forward[i], forward[end])
-              for i in range(len(over))]
+    turning = {i for i, of in back.items() if end in of and _puts_back(
+        [over[k] for k in back if back[k] == of], [over[k] for k in of])}
+    direct = [frozenset() if i == end else _direct(forward[i], forward[end]) | (
+        {-1} if i in turning else set()) for i in range(len(over))]
     @cache
     def kept(via: tuple[int, ...]) -> frozenset[str]:
         return _conserved([w for j in via for w in forward[j]])
@@ -233,8 +236,9 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
         return {s for found, _ in steps for s in found}, {j for _, by in steps for j in by}
 
     def into(j: int, frontier: list[Token], seen: frozenset[int], took: tuple = (),
-             via: tuple = ()) -> tuple[set[int], set[int]]:
-        """:func:`walk`, on through row ``j`` first."""
+             via: tuple = (), each: bool = False) -> tuple[set[int], set[int]]:
+        """:func:`walk`, on through row ``j`` first, taking ``each`` complex on its own (S of `S
+        binds S`, which more S holds back)."""
         found, by = set(), set()
         for t in frontier:
             read = [drives(t, way, j == end) for way in forward[j]]
@@ -243,14 +247,18 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
                     for way, r in zip(forward[j], read) for d, q in r for cp, m in took):
                 continue
             if j == end:
-                found.add(t.sign)
+                if not (via and turning.issuperset(via) and any(
+                        (d, q) in way.gone or any(c[:2] == (d, q) for c in way.changed)
+                        for way, r in zip(forward[j], read) for d, q in r)):
+                    found.add(t.sign)
                 continue
             # Converted on, not read as a catalyst (E{!S} of `P -> S by E{!S}`).
             on = all((d, q) in way.gone or any(c[:2] == (d, q) for c in way.changed)
                      for way, r in zip(forward[j], read) for d, q in r)
             ways, on_them = walk(
-                [x for way, r in zip(forward[j], read) for e in {c for c, _ in r}
-                 for x in tokens(way, {at: was for at, was in r.items() if at[0] == e})],
+                [x for way, r in zip(forward[j], read)
+                 for e in ({c for c, _ in r} if each else (None,))
+                 for x in tokens(way, {at: was for at, was in r.items() if e in (None, at[0])})],
                 seen | start(j),
                 *((took + taken(j), via + (j,)) if on and t.sign > 0 else (taken(j), (j,))))
             found |= {t.sign * y for y in direct[j] | ways}
@@ -272,19 +280,21 @@ def _signs(over: tuple[Statement, ...], rows: list[str]) -> tuple:
         """:func:`reached` of ``x``."""
         cp = pysb.as_complex_pattern(get_monomer_pattern(model, x))
         made = _action("", (), (molecules(cp),), {m.name: default_state(m) for m in model.monomers})
-        got = {j: into(j, tokens(made), frozenset()) for j in range(len(over))}
+        got = {j: into(j, tokens(made), frozenset(), each=True) for j in range(len(over))}
         return {j: (frozenset(found), frozenset(by)) for j, (found, by) in got.items() if found}
 
     return rows_found, more
 
 
 def _claimed(stmt: Statement) -> tuple:
-    """What ``stmt`` claims, whatever type writes it (`A -> B` and `A becomes B`): what it takes
-    and makes, and by what; a self-modification's type, which says whose the enzyme is."""
+    """What ``stmt`` claims, whatever type or member writes it (`A -> B` and `A becomes B`; `A
+    binds D` and `A + D -> D{!A}`): what it takes and makes, and by what; a self-modification's
+    type, which says whose the enzyme is."""
     from .constraints import _subject
-    from .statements import name_key, taken_and_made
+    from .mechanisms import _bound_both
+    from .statements import name_key
 
-    taken, made = taken_and_made(stmt)
+    taken, made = _bound_both(stmt)
     return (name_key(c) if (c := _subject(stmt)) is not None else None,
             type(stmt).__name__ if isinstance(stmt, SelfModification) or not made else None,
             tuple(sorted(map(name_key, taken))), tuple(sorted((name_key(a), e) for a, e in made)))
@@ -293,6 +303,26 @@ def _claimed(stmt: Statement) -> tuple:
 def _forward(ways: list[Action]) -> list[Action]:
     """``ways`` but those undoing one before them (a binding's dissociation)."""
     return [w for k, w in enumerate(ways) if not any(w.undoes(o) for o in ways[:k])]
+
+
+def _puts_back(mine: list[Statement], theirs: list[Statement]) -> bool:
+    """Whether the rows ``mine`` take between them just what ``theirs`` make, and make just what
+    they take, as both are written (`F + S{pS1} -> FS`, `FS -> F + S{-pS1}` beside `K
+    phosphorylates S at S1`; not `A -> X` beside `X -> A{mut:V600E}`, which takes any A)."""
+    from .mechanisms import _bound_both, _states
+
+    def form(a: Agent) -> tuple:
+        return a.name, frozenset((k, v) for k, v in _states(a).items() if v)
+
+    def ends(rows: list[Statement]) -> tuple[set, set]:
+        took, gave = set(), set()
+        for taken, made in map(_bound_both, rows):
+            took |= set(map(form, taken))
+            gave |= {form(a) for a, e in made if e > 0}
+        return took - gave, gave - took
+
+    took, gave = ends(theirs)
+    return bool(took and gave) and ends(mine) == (gave, took)
 
 
 def _direct(mine: list[Action], last: list[Action]) -> frozenset[int]:
@@ -438,7 +468,35 @@ def _chained(over: tuple[Statement, ...]) -> tuple[Statement, ...]:
                        if value is not None and key not in own and key not in stated]
     for agent, key, value in writes:
         _write(agent, key, value)
+    for row in over:
+        _written_out(row)
     return over
+
+
+def _written_out(row: Statement) -> None:
+    """Write out on each side of a conversion what only the other writes of a molecule: a state it
+    takes it in stays, one it makes it in it takes in the other value, a bond it makes it takes
+    unmade; the partner in that bond alike (as :func:`_complete` completes its rule)."""
+    from .mechanisms import _facets
+
+    if not isinstance(row, Conversion):
+        return
+    left = list(row.obj_from)
+    partners = [b.agent for m in row.obj_to for b in m.bound_conditions if b.is_bound]
+    for m in [*row.obj_to, *partners]:
+        if (t := next((t for t in left if t.name == m.name), None)) is None:
+            continue
+        left.remove(t)
+        was, now = _facets(t), _facets(m)
+        for key in was.keys() - now.keys():
+            _write(m, key, was[key])
+        for key in now.keys() - was.keys():
+            if isinstance(now[key], bool):
+                _write(t, key, not now[key])
+        held = {b.agent.name for b in t.bound_conditions}
+        t.bound_conditions += [
+            BoundCondition(Agent(b.agent.name), False) for b in m.bound_conditions
+            if b.is_bound and b.agent.name not in held]
 
 
 def _write(agent, key: tuple, value) -> None:
