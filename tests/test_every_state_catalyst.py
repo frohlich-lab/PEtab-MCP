@@ -200,3 +200,15 @@ def test_a_problem_without_inputs_names_no_readout():
         [(Phosphorylation(None, Agent("S")), "basal", "r2"), _SUB], {"B": _P_S}, notes=notes
     )
     assert not [n for n in notes if "No input" in n]
+
+
+def test_an_enzyme_written_free_names_its_state(tmp_path, empty_yaml):
+    """`K{~L}` catalyses unbound only: no other form of it does."""
+    out = _call(_server(tmp_path, empty_yaml), "make_changes", {
+        "justification": "L holds K back",
+        "statements": ["r1: K binds L", "r2: K{~L} phosphorylates S", "r3: S is dephosphorylated"],
+        "bindings": {"r1": "default", "r2": "default", "r3": "basal"},
+        "n_starts": 2,
+    })
+    assert out["applied"] is True, out.get("error")
+    assert "names no state of K" not in " ".join(m["message"] for m in out["messages"])

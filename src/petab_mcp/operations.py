@@ -552,17 +552,20 @@ def _still_read_warnings(parent: SbmlModel, problem) -> list[str]:
     sm = problem.model.sbml_model
     params = R.parameter_ids(sm)
 
+    def said(species) -> str:  # the form of one the statements route numbered afresh
+        return species.getName() if species.getId().startswith("__s") else species.getId()
+
     def starts(model) -> dict[str, set[str]]:
         return {
-            ia.getSymbol(): _ast_names(ia.getMath())
+            said(species): _ast_names(ia.getMath())
             for ia in model.getListOfInitialAssignments()
-            if model.getSpecies(ia.getSymbol()) is not None
+            if (species := model.getSpecies(ia.getSymbol())) is not None
         }
 
-    after = starts(sm)
+    after, still = starts(sm), {said(species) for species in sm.getListOfSpecies()}
     dropped: dict[str, list[str]] = {}
     for sid, names in starts(parent.sbml_model).items():
-        if sm.getSpecies(sid) is None:
+        if sid not in still:
             continue
         for pid in sorted((names - after.get(sid, set())) & params):
             if R.is_parameter_estimated(problem, pid):

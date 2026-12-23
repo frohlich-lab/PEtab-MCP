@@ -3,7 +3,7 @@ name: statements-grammar
 route: statements
 description: >-
   Read before your first `statements` call: rows and bindings, verbs and tags, condition
-  inputs, joint bindings and regulators, the mechanism library, `rate` and `scheme`, bonds and
+  inputs, joint bindings and regulators, the mechanism library, `scheme` and `rate`, bonds and
   sites, edits.
 ---
 
@@ -63,7 +63,7 @@ table never sets.
 
 ## A regulator is a row of its own, joined to the row it drives
 
-    statements=["c: C inhibits E", "r1: E phosphorylates S at T20"], bindings={"c+r1": "mm"}
+    statements=["c: C inhibits E", "r1: E phosphorylates S at T20"], bindings={"c+r1": "mm_i"}
 
 One binding over rows that link up folds them into one rate law of the row joined last. An
 activation or inhibition is an input, read by its role; a rate moving with it as no path of the
@@ -78,32 +78,30 @@ A role both fill alike is bare (`enz`), else by position (`subj_0`). A joint bin
 
 `list_mechanisms` lists each statement type's roles and entries, with their parameters.
 
-- `based_on` names an entry of the mechanism's own `statement_type`.
-- A `rate` re-rates exactly one irreversible reaction: `indra_two_step` builds three, so a rate
-  based on it is refused; write a `scheme` for a row bound alone.
 - A binding binds only its mechanism's own parameters: `mm Km=K1` for the `mm` below, never
   `mm K=K1`.
 - A definition you change takes a new name, and none takes a built-in's (`basal`).
 
-## `rate` and `scheme`: two languages
+## `scheme` for one row, `rate` for a joint binding
 
-| | `rate` | `scheme` |
+| | `scheme` | `rate` |
 |---|---|---|
-| reaction | an existing entry's (`based_on`) | the rules you write |
-| an amount | bare: `sub`, `enz`, `subj` | `amount(sub)`, `amount(subj)` |
-| `amount()` | refused | required |
-| `piecewise` | allowed | refused |
+| writes | one row | the rows of a joint binding |
+| reaction | the rules you write | the one the rows fold into |
+| an amount | `amount(sub)`, `amount(subj)` | bare: `sub`, `enz`, `subj_0` |
 
-One inhibited Michaelis-Menten step for the two rows above, and a scheme for one row alone:
+A Michaelis-Menten step for one row, and one inhibited for the two rows above:
 
-    {"statement_type": "Inhibition+Phosphorylation", "policy": "mm", "based_on": "indra_default",
-     "parameters": ["kcat", "Km", "Ki"], "rate": "kcat/(Km + sub)/(1 + subj/Ki)"}
-    {"statement_type": "Phosphorylation", "policy": "mm_s", "parameters": ["kcat", "Km"],
+    {"statement_type": "Phosphorylation", "policy": "mm", "parameters": ["kcat", "Km"],
      "scheme": "enz() + sub(mod='off') >> enz() + sub(mod='on') @ kcat/(Km + amount(sub))"}
+    {"statement_type": "Inhibition+Phosphorylation", "policy": "mm_i", "based_on": "indra_default",
+     "parameters": ["kcat", "Km", "Ki"], "rate": "kcat*enz/(Km + sub)/(1 + subj/Ki)"}
 
-Both rates are MULTIPLIED by the reaction's reactants, the enzyme included: the first gives
-`kcat·E·S/((Km + S)(1 + C/Ki))`. A rate written `kcat*enz/(Km + sub)` counts the enzyme twice; a
-constant `k` alone is mass action.
+BioNetGen MULTIPLIES each by what its reaction takes, no more. The scheme takes `enz()`, so
+`kcat*amount(enz)` counts it twice. A `rate`'s reaction takes no enzyme, so write it: the second
+gives `kcat·E·S/((Km + S)(1 + C/Ki))`. Its `based_on` names an entry of the last row's type
+building one irreversible reaction (not `indra_two_step`). Both take exp/log/sqrt and
+`piecewise(k_0, time < t_1, k_1)`.
 
 In a scheme a bond number joins exactly two sites, `A(b=1) % B(a=1)`; a site it adds is written in
 every state it takes, its start state first; `mod=` is a modification's own site; an input is

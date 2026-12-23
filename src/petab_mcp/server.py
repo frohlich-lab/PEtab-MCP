@@ -119,7 +119,7 @@ _SKILLS_INSTRUCTION = (
 #: Appended where the `statements` route is offered, with the skill only it registers.
 _STATEMENTS_SKILL_INSTRUCTION = (
     " Before your first `statements` call, read `get_skill('statements-grammar')`: a row and its "
-    "binding, a condition input, a chain of rows in one rate law, a `rate` beside a `scheme`, "
+    "binding, a condition input, a chain of rows in one rate law, `scheme` and `rate`, "
     "and `seeds` beside "
     "`set_amount`, by example."
 )
@@ -275,8 +275,9 @@ class SeedRow(BaseModel):
 
 
 class MechanismDef(BaseModel):
-    """A mechanism you write when none in the library fits: its own reactions (`scheme`), or an
-    existing mechanism's reaction with your own rate (`rate`)."""
+    """A mechanism you write when none in the library fits: for one row, its own reactions
+    (`scheme`); for the rows a joint binding joins, the rate of the one reaction they fold into
+    (`rate`)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -291,8 +292,8 @@ class MechanismDef(BaseModel):
     policy: str = Field(description="its name, new; a row's binding then names it as its policy.")
     based_on: str = Field(
         default="indra_default",
-        description="the existing mechanism whose reaction (what is consumed, what is made) "
-        "this keeps; only the rate is yours.",
+        description="for a joint `rate`, the existing mechanism, of the last row's type, whose "
+        "reaction (what is consumed, what is made) it re-rates.",
     )
     scheme: str | None = Field(
         default=None,
@@ -303,24 +304,28 @@ class MechanismDef(BaseModel):
         "name (the binding site for it): `enz(sub=None) + sub(enz=None, mod='off') >> "
         "enz(sub=1) % sub(enz=1, mod='off') @ kf`. `list_mechanisms` shows every library entry "
         "this way, with the `parameters` it declares: start from one. A rate is an expression "
-        "over your `parameters`, `amount(<pattern>)`, `time` and exp/log/sqrt. A molecule is a "
-        "role, or by its name a partner the statement writes a role bound or not bound to (`C` of "
-        "`E{~C}`). A scheme writes one row; a joint binding (`statement_type` "
+        "over your `parameters`, `amount(<pattern>)`, `time`, exp/log/sqrt and `piecewise(value, "
+        "condition, ..., otherwise)` (`piecewise(k_0, time < t_1, k_1)`). BioNetGen multiplies it "
+        "by the amount of everything left of `>>`, an enzyme written there too: `enz() + "
+        "sub(mod='off') >> enz() + sub(mod='on') @ kcat/(Km + amount(sub))` is Michaelis-Menten. "
+        "A molecule is a role, or by its name a partner the statement writes a role bound or not "
+        "bound to (`C` of `E{~C}`). A scheme writes one row; a joint binding (`statement_type` "
         "`Inhibition+Phosphorylation`) takes a `rate`. A mechanism reads no agent its statements "
-        "do not name. Give `scheme` or `rate`, not both.",
+        "do not name.",
     )
     rate: str | None = Field(
         default=None,
-        description="(instead of `scheme`) the rate COEFFICIENT, over the statement type's role "
-        "names (each the amount of that agent: `enz`, `sub`, `subj`, `source`, ...; `subj_0` by "
-        "statement position in a joint rate), your `parameters`, `time`, "
-        "exp/log/sqrt and `piecewise(value, condition, ..., otherwise)` (`piecewise(k_0, time < "
-        "t_1, k_1)`). It is multiplied by every reactant's amount, catalysts included, so a rate "
-        "that stays non-negative cannot drive an amount negative; a constant `k` alone is mass "
-        "action. Each input a joint rate implies is recorded as the kind the row's net rate shows "
-        "for every value of its names (sympy, within the parameters' bounds): inhibited where it "
-        "never rises, activated where it never falls, else modulated; one it does not change with "
-        "is refused, and one moving the way no path of the rows does too."
+        description="for a joint binding, never for one row: the rate COEFFICIENT, over the "
+        "statement types' role names (each the amount of that agent: `enz`, `sub`, `subj`, "
+        "`source`, ...; `subj_0` by statement position), your `parameters`, `time`, exp/log/sqrt "
+        "and `piecewise`, as a scheme's rate takes it. BioNetGen multiplies it by the amount of "
+        "what the reaction takes, so a rate that stays non-negative cannot drive an amount "
+        "negative, and by nothing else: an enzyme is in it only where you write it "
+        "(`kcat*enz/(Km + sub)/(1 + subj/Ki)`). Each input it "
+        "implies is recorded as the kind the row's net rate shows for every value of its names "
+        "(sympy, within the parameters' bounds): inhibited where it never rises, activated where "
+        "it never falls, else modulated; one it does not change with is refused, and one moving "
+        "the way no path of the rows does too."
     )
     reaction: str | None = Field(
         default=None,
@@ -1500,9 +1505,9 @@ def _make_changes_statements_doc(bound: bool = True, held: dict[str, Any] | None
         + (f" but {', '.join(without)}" if without else "")
         + f" has `{mechanisms.INDRA_DEFAULT}`; the library "
         f"also holds {entries}. `list_mechanisms` shows each as the PySB rules it builds. When "
-        "none fits, WRITE one in `mechanisms`, either as a `scheme` (its own rules, written like "
-        "those, declaring their constants in `parameters`) or as a `rate` on an existing entry's "
-        "reaction; it stays in the library for the rest of the run. A rate reads only the agents "
+        "none fits, WRITE one in `mechanisms`, as a `scheme` (its own rules, written like "
+        "those, declaring their constants in `parameters`); it stays in the library for the rest "
+        "of the run. A rate reads only the agents "
         "its rows' statements name. A binding's parameters share a rate constant "
         "with other rows (`kf=k_on` on each), or with a parameter the problem ships, or fix it to "
         "a number (`kf=0.5`). One binding keyed by prefixes joined by `+` "
@@ -1571,7 +1576,6 @@ def _mechanisms_text(session, statement_types: list[str] | None) -> str:
     parameters, one line for the types whose entries are the same."""
     from . import mechanisms, schemes
     from .errors import MechanismError
-    from .statements import JOIN
 
     library = dict(mechanisms.REGISTRY)
     for key, definition in session.mechanisms.items():
@@ -1594,8 +1598,7 @@ def _mechanisms_text(session, statement_types: list[str] | None) -> str:
                 # partner), absent from the placeholder, or a joint one: as written, with what it
                 # declares.
                 text = definition.get("scheme") or (
-                    f"rate {definition['rate']}" if definition.get("rate") and JOIN in stmt_type
-                    else f"({exc})"
+                    f"rate {definition['rate']}" if definition.get("rate") else f"({exc})"
                 )
                 names = sorted(definition.get("parameters") or ())
         written = " (written this run)" if definition is not None else ""

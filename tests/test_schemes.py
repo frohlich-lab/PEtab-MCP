@@ -13,8 +13,11 @@ enzyme-substrate release ignores them).
 from __future__ import annotations
 
 import re
+from copy import deepcopy
 
+import pysb
 import pytest
+import sympy
 from indra.statements import (
     Activation,
     ActivityCondition,
@@ -382,9 +385,22 @@ def test_a_scheme_rate_reads_a_role_only_as_its_amount():
     assert "`parameters`" not in str(exc.value)
 
 
-def test_a_scheme_rate_says_piecewise_is_a_rates():
-    with pytest.raises(MechanismError, match=r"no function 'piecewise'.*takes no `piecewise`"):
-        _scheme("piecewise(kf, time < 1, 0)")
+@pytest.mark.parametrize("rate", ["piecewise(kf, 1, 0)", "piecewise(kf)",
+                                  "piecewise(kf, 0 < time < 1, 0)"])
+def test_a_schemes_piecewise_takes_comparisons(rate):
+    with pytest.raises(MechanismError, match=r"piecewise reads \(value, condition, ..., otherwise"):
+        _scheme(rate)
+
+
+def test_a_schemes_piecewise_keeps_its_condition_and_is_shown_as_written():
+    """A parameter's seeded value decides no condition of it (`ko > 0`, true of a positive one)."""
+    library = dict(M.REGISTRY)
+    library["Phosphorylation", "s"] = _scheme("kf*piecewise(1, ko > 0, 0)", ("kf", "ko"))
+    row = Phosphorylation(Agent("E"), Agent("S"), "S", "1")
+    model, _ = M.assemble([(row, "s", "z")], {}, library)
+    assert model.rules[0].rate_forward.expr.atoms(sympy.Piecewise)
+    assert S.describe("Phosphorylation", "s", library).endswith(
+        "@ kf*piecewise(1, ko > 0, 0)")
 
 
 def test_a_scheme_rate_does_not_read_a_starting_amount():
@@ -430,13 +446,43 @@ def test_a_declared_parameter_may_not_take_a_problem_id():
         _scheme("kf*d", ("kf", "d"), _IDS)
 
 
-def test_a_scheme_and_a_rate_together_are_refused():
-    with pytest.raises(MechanismError, match="scheme and a rate"):
-        M.written(
-            {"statement_type": "Phosphorylation", "policy": "both", "rate": "k",
-             "scheme": "enz() + sub() >> enz() + sub() @ k"},
-            M.REGISTRY,
-        )
+_DIMER = Agent("M", mods=[ModCondition("phosphorylation", "S", "1", False)])
+_DIMER.bound_conditions = [BoundCondition(deepcopy(_DIMER), True)]
+_DIMER_ON = Agent("M", mods=[ModCondition("phosphorylation", "S", "1")])
+_DIMER_ON.bound_conditions = [BoundCondition(deepcopy(_DIMER_ON), True)]
+_M_FREE = Agent("M", mods=[ModCondition("phosphorylation", "S", "1", False)],
+                bound_conditions=[BoundCondition(Agent("M"), False)])
+
+
+@pytest.mark.parametrize("row, scheme, base", [
+    (Conversion(None, [_DIMER], [_DIMER_ON]), "obj_from() >> obj_to() @ k", "mass_action"),
+    (Conversion(None, [_DIMER], []), "obj_from() >> None @ k", "mass_action"),
+    (Conversion(None, [_DIMER], []), "obj_from() >> None @ k delete_molecules", "release"),
+    (Conversion(None, [_DIMER], [_M_FREE, _M_FREE]), "obj_from() >> obj_to_0() + obj_to_1() @ k",
+     "mass_action"),
+    (Conversion(Agent("E"), [_M_FREE, _M_FREE], [_DIMER]),
+     "subj() + obj_from_0() + obj_from_1() >> subj() + obj_to() @ k", "mass_action"),
+    (PopulationTransition(_DIMER, _DIMER_ON), "source() >> target() @ k", "mass_action"),
+])
+def test_a_conversions_role_is_the_complex_its_row_writes(row, scheme, base):
+    """As the library's entry takes it: both molecules of a dimer turn, not one with something
+    on it."""
+    library, stype = dict(M.REGISTRY), type(row).__name__
+    library[stype, "own"] = M.written({"statement_type": stype, "policy": "own", "scheme": scheme,
+                                       "parameters": ["k"]}, library)
+    built = [M.assemble([(row, policy, "z")], {}, library)[0].rules[0] for policy in ("own", base)]
+    assert len({str(rule.rule_expression) for rule in built}) == 1
+    assert built[0].delete_molecules == built[1].delete_molecules
+
+
+@pytest.mark.parametrize("own", [
+    {"rate": "k"}, {"rate": "k", "scheme": "enz() + sub() >> enz() + sub() @ k"},
+    {"reaction": "S -> S{pS1}"}])
+def test_one_row_takes_a_scheme(own):
+    """The rule its enzyme stands in is the agent's to write, so none multiplies in unseen."""
+    with pytest.raises(MechanismError, match=r"for one row, which takes a `scheme`.*start from "
+                       r"'indra_default': `enz\(\) \+ sub\(mod='off'\) >> enz\(\) \+ sub"):
+        M.written({"statement_type": "Phosphorylation", "policy": "own", **own}, M.REGISTRY)
 
 
 def test_a_builtin_name_is_refused_for_a_scheme():
@@ -587,19 +633,19 @@ _U, _P = "'u'", "'p'"
         ((Conversion(Agent("E"), [_A], [_B]), Conversion(None, [_B], [_C])), "k*subj",
          "A() >> C()", {"activated_by": ["E"]}),
         ((Conversion(Agent("E"), [_A], [_B]), Conversion(None, [_B], [_C])), "k", "A() >> C()", {}),
-        # Two phosphorylations of one molecule, one step; MEK catalyses it, no input.
+        # Two phosphorylations of one molecule, one step; MEK, unread, is in its constant.
         ((Phosphorylation(_MEK, _ERK, "T", "185"), Phosphorylation(_MEK, _P_ERK, "Y", "187")), "k",
-         f"MEK() + ERK(T185={_U}, Y187={_U}) >> MEK() + ERK(T185={_P}, Y187={_P})", {}),
+         f"ERK(T185={_U}, Y187={_U}) >> ERK(T185={_P}, Y187={_P})", {}),
         # Their removal composes alike.
         ((Dephosphorylation(_PP, Agent("ERK", mods=[ModCondition("phosphorylation", "Y", "187")]),
                             "T", "185"),
           Dephosphorylation(_PP, Agent("ERK", mods=[
               ModCondition("phosphorylation", "T", "185", False)]), "Y", "187")), "k",
-         f"PP() + ERK(Y187={_P}, T185={_P}) >> PP() + ERK(Y187={_U}, T185={_U})", {}),
+         f"ERK(Y187={_P}, T185={_P}) >> ERK(Y187={_U}, T185={_U})", {}),
         # A phosphatase on the path speeds it too, the kinase of the step before an input.
         ((Phosphorylation(_MEK, Agent("ERK", mods=[ModCondition("phosphorylation", "Y", "187")]),
                           "T", "185"), Dephosphorylation(_PP, _P_ERK, "Y", "187")), "k*enz_0",
-         f"PP() + ERK(Y187={_P}, T185={_U}) >> PP() + ERK(Y187={_U}, T185={_P})",
+         f"ERK(Y187={_P}, T185={_U}) >> ERK(Y187={_U}, T185={_P})",
          {"activated_by": ["MEK"]}),
         # A control row composes nothing: D0 inhibiting A is an input of A's conversion.
         ((Inhibition(Agent("D0"), _A), Conversion(None, [_A_ON], [_B])), "k/(1 + subj_0/K)",
@@ -623,6 +669,20 @@ def test_a_chain_composes_its_conversions_and_reads_its_control(stmts, rate, rea
     assert {k: [a["name"] for a in v] for k, v in emissions[-1].implied.items()} == implied
 
 
+@pytest.mark.parametrize("rate, read", [
+    ("k/(1 + subj/K)", {"CBL"}), ("k*enz/(1 + subj/K)", {"CBL", "SRC"})])
+def test_a_joint_rate_has_an_enzyme_only_where_it_reads_it(rate, read):
+    """The reaction takes none, so BioNetGen multiplies in none."""
+    model, _ = _joint(None, DecreaseAmount(Agent("CBL"), Agent("EGFR")),
+                      Phosphorylation(Agent("SRC"), Agent("EGFR"), "Y", "845"),
+                      parameters=["k", "K"], rate=rate)
+    (rule,) = model.rules
+    assert str(rule.rule_expression) == f"EGFR(Y845={_U}) >> EGFR(Y845={_P})"
+    amounts = rule.rate_forward.expand_expr().atoms(pysb.Observable)
+    assert {mp.monomer.name for o in amounts for cp in o.reaction_pattern.complex_patterns
+            for mp in cp.monomer_patterns} == read
+
+
 def test_a_chain_records_the_forms_its_conversions_fold_away():
     """B of A -> B -> C, every form; ERK between its two phosphorylations; MEK in the state RAF
     phosphorylates it in, folded away with it; nothing a control row makes."""
@@ -632,9 +692,10 @@ def test_a_chain_records_the_forms_its_conversions_fold_away():
         ("B", True)]
     _, (_, end) = _joint(None, Phosphorylation(_MEK, _ERK, "T", "185"),
                          Phosphorylation(_MEK, _P_ERK, "Y", "187"), parameters=["k"], rate="k")
-    (form,) = end.folded_forms
+    form, amount = end.folded_forms
     assert str(Agent._from_json(form["agent"])) == "ERK(mods: (phosphorylation, T, 185), " \
         "(phosphorylation, Y, 187, False))"
+    assert (Agent._from_json(amount["agent"]).name, amount.get("amount")) == ("MEK", True)
     _, (_, end) = _joint(None, _RAF_MEK, _MEK_ERK, parameters=["k"], rate="k*enz_0")
     form, amount = end.folded_forms
     assert (str(Agent._from_json(form["agent"])), form["any"]) == (

@@ -10,7 +10,9 @@ type::
 
 - A molecule is a role (``enz``, ``sub``, ``subj``, ``obj``; a list role by position,
   ``members_0``, or by its own name when the statement gives it one agent), each the agent the
-  row writes there, in the states it writes; or, by its name, another agent the statement names:
+  row writes there, in the states it writes (of a Conversion or PopulationTransition, written
+  bare, the whole complex, its partners in theirs); or, by its name, another agent the statement
+  names:
   a partner a role is written bound or not bound to (``C`` of ``enz{~C}``), in the states written
   there. No other molecule: a mechanism reads only its statements' agents
   (:func:`statements.named_agents`), and a row naming another is refused
@@ -31,9 +33,10 @@ type::
 - ``@`` gives the rate: one for ``>>``, two for ``|``. A rate is an expression over the
   definition's ``parameters`` (each minted per row as ``<prefix>_<name>`` and shared or fixed
   like any, ``kf=k_on`` in the row's binding), ``amount(<pattern>)`` (the amount of what the pattern of
-  those molecules matches), ``time`` and exp/log/sqrt; mass action multiplies it by every
-  reactant's amount, as PySB does. A name a rate does not declare is refused: a parameter the
-  problem ships or a condition input enters through a row's binding, as for a written ``rate``.
+  those molecules matches), ``time``, exp/log/sqrt and ``piecewise(value, condition, ...,
+  otherwise)``; BioNetGen multiplies it by every reactant's amount, an enzyme's written on the left
+  too. A name a rate does not declare is refused: a parameter the
+  problem ships or a condition input enters through a row's binding, as for a joint ``rate``.
   ``delete_molecules`` after the rates removes only the molecules that vanish, not their complex.
 
 :func:`describe` writes any library entry this way, from a statement of placeholder agents named
@@ -72,7 +75,7 @@ MOD, ACT = "mod", "act"
 _OFF_ON = ("off", "on")
 _ACTIVITY = ("inactive", "active")
 _FUNCTIONS = {"exp": sympy.exp, "log": sympy.log, "sqrt": sympy.sqrt}
-#: The operators a rate takes (``^`` is a power, as in a written ``rate``).
+#: The operators a rate takes (``^`` is a power, as in a joint ``rate``).
 _ARITHMETIC = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.BitXor)
 _SITE_VALUE_NAMES = {"None": None, "ANY": ANY, "WILD": WILD}
 
@@ -414,7 +417,7 @@ def _rate(text: str) -> _Rate:
     except SyntaxError:
         raise MechanismError(
             f"rate {written!r} does not read: an expression over the rate's parameters, `time`, "
-            "exp/log/sqrt and `amount(<molecule>)`, the molecule written as in a row "
+            "exp/log/sqrt/piecewise and `amount(<molecule>)`, the molecule written as in a row "
             "(`amount(A{pS10})`) or as in the scheme (`amount(sub(mod='on'))`)"
         ) from None
     names: list[str] = []
@@ -432,11 +435,24 @@ def _rate(text: str) -> _Rate:
                     raise MechanismError(f"rate {text!r}: {exc}") from None
                 amounts.append(ast.unparse(node.args[0]))
                 return  # its names are molecules and sites
+            if fn == "piecewise":
+                values, conditions = node.args[::2], node.args[1::2]
+                if node.keywords or not conditions or not all(
+                        isinstance(c, ast.Compare) and len(c.ops) == 1
+                        and isinstance(c.ops[0], (ast.Lt, ast.LtE, ast.Gt, ast.GtE))
+                        for c in conditions):
+                    raise MechanismError(
+                        f"rate {written!r}: piecewise reads (value, condition, ..., otherwise), "
+                        "each condition one comparison: `piecewise(k_0, time < t_1, k_1)`")
+                for arg in [*values, *(x for c in conditions for x in (c.left, *c.comparators))]:
+                    visit(arg)
+                return
             if fn not in _FUNCTIONS:
                 from .mechanisms import IN_SCHEME
 
                 raise MechanismError(
-                    f"rate {text!r}: no function {fn!r}; amount, exp, log, sqrt. {IN_SCHEME}"
+                    f"rate {text!r}: no function {fn!r}; amount, exp, log, sqrt, piecewise. "
+                    f"{IN_SCHEME}"
                 )
             if node.keywords or not 1 <= len(node.args) <= (2 if fn == "log" else 1):
                 takes = "one argument, or a base too" if fn == "log" else "one argument"
@@ -472,7 +488,7 @@ def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
     for line, line_rates in zip(lines, rates):
         for text, rate in zip(line.rates, line_rates):
             if unknown := sorted(set(rate.names) - set(declared)):
-                also = ", `amount(<pattern>)` and exp/log/sqrt"
+                also = ", `amount(<pattern>)` and exp/log/sqrt/piecewise"
                 refuse_rate_names(text, policy, unknown, [*declared, "time"], also,
                                   "`amount(<pattern>)`", problem_ids, known_roles)
     refuse_unread(policy, declared, {n for rs in rates for r in rs for n in r.names})
@@ -481,7 +497,7 @@ def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
                  for n in _complex_nodes(a)]
 
     def policy_fn(stmt, model: pysb.Model, prefix: str):
-        from .mechanisms import Emission, _add
+        from .mechanisms import Emission, _add, let_go
 
         over, mint = (stmt,), prefix
         agents = _agents(over)
@@ -489,12 +505,17 @@ def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
         amounts: dict[str, str] = {}
         rules = []
         for i, (line, line_rates) in enumerate(zip(lines, rates)):
-            lhs = _pattern_side(over, model, line.lhs, agents, fresh=None)
+            # As the library's own entries write them (:func:`mechanisms._sides`).
+            whole = stmt_type in ("Conversion", "PopulationTransition") and not (
+                line.delete_molecules)
+            lhs = _pattern_side(over, model, line.lhs, agents, None, whole)
             carried = {}
             for cp in lhs:
                 for mp in cp.monomer_patterns:
                     carried[mp.monomer.name] = carried.get(mp.monomer.name, 0) + 1
-            rhs = _pattern_side(over, model, line.rhs, agents, fresh=carried)
+            rhs = _pattern_side(over, model, line.rhs, agents, carried, whole)
+            if whole:
+                let_go(lhs, rhs)
             # A `|` whose way back makes a molecule the left writes in part would make it in its
             # default state, a step no row claims (A{pS10} back to unmodified A).
             if line.reversible:
@@ -502,8 +523,8 @@ def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
                 for cp in rhs:
                     for mp in cp.monomer_patterns:
                         back[mp.monomer.name] = back.get(mp.monomer.name, 0) + 1
-                whole = _pattern_side(over, model, line.lhs, agents, fresh=back)
-                if part := sorted({str(w) for w, cp in zip(whole, lhs) if str(w) != str(cp)}):
+                full = _pattern_side(over, model, line.lhs, agents, back, whole)
+                if part := sorted({str(w) for w, cp in zip(full, lhs) if str(w) != str(cp)}):
                     raise MechanismError(
                         f"mechanism {policy!r}: line {i + 1}, a `|`, makes on its way back "
                         f"{', '.join(part)} where its left writes less, so the way back would set "
@@ -686,15 +707,26 @@ def _complex_nodes(text: str):
     return out
 
 
-def _pattern_side(over, model, side, agents, fresh):
+def _pattern_side(over, model, side, agents, fresh, whole=False):
     """One side's ComplexPatterns. ``fresh`` (a side the rule makes: the right, and the left of a
     ``|``) counts the molecules of each monomer the other side carries; one beyond them is new,
-    and written in full (:func:`mechanisms.default_state`)."""
-    from .mechanisms import _plain, default_state
+    and written in full (:func:`mechanisms.default_state`). ``whole``, a role written bare is the
+    complex its row writes, its partners in the states written there
+    (:func:`mechanisms.agent_pattern`)."""
+    from .mechanisms import _plain, agent_pattern, default_state
 
     left = dict(fresh or {})
+
+    def new(name: str) -> bool:
+        left[name] = left.get(name, 0) - 1
+        return fresh is not None and left[name] < 0
+
     out = []
     for complex_ in side:
+        if whole and len(complex_) == 1 and not complex_[0].sites:
+            agent = _molecule_agent(over, complex_[0].name, agents)
+            out.append(pysb.ComplexPattern(agent_pattern(model, agent, new), None))
+            continue
         mps = []
         names = [_molecule_agent(over, mol.name, agents).name for mol in complex_]
         for at, mol in enumerate(complex_):
@@ -721,8 +753,7 @@ def _pattern_side(over, model, side, agents, fresh):
                 )
             state = {**stated, **given}
             if fresh is not None:
-                left[monomer.name] = left.get(monomer.name, 0) - 1
-                if left[monomer.name] < 0:
+                if new(monomer.name):
                     state = {k: v for k, v in state.items() if k in given or v is not ANY}
                     for site, value in default_state(monomer).items():
                         state.setdefault(site, value)
@@ -748,7 +779,8 @@ def _rate_value(over, model, rate: _Rate, params, agents, name, amounts):
     observable, recorded in ``amounts`` (its name -> the amount as written)."""
     from indra.assemblers.pysb.assembler import get_monomer_pattern
 
-    from .mechanisms import _add
+    from .mechanisms import _RATE_FUNCTIONS, _add
+    from .mechanisms import over as read_over
 
     if not rate.amounts and not rate.agents and re.fullmatch(r"[A-Za-z_]\w*", rate.text):
         return params[rate.text]
@@ -771,10 +803,11 @@ def _rate_value(over, model, rate: _Rate, params, agents, name, amounts):
         observables[f"__amount{k}"] = obs
         amounts[obs.name] = pattern
         text = text.replace(f"amount({pattern})", f"__amount{k}", 1)
-    expr = sympy.sympify(
+    read = {**{p: params[p] for p in rate.names}, **observables, "time": time}
+    expr = read_over(sympy.sympify(
         text.replace("^", "**"),
-        locals={**{p: params[p] for p in rate.names}, **observables, **_FUNCTIONS, "time": time},
-    )
+        locals={**{n: sympy.Symbol(n) for n in read}, **_RATE_FUNCTIONS},
+    ), read)
     expression = pysb.Expression(name, expr, _export=False)
     _add(model, expression)
     return expression
@@ -921,4 +954,5 @@ def _describe_rate(stmt, rate, agents) -> str:
             subs[symbol] = sympy.Symbol(f"amount({pattern})")
         elif isinstance(symbol, pysb.Expression):
             subs[symbol] = sympy.Symbol(_describe_rate(stmt, symbol, agents))
-    return str(rate.expr.xreplace(subs))
+    return str(rate.expr.xreplace(subs).replace(sympy.Piecewise, lambda *pairs: sympy.Function(
+        "piecewise")(*(x for pair in pairs for x in pair if x is not sympy.true))))

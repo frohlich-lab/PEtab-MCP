@@ -307,14 +307,14 @@ def test_every_one_step_shape_reduces_exactly(rows, entities):
 
 
 def test_a_written_rate_keeps_its_regulator_and_its_catalyst():
-    """A rate the agent wrote, reading an input joined to its row (I inhibiting the substrate), is
-    multiplied by the catalyst's amount."""
+    """A rate the agent wrote reads its row's catalyst and an input joined to it (I inhibiting the
+    substrate), each at its amount."""
     library = dict(M.REGISTRY)
     library[("Inhibition+Phosphorylation", "inhibited")] = M.written(
         {
             "statement_type": "Inhibition+Phosphorylation",
             "policy": "inhibited",
-            "rate": "kc / (1 + subj / Ki)",
+            "rate": "kc * enz / (1 + subj / Ki)",
             "parameters": ["kc", "Ki"],
         },
         library,

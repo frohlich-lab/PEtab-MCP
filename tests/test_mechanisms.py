@@ -312,13 +312,13 @@ def test_a_rule_that_changes_nothing_is_refused():
     )
 
 
-def test_a_scheme_and_a_written_rate_read_the_substrate_as_written():
-    """The override at the dispatch read a written rate's `sub` as all AKT1, not the pAKT1 the
-    row names, and let a scheme line that does not name `mod` take AKT1 in any state."""
+def test_a_scheme_reads_the_substrate_as_written():
+    """The override at the dispatch read a rate's `sub` as all AKT1, not the pAKT1 the row names,
+    and let a scheme line that does not name `mod` take AKT1 in any state."""
     library = dict(M.REGISTRY)
     library[("Dephosphorylation", "mm")] = M.written(
-        {"statement_type": "Dephosphorylation", "policy": "mm", "based_on": M.BASAL,
-         "rate": "kc/(Km + sub)", "parameters": ["kc", "Km"]},
+        {"statement_type": "Dephosphorylation", "policy": "mm", "parameters": ["kc", "Km"],
+         "scheme": "sub(mod='on') >> sub(mod='off') @ kc/(Km + amount(sub))"},
         library,
     )
     library[("Dephosphorylation", "bound")] = M.written(
@@ -332,13 +332,13 @@ def test_a_scheme_and_a_written_rate_read_the_substrate_as_written():
         (Dephosphorylation(Agent("PTEN"), _akt1(_P473), "S", "473"), "bound", "r2"),
     ]
     model, _ = M.assemble(rows, {}, library)
-    rules = {name: str(model.rules[name].rule_expression) for name in ("r1_base_removal", "r2_r0", "r2_r1")}
+    rules = {name: str(model.rules[name].rule_expression) for name in ("r1_r0", "r2_r0", "r2_r1")}
     assert rules == {
-        "r1_base_removal": "AKT1(S473='p') >> AKT1(S473='u')",
+        "r1_r0": "AKT1(S473='p') >> AKT1(S473='u')",
         "r2_r0": "PTEN(akt1=None) + AKT1(S473='p', pten=None) >> PTEN(akt1=1) % AKT1(S473='p', pten=1)",
         "r2_r1": "PTEN(akt1=1) % AKT1(S473='p', pten=1) >> PTEN(akt1=None) + AKT1(S473='u', pten=None)",
     }
-    assert str(model.observables["r1_sub"].reaction_pattern) == "AKT1(S473=('p', WILD))"
+    assert str(model.observables["r1_rate0_0_amount0"].reaction_pattern) == "AKT1(S473='p')"
 
 
 def test_rows_differing_only_in_the_written_modified_site_are_twins():
@@ -408,7 +408,8 @@ def test_a_repeat_is_the_same_statement_by_name_whatever_its_grounding():
 
 # A mechanism the agent writes; ``{extra}`` splices more fields into the definition.
 _BASE_WRITTEN = (
-    '{{"statement_type": "Phosphorylation", "policy": "saturating", "rate": "kcat / (Km + enz)", '
+    '{{"statement_type": "Inhibition+Phosphorylation", "policy": "saturating", '
+    '"rate": "kcat * enz / (Km + subj)", '
     '"parameters": ["kcat", "Km"]{extra}}}'
 )
 
@@ -419,7 +420,7 @@ _BASE_WRITTEN_DEF = json.loads(_BASE_WRITTEN.format(extra=""))
 def _written(extra=""):
     library = dict(M.REGISTRY)
     definition = json.loads(_BASE_WRITTEN.format(extra=extra))
-    library[("Phosphorylation", definition["policy"])] = M.written(definition, library)
+    library[(definition["statement_type"], definition["policy"])] = M.written(definition, library)
     return library
 
 
@@ -431,13 +432,17 @@ def test_a_policy_written_for_another_type_is_a_library_gap():
 
 
 def test_a_written_mechanism_keeps_the_reaction_and_takes_the_rate():
-    """The agent writes a mechanism when none fits; only the rate is its, so what is consumed
-    and made — and with it non-negativity — stays the base entry's."""
-    model, (emission,) = M.assemble([(_PHOSPHO, "saturating", "r1")], library=_written())
-    assert emission.parameters == ("r1_Km", "r1_kcat")
+    """Only a joint binding's rate is the agent's, so what is consumed and made — and with it
+    non-negativity — stays the base entry's."""
+    model, (_, emission) = M.assemble(
+        [(Inhibition(Agent("D"), _PHOSPHO.enz), "saturating", "d", None, "d+r1"),
+         (_PHOSPHO, "saturating", "r1", None, "d+r1")], library=_written())
+    assert emission.parameters == ("d_r1_Km", "d_r1_kcat")
     (rule,) = model.rules
-    assert rule.rate_forward.name == "r1_rate"
-    assert {s.name for s in rule.rate_forward.expr.free_symbols} == {"r1_kcat", "r1_Km", "r1_enz"}
+    assert str(rule.rule_expression) == "ERK(T185='u') >> ERK(T185='p')"
+    assert rule.rate_forward.name == "d_r1_rate"
+    assert {s.name for s in rule.rate_forward.expr.free_symbols} == {
+        "d_r1_kcat", "d_r1_Km", "d_r1_activated_by_0", "d_r1_inhibited_by_0"}
 
 
 def test_a_written_rate_names_only_what_the_mechanism_allows():
@@ -458,13 +463,13 @@ def test_a_written_rate_refuses_amount_and_says_it_reads_the_name_bare():
 
 def test_a_refused_rate_name_comes_with_the_names_it_could_have_meant():
     with pytest.raises(MechanismError, match=r"Did you mean: kcatt -> 'kcat'"):
-        _written(', "rate": "kcatt / (Km + enz)"')
+        _written(', "rate": "kcatt * enz / (Km + subj)"')
 
 
 def test_a_written_rate_does_not_read_a_starting_amount():
     """`<name>_init` is a species' start; a rate reads amounts through its roles and modifiers."""
     with pytest.raises(MechanismError, match=r"\['ERK_init'\].*amount a species starts at"):
-        _written(', "rate": "kcat * ERK_init / (Km + enz)"')
+        _written(', "rate": "kcat * ERK_init / (Km + subj)"')
 
 
 def test_a_problem_id_in_a_written_rate_says_how_it_enters():
@@ -472,7 +477,7 @@ def test_a_problem_id_in_a_written_rate_says_how_it_enters():
     `d` and got a new estimated one."""
     ids = {"d": M.SHIPPED}
     with pytest.raises(MechanismError, match=r"`d` is a parameter the problem ships.*row's binding"):
-        M.written(_BASE_WRITTEN_DEF | {"rate": "kcat * d / (Km + enz)"}, M.REGISTRY, ids)
+        M.written(_BASE_WRITTEN_DEF | {"rate": "kcat * d / (Km + subj)"}, M.REGISTRY, ids)
     with pytest.raises(MechanismError, match=r"declares \['d'\].*name yours apart"):
         M.written(_BASE_WRITTEN_DEF | {"parameters": ["kcat", "Km", "d"]}, M.REGISTRY, ids)
 
@@ -514,16 +519,18 @@ def test_a_rate_reading_a_role_the_row_leaves_empty_is_refused():
     from indra.statements import Complex
 
     library = dict(M.REGISTRY)
-    for stmt_type, base, rate in (("Phosphorylation", "basal", "k*enz"),
-                                  ("Complex", "assembly", "k*members")):
+    for stmt_type, scheme in (
+            ("Phosphorylation", "sub(mod='off') >> sub(mod='on') @ k*amount(enz)"),
+            ("Complex", "members_0(members_1=None) + members_1(members_0=None) >> "
+                        "members_0(members_1=1) % members_1(members_0=1) @ k*amount(members)")):
         library[(stmt_type, "w")] = M.written(
-            {"statement_type": stmt_type, "policy": "w", "based_on": base, "rate": rate,
-             "parameters": ["k"]},
+            {"statement_type": stmt_type, "policy": "w", "scheme": scheme, "parameters": ["k"]},
             library,
         )
     for stmt, role in ((Phosphorylation(None, Agent("ERK"), "T", "185"), "enz"),
                        (Complex([Agent("A"), Agent("B")]), "members")):
-        with pytest.raises(MechanismError, match=rf"row 'r1': the rate of 'w' reads `{role}`, which `"):
+        with pytest.raises(MechanismError,
+                           match=rf"row 'r1': mechanism 'w' reads `{role}`, which `"):
             M.assemble([(stmt, "w", "r1")], library=library)
 
 
@@ -539,7 +546,8 @@ def test_a_mechanism_for_no_statement_type_is_refused():
 def test_a_written_mechanism_cannot_shadow_a_built_in():
     """Rows recorded against a built-in entry would silently change meaning."""
     with pytest.raises(MechanismError, match="built-in"):
-        _written(', "policy": "indra_default"')
+        _library_with({"statement_type": "Phosphorylation", "policy": "indra_default",
+                       "scheme": "sub(mod='off') >> sub(mod='on') @ k", "parameters": ["k"]})
 
 
 # -- a row's parameter binding ---------------------------------------------------
@@ -634,21 +642,20 @@ def test_a_binding_reads_as_an_expression_over_parameters_or_is_refused():
 
 
 def test_a_written_mechanism_binds_like_any_entry():
-    """A written rate over a constant the reference shares binds like any entry's."""
+    """A constant the reference shares binds like any entry's."""
     library = dict(M.REGISTRY)
     library[("PopulationTransition", "sat")] = M.written(
         {
             "statement_type": "PopulationTransition",
             "policy": "sat",
-            "based_on": "mass_action",
-            "rate": "vmax / (K + source)",
+            "scheme": "source() >> target() @ vmax / (K + amount(source))",
             "parameters": ["vmax", "K"],
         },
         library,
     )
     model, (emission,) = M.assemble([(_TRANSITION, "sat", "r1", {"K": "K_half"})], library=library)
     assert set(emission.parameters) == {"r1_vmax", "K_half"}
-    assert "K_half" in str(model.expressions["r1_rate"].expr)
+    assert "K_half" in str(model.expressions["r1_rate0_0"].expr)
 
 
 # -- written mechanisms: regulators and list roles ---------------------------------
@@ -687,8 +694,7 @@ def test_a_written_rate_reads_an_input_joined_to_its_row():
 
 def test_a_rate_reads_no_regulator_by_its_kind():
     with pytest.raises(MechanismError, match=r"it names \['inhibited_by'\]"):
-        _library_with(_DIVISIVE | {"statement_type": "PopulationTransition",
-                                   "rate": "k * Ki / (Ki + inhibited_by)"})
+        _library_with(_DIVISIVE | {"rate": "k * Ki / (Ki + inhibited_by)"})
 
 
 def test_several_inputs_are_read_by_position():
@@ -702,7 +708,7 @@ def test_several_inputs_are_read_by_position():
     assert {"d_o_r1_inhibited_by_0", "d_o_r1_inhibited_by_1"} <= set(model.observables.keys())
 
 
-def test_a_written_rate_reads_a_list_role():
+def test_a_scheme_reads_a_list_role():
     """Conversion's substrate is the list `obj_from`; a rate could not read it, so substrate
     inhibition had no route but a private entry."""
     from indra.statements import Conversion
@@ -711,16 +717,16 @@ def test_a_written_rate_reads_a_list_role():
         {
             "statement_type": "Conversion",
             "policy": "haldane",
-            "based_on": M.INDRA_DEFAULT,
-            "rate": "vmax / (Km + obj_from + obj_from_0^2 / Ki)",
+            "scheme": "obj_from() >> obj_to() @ "
+                      "vmax / (Km + amount(obj_from) + amount(obj_from_0)^2 / Ki)",
             "parameters": ["vmax", "Km", "Ki"],
         }
     )
     model, _ = M.assemble(
         [(Conversion(None, [Agent("S")], [Agent("P")]), "haldane", "r1")], library=library
     )
-    rate = str(model.expressions["r1_rate"].expr)
-    assert "r1_obj_from" in rate and "r1_obj_from_0" in rate
+    read = model.expressions["r1_rate0_0"].expr.atoms(pysb.Observable)
+    assert {str(o.reaction_pattern) for o in read} == {"S()"}
 
 
 def test_a_row_binds_a_rate_to_an_expression_over_shared_ids():

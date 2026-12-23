@@ -27,15 +27,14 @@ def _mechanism(policy: str, rate: str) -> dict:
     return {
         "statement_type": "PopulationTransition",
         "policy": policy,
-        "based_on": "mass_action",
-        "rate": rate,
+        "scheme": f"source() >> target() @ {rate}",
         "parameters": ["vmax", "K"],
     }
 
 
-# Both build the reaction `conv_rate * A`; only the rule for `conv_rate` differs.
-_SATURATING = _mechanism("saturating", "vmax / (K + source)")
-_STEEPER = _mechanism("steeper", "vmax / (K + source * source)")
+# Both build the reaction `conv_rate0_0 * A`; only the rule for `conv_rate0_0` differs.
+_SATURATING = _mechanism("saturating", "vmax / (K + amount(source))")
+_STEEPER = _mechanism("steeper", "vmax / (K + amount(source)^2)")
 
 
 def _server(tmp_path):

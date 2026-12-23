@@ -1052,13 +1052,14 @@ def _stateless_catalysts(rows, emissions, constant: set[str]) -> list[str]:
     ``MEK phosphorylates MAPK`` read ``MEK{u} + MEK{p}``, which sum to the seed: ``pMAPK`` stayed
     flat in every experiment of 18 versions, and the agent never looked at that rate
     (PEtab-MCP#232)."""
+    from .mechanisms import _states
     from .notation import agent_text, statement_text
     from .statements import _catalyst, _products, _reactants
 
     out = []
     for row, e in zip(rows, emissions):
         stmt, enzyme = row[0], _catalyst(row[0])[0]
-        if enzyme is None or enzyme.mods or enzyme.activity is not None:
+        if enzyme is None or any(k[0] != "mut" for k in _states(enzyme)):
             continue
         name = _n(enzyme.name)
         forms, writers = {}, []  # the catalyst's forms other rows turn into each other, and they

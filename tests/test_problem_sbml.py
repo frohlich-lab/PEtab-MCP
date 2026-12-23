@@ -166,20 +166,19 @@ def test_a_blinded_readout_stays_a_rule():
 
 def test_a_rate_may_read_time():
     """PySB lists `time` in a rate as a modifier species, which no species is, so every model
-    whose written rate read `time` was unreadable SBML."""
+    whose rate read `time` was unreadable SBML."""
     library = dict(M.REGISTRY)
     library[("PopulationTransition", "waning")] = M.written(
         {
             "statement_type": "PopulationTransition",
             "policy": "waning",
-            "based_on": "mass_action",
-            "rate": "k*exp(-time)",
+            "scheme": "source() >> target() @ k*exp(-time)",
             "parameters": ["k"],
         },
         library,
     )
     antimony, _ = PS.to_antimony([(_TRANSITION, "waning", "r1")], {}, library)
-    assert "r1_rate := r1_k/exp(time);" in antimony
+    assert "r1_rate0_0 := r1_k/exp(time);" in antimony
     sbml = SbmlModel.from_antimony(antimony).sbml_model
     assert [r.getNumModifiers() for r in sbml.getListOfReactions()] == [0]
 
@@ -194,8 +193,7 @@ def test_a_rate_may_switch_with_piecewise():
         {
             "statement_type": "PopulationTransition",
             "policy": "stepped",
-            "based_on": "mass_action",
-            "rate": "piecewise(k_0, time < t_1, k_1)",
+            "scheme": "source() >> target() @ piecewise(k_0, time < t_1, k_1)",
             "parameters": ["k_0", "k_1", "t_1"],
         },
         library,
@@ -219,7 +217,7 @@ def test_a_rate_may_switch_with_piecewise():
     ]
     antimony, _ = PS.to_antimony(rows, {}, library)
     sbml = SbmlModel.from_antimony(antimony).sbml_model
-    for rate in ("r1_rate", "d_r2_rate"):
+    for rate in ("r1_rate0_0", "d_r2_rate"):
         math = sbml.getAssignmentRuleByVariable(rate).getMath()
         assert "piecewise" in libsbml.formulaToL3String(math), rate
 
@@ -227,11 +225,11 @@ def test_a_rate_may_switch_with_piecewise():
 def test_a_piecewise_condition_must_compare():
     """A condition that is no comparison, or a comparison outside `piecewise`, is refused with how
     to write one, rather than read as sympy's truth value of a symbol."""
-    for rate in ("k*piecewise(1, source, 0)", "k*(time < t_1)"):
+    for rate in ("k*piecewise(1, subj, 0)", "k*(time < t_1)"):
         with pytest.raises(M.MechanismError, match="compare only in a piecewise condition"):
             M.written(
                 {
-                    "statement_type": "PopulationTransition",
+                    "statement_type": "Activation+PopulationTransition",
                     "policy": "bad",
                     "based_on": "mass_action",
                     "rate": rate,
@@ -802,6 +800,36 @@ def test_a_nondepleting_ligand_occupies_without_being_used_up():
     assert vacate[1] == ["R(l=None)"]
 
 
+def test_a_degraded_receptor_takes_its_nondepleting_ligands_with_it():
+    """The copy an occupied receptor holds never joins the free ligand."""
+    from indra.statements import Complex, DecreaseAmount
+
+    reactions = _reactions(
+        [(Complex([Agent("R"), Agent("L")]), "nondepleting", "b"),
+         (Complex([Agent("R"), Agent("M")]), "nondepleting", "c"),
+         (DecreaseAmount(None, Agent("R")), "indra_default", "d")],
+        {name: Agent(name) for name in "RLM"},
+    )
+    lost = [taken for taken, made in reactions if not made]
+    assert sorted(len(species.split("._br_")) for (species,) in lost) == [1, 2, 2, 3]
+    assert all(sum(s.startswith(f"{x}(r=None") for s in made)
+               == sum(s.startswith(f"{x}(r=None") for s in taken)
+               for taken, made in reactions for x in "LM")
+
+
+def test_a_state_a_conversion_makes_beside_a_row_binding_it_is_taken_in_the_other():
+    """BioNetGen refuses a molecule made short of a site (`X -> X{pS1}` beside `Y binds X`)."""
+    from indra.statements import Complex, Conversion
+
+    pS1 = Agent("X", mods=[ModCondition("phosphorylation", "S", "1")])
+    reactions = _reactions(
+        [(Conversion(None, [Agent("X")], [pS1]), "mass_action", "b"),
+         (Complex([Agent("Y"), Agent("X")]), "indra_default", "a")],
+        {"X": Agent("X"), "Y": Agent("Y")},
+    )
+    assert (["X(S1='u', y=None)"], ["X(S1='p', y=None)"]) in reactions
+
+
 def test_a_processive_step_sets_every_listed_site():
     """A substrate goes from unmodified to modified at both of its sites in one step."""
     sub = Agent._from_json(
@@ -978,8 +1006,7 @@ def test_a_written_rate_leaves_no_unread_rules():
         {
             "statement_type": "PopulationTransition",
             "policy": "sat",
-            "based_on": "mass_action",
-            "rate": "vmax / (K + source)",
+            "scheme": "source() >> target() @ vmax / (K + amount(source))",
             "parameters": ["vmax", "K"],
         },
         library,

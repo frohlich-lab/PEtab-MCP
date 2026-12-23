@@ -381,12 +381,11 @@
    {
     "statement_type": "IncreaseAmount",
     "policy": "w",
-    "rate": "ks*(1 + subj/K)",
+    "scheme": "None >> obj() @ ks*(1 + amount(subj)/K)",
     "parameters": [
      "ks",
      "K"
-    ],
-    "based_on": "indra_default"
+    ]
    }
   ]
  },
