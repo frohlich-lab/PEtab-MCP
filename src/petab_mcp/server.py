@@ -1507,7 +1507,7 @@ def _make_changes_statements_doc(bound: bool = True, held: dict[str, Any] | None
         "with other rows (`kf=k_on` on each), or with a parameter the problem ships, or fix it to "
         "a number (`kf=0.5`). One binding keyed by prefixes joined by `+` "
         "(`bindings={'r1+r2': 'cascade'}`) folds rows that link up into one rate law of the row "
-        "joined last: `r1: RAF phosphorylates MEK` and `r2: MEK phosphorylates ERK` (a `rate`, "
+        "joined last: `r1: RAF phosphorylates MEK` and `r2: MEK{p} phosphorylates ERK` (a `rate`, "
         "its `statement_type` `Phosphorylation+Phosphorylation`): ERK a reactant, MEK folded "
         "away (read in the rate or not), RAF read in the rate, as is an input of each row that is "
         "no step of the reaction, or the binding is refused. An activation or "

@@ -214,7 +214,7 @@ def test_a_kinase_context_becomes_a_rate_factor():
                 (IncreaseAmount(_p("E", "Y1"), Agent("X")), INDRA_DEFAULT, "syn"),
                 (IncreaseAmount(_p("E", "S2"), Agent("Y")), "mass_action", "syn2"),
                 (DecreaseAmount(_p("E", "Y1"), Agent("X")), INDRA_DEFAULT, "deg"),
-                (DecreaseAmount(_p("E", "S2"), Agent("Y")), "release", "deg2"),
+                (DecreaseAmount(_p("E", "S2"), Agent("Y")), INDRA_DEFAULT, "deg2"),
                 (Phosphorylation(Agent("K"), Agent("E"), "Y", "1"), INDRA_DEFAULT, "y1"),
                 (Phosphorylation(Agent("K"), Agent("E"), "S", "2"), INDRA_DEFAULT, "s2"),
             ],

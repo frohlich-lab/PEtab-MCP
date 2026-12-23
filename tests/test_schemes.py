@@ -130,6 +130,8 @@ _REAL = [
 ] + [
     (lambda: Conversion(Agent("E"), [Agent("A")], [Agent("B")]), p)
     for p in ("mass_action", "release", "indra_default")
+] + [
+    (lambda: DecreaseAmount(Agent("MDM2"), Agent("TP53")), "indra_default")
 ]
 
 
@@ -552,7 +554,7 @@ _PP_MEK = Agent("MEK", mods=[ModCondition("phosphorylation", "S", "218"),
         ((_RAF_MEK, Dephosphorylation(_RAF, _MEK, "S", "218"), _MEK_ERK),
          "kcat*enz_0", "ERK(T185='u') >> ERK(T185='p')", {"modulated_by": ["RAF"]}),
         # RAF, the input, is what the end changes: read, it takes part, no regulator of it.
-        ((_RAF_MEK, Phosphorylation(_MEK, _RAF, "S", "338")),
+        ((_RAF_MEK, Phosphorylation(_P_MEK, _RAF, "S", "338")),
          "kcat*enz_0", "RAF(S338='u') >> RAF(S338='p')", {}),
         # A self-modification is driven by its enzyme, here the active EGFR EGF makes.
         ((Activation(Agent("EGF"), Agent("EGFR"), "kinase"),
@@ -715,7 +717,7 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
          {"rate": "kcat"}, r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
         # The input the last row changes, its reactant, carries nothing of the row it drives:
         # RAF -> MEK -> RAF{pS338} at `kcat` is MEK held constant.
-        (None, (_RAF_MEK, Phosphorylation(_MEK, _RAF, "S", "338")), {"rate": "kcat"},
+        (None, (_RAF_MEK, Phosphorylation(_P_MEK, _RAF, "S", "338")), {"rate": "kcat"},
          r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
         # What the reaction makes acts on it only with the product present, which J holds absent.
         (None, (Inhibition(_B, _A), Conversion(None, [_A_ON], [_B])), {"rate": "kcat"},

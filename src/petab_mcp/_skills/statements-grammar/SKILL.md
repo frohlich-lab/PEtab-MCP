@@ -21,7 +21,7 @@ and its parameter bindings.
     E autophosphorylates at Y10     Autophosphorylation
     A binds B                       Complex
     E increases B, B is produced    IncreaseAmount
-    E decreases B, B is degraded    DecreaseAmount
+    E decreases B, B is degraded    DecreaseAmount; frees its partner
     A + B -> C by E                 Conversion; `by E` optional, `nothing` for no product
     A becomes B                     PopulationTransition
     A moves from cytoplasm to nucleus    Translocation
@@ -66,12 +66,12 @@ table never sets.
     statements=["c: C inhibits E", "r1: E phosphorylates S at T20"], bindings={"c+r1": "mm"}
 
 One binding over rows that link up folds them into one rate law of the row joined last. An
-activation or inhibition is an input, read by its role; a rate moving with it the way no path of
-the rows does is refused, as is a row, no step, that nothing read drives. An enzyme acts in the
-form rows turn it to: RAF -> MEK -> ERK is ERK's step, RAF read (`enz_0`). What a row takes is as
-written: `F activates C` drives `C{activity:on} -> B`, not `C -> B`. Rows feeding the last row's
-reaction are its steps: `A -> B` and `B -> C` fold to `A -> C`; nothing else may need a folded
-form. A role both fill alike is bare (`enz`), else by position (`subj_0`). A joint binding takes a
+activation or inhibition is an input, read by its role; a rate moving with it as no path of the
+rows does is refused, as is a row, no step, that nothing read drives. Write the form a row
+takes or acts in: RAF turning MEK to `MEK{pS218}` drives `MEK{pS218} phosphorylates ERK` (`enz_0`
+RAF), not bare `MEK`; `F activates C` drives `C{activity:on} -> B`, not `C -> B`. Rows feeding
+it are its steps: `A -> B` and `B -> C` fold to `A -> C`; nothing else may need a folded form.
+A role both fill alike is bare (`enz`), else by position (`subj_0`). A joint binding takes a
 `rate`; a `scheme` writes one row.
 
 ## The mechanism library
@@ -115,7 +115,7 @@ read in every rule it acts on.
 
 ## Edits
 
-    {"op": "add_row", "row": "r2: B is degraded", "binding": "release"}
+    {"op": "add_row", "row": "r2: A -> B", "binding": "mass_action"}
     {"op": "replace_row", "row": "r2: E decreases B"}
     {"op": "rebind", "prefix": "r2", "binding": "indra_default"}
     {"op": "remove_row", "prefix": "r2"}

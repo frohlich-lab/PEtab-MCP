@@ -1636,7 +1636,8 @@ def test_the_statements_view_names_an_input_of_a_chain_by_its_form(tmp_path):
         "mechanisms": [{"statement_type": "Inhibition+Activation+Phosphorylation",
                         "policy": "fold", "parameters": ["k"], "based_on": "indra_default",
                         "rate": "k*subj_1/(1 + subj_0)"}]})["applied"] is True
-    assert "binding x+y+p: fold; inhibited by D{pS5} (" in _text(
+    # A D{pS5} is a D too, so either form moves K both ways.
+    assert "binding x+y+p: fold; modulated by D{pS5}, modulated by D\n" in _text(
         mcp, "get_model", {"format": "statements"})
 
 
@@ -2861,9 +2862,9 @@ def test_a_regulator_enters_through_a_row_of_its_own(tmp_path):
 #: rate (`r1+r2+r3`), C makes the catalyst and takes it away, so the chain implies `modulated by
 #: C`, an input only its rate signs. `_ALSO_MODULATED` is a second such chain, through F.
 _MODULATED = ["r1: C phosphorylates E at S1", "r2: C dephosphorylates E at S1",
-              "r3: E phosphorylates A at S3"]
+              "r3: E{pS1} phosphorylates A at S3"]
 _ALSO_MODULATED = ["s1: C phosphorylates F at S1", "s2: C dephosphorylates F at S1",
-                   "s3: F phosphorylates B at S3"]
+                   "s3: F{pS1} phosphorylates B at S3"]
 
 
 def _modulated(rate, *parameters):
@@ -3577,7 +3578,7 @@ def test_a_chain_reports_what_its_rate_implies_when_a_folded_row_changes(tmp_pat
     out = _call(mcp, "make_changes", {
         "justification": "x",
         "statements": ["r1: C phosphorylates E at S1", "r2: C dephosphorylates E at S1",
-                       "r3: E phosphorylates A at S3"],
+                       "r3: E{pS1} phosphorylates A at S3"],
         "bindings": {"r1+r2+r3": "fold"},
         "mechanisms": [{"statement_type": "Phosphorylation+Dephosphorylation+Phosphorylation",
                         "policy": "fold", "rate": "k*enz_0", "parameters": ["k"]}],

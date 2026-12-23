@@ -1410,6 +1410,13 @@ def statements_to_antimony(
         for molecule, sites in e.sites_added.items():
             for site, states in sites.items():
                 added.setdefault((molecule, site), (states, []))[1].append(i)
+    if large := [" + ".join(e.folded + (e.prefix,)) for e in emissions if e.unfollowed]:
+        warnings.append(M.warning(
+            M.SOURCE_EDIT,
+            f"the rows of binding {'; '.join(large)} make too many forms to follow what drives "
+            "their reaction: each input is recorded as `modulated by`, and no row is checked to "
+            "drive it. Bind some rows apart for that.",
+        ))
     if added:
         listed = ", ".join(
             f"{molecule} {site} {states or '(binding)'} (`statements[{', '.join(map(str, at))}]`)"
@@ -1578,9 +1585,9 @@ def _statements_base(session, rebuilt: bool) -> dict | None:
 
 def refuse_reversed_chains(record: dict) -> None:
     """Refuse a row whose rate moves the way no path of the rows folded into it does
-    (:attr:`mechanisms.Emission.implied`, :func:`influence.signs`), or whose reactions move against
-    its chain on the version's bounds (:func:`regulation._taken`). A direction the
-    rate cannot show stays ``modulated by``."""
+    (:attr:`mechanisms.Emission.implied`, :class:`influence.Network`), or whose reactions move
+    against its chain on the version's bounds (:func:`regulation._taken`). A direction the rate
+    cannot show stays ``modulated by``."""
     from indra.statements import Agent, stmts_from_json
 
     from . import regulation

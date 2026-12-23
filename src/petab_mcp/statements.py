@@ -127,7 +127,8 @@ REGULATOR_NAME = re.compile(rf"(?:{'|'.join(REGULATORS)})(?:_\d+)?")
 #: What a joint binding joins its rows' prefixes by, and a joint mechanism its statement types, in
 #: the same order (``bindings={"r1+r2": ...}`` for a ``Phosphorylation+Phosphorylation``): one
 #: mechanism over statements that link up, each row still one claim, a causal chain coarse-grained
-#: into one rate law (``RAF phosphorylates MEK`` and ``MEK phosphorylates ERK``, RAF read in ERK's).
+#: into one rate law (``RAF phosphorylates MEK`` and ``MEK{p} phosphorylates ERK``, RAF read in
+#: ERK's).
 JOIN = "+"
 #: Fields INDRA's JSON writes for every statement type, besides the type's own.
 _COMMON = ("type", "id", "evidence", "belief", "supports", "supported_by", "matches_hash", "sbo")

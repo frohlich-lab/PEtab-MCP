@@ -697,16 +697,15 @@ def test_a_conversion_makes_its_products_in_the_states_they_write():
     assert reaction == (["A()", "A()"], ["D(Y1='p')"])
 
 
-def test_a_release_frees_the_partner_it_was_bound_to():
-    """An internalised ligand is degraded and its receptor recycles; INDRA's degradation
-    deletes the whole complex, receptor included."""
+def test_a_degradation_frees_the_partner_it_was_bound_to():
+    """An internalised ligand is degraded and its receptor recycles."""
     from indra.statements import Complex, DecreaseAmount
 
     bound = Agent("L", bound_conditions=[BoundCondition(Agent("R"))])
     reactions = _reactions(
         [
             (Complex([Agent("L"), Agent("R")]), INDRA_DEFAULT, "bind"),
-            (DecreaseAmount(None, bound), "release", "deg"),
+            (DecreaseAmount(None, bound), INDRA_DEFAULT, "deg"),
         ],
         {"R": Agent("R"), "L": Agent("L")},
     )

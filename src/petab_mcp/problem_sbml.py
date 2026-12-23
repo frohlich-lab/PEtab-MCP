@@ -745,17 +745,25 @@ def _seed(model: pysb.Model, monomers: list[pysb.Monomer]) -> None:
 MAX_COMPLEX = 20
 
 
-def _expand(model: pysb.Model) -> None:
-    """Fill in BioNetGen's expansion of ``model`` from its seeds. Left empty when nothing is seeded
-    (populations that only interconvert), which PySB refuses to expand, or nothing fires, whose
-    network BioNetGen refuses to write.
+class _Hash(dict):
+    """A dict PySB hands BioNetGen as the hash it reads."""
 
-    Expanded with complexes capped at :data:`MAX_COMPLEX` molecules, and refused when one reaches
-    it: statements that let complexes chain without end (A and B each dimerising with
-    itself and with the other, every molecule then holding a free site for the next) otherwise
+    def __str__(self) -> str:
+        return "{" + ",".join(f"{k}=>{v}" for k, v in self.items()) + "}"
+
+
+def _expand(model: pysb.Model, most: dict[str, int] | None = None) -> None:
+    """Fill in BioNetGen's expansion of ``model`` from its seeds, no complex holding a molecule more
+    than ``most`` times. Left empty when nothing is seeded (populations that only interconvert),
+    which PySB refuses to expand, or nothing fires, whose network BioNetGen refuses to write.
+
+    With no ``most``, expanded with complexes capped at :data:`MAX_COMPLEX` molecules, and refused
+    when one reaches it: statements that let complexes chain without end (A and B each dimerising
+    with itself and with the other, every molecule then holding a free site for the next) otherwise
     keep BioNetGen expanding until the client gives up, call after call, with nothing said."""
     try:
-        generate_equations(model, max_agg=MAX_COMPLEX)
+        generate_equations(model, **(
+            {"max_stoich": _Hash(most)} if most else {"max_agg": MAX_COMPLEX}))
     except NoInitialConditionsError:
         pass
     except Exception as exc:  # BioNetGen fails as a bare Exception or an OSError
@@ -763,7 +771,8 @@ def _expand(model: pysb.Model) -> None:
             raise ModelUpdateError(
                 f"Expanding the statements into reactions failed: {exc}"
             ) from exc
-    grown = [sp for sp in model.species if len(sp.monomer_patterns) >= MAX_COMPLEX]
+    grown = [] if most else [
+        sp for sp in model.species if len(sp.monomer_patterns) >= MAX_COMPLEX]
     if grown:
         kinds = sorted({mp.monomer.name for mp in grown[0].monomer_patterns})
         raise ModelUpdateError(
