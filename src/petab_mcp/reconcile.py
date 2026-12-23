@@ -91,13 +91,21 @@ ZERO_SHOT_MODEL_ID = "zero_shot_problem"
 # way by test_seed_model.test_the_reserved_word_list_matches_libantimony, so a libantimony
 # release that adds or drops a keyword is caught rather than silently mis-filtered.
 #
-# It covers the grammar ONLY. The other family of unusable ids — MathML's reserved constants
-# (`time`, `pi`, `avogadro`, `exponentiale`, `true`/`false`, `inf`/`nan`) — is NOT listed here
-# because :func:`_declarable_id` asks libSBML about those instead of keeping a second list that
-# could drift out of step with the first.
+# It covers the grammar, and the spellings of MathML's constants that Antimony reserves and
+# :func:`parse_formula` reads as names (`True`, `INF`). The constants themselves (`time`, `pi`,
+# `avogadro`, `exponentiale`, `true`/`false`, `inf`/`nan`) are NOT listed here because
+# :func:`_declarable_id` asks libSBML about those instead of keeping a second list that could
+# drift out of step with the first.
 _ANTIMONY_RESERVED = frozenset(
     {
         "DNA",
+        "FALSE",
+        "False",
+        "INF",
+        "NAN",
+        "NaN",
+        "TRUE",
+        "True",
         "after",
         "at",
         "compartment",
@@ -124,6 +132,29 @@ _ANTIMONY_RESERVED = frozenset(
 )
 
 
+#: Formulas are read as PEtab math, Antimony and a written rate read them: ``log`` is the natural
+#: log, and a constant is only its own spelling. libSBML's defaults read ``log`` as log10, and an
+#: id ``Pi`` or ``Time`` as the constant.
+_FORMULA_MATH = libsbml.L3ParserSettings()
+_FORMULA_MATH.setParseLog(libsbml.L3P_PARSE_LOG_AS_LN)
+_FORMULA_MATH.setComparisonCaseSensitivity(libsbml.L3P_COMPARE_BUILTINS_CASE_SENSITIVE)
+
+
+def parse_formula(formula: str):
+    """``formula`` as libSBML math (:data:`_FORMULA_MATH`), ``None`` if it does not read. Python's
+    ``**`` is read as the parser's ``^``, which binds and associates as ``**`` does (``-a^2`` is
+    ``-(a^2)``, ``a^b^c`` is ``a^(b^c)``), so the formula means what it says in Python."""
+    return libsbml.parseL3FormulaWithSettings(formula.replace("**", "^"), _FORMULA_MATH)
+
+
+def takes_log_base(formula: str) -> bool:
+    """Whether ``formula`` calls ``log(x, b)``, whose base libSBML reads first and PEtab math and
+    sympy last. ``log10(x)`` is a MathML ``<log/>`` too, so those are counted out."""
+    math = parse_formula(formula)
+    logs = 0 if math is None else libsbml.writeMathMLToString(math).count("<log/>")
+    return logs > len(re.findall(r"\blog10\s*\(", formula))
+
+
 def _declarable_id(sid: str) -> bool:
     """Whether ``sid`` can be DECLARED as a model entity in the seed.
 
@@ -144,7 +175,7 @@ def _declarable_id(sid: str) -> bool:
     """
     if not sid.isidentifier() or sid in _ANTIMONY_RESERVED:
         return False
-    ast = libsbml.parseL3Formula(sid)
+    ast = parse_formula(sid)
     return ast is not None and ast.getType() == libsbml.AST_NAME
 
 
@@ -285,7 +316,7 @@ def formula_identifiers(formula: Any) -> set[str]:
         if not formula_symbols(formula):  # non-string, non-finite cell -> nothing to parse
             return set()
         text = str(formula)
-    ast = libsbml.parseL3Formula(text)
+    ast = parse_formula(text)
     if ast is None:
         return formula_symbols(formula)
     return _ast_names(ast)
@@ -563,7 +594,7 @@ def _set_parametric_ic(sm, sid: str, value: float, scale: tuple[str, str] | None
     ia = sm.createInitialAssignment()
     ia.setSymbol(sid)
     formula = init_id if scale is None else f"{init_id} {scale[0]} {scale[1]}"
-    ia.setMath(libsbml.parseL3Formula(formula))
+    ia.setMath(parse_formula(formula))
     return init_id
 
 
@@ -1020,9 +1051,11 @@ def _formula_roles(formula, candidates: set[str]) -> dict[str, str | None]:
     constant beside the scaled term, which pyPESTO would fold into the scaling) is ``None``. Every
     candidate is ``None`` if the formula does not parse."""
     import sympy as sp
+    from petab.v2.math import sympify_petab
 
-    expr = _sympify_real(str(formula))
-    if expr is None:
+    try:
+        expr = sympify_petab(formula)
+    except ValueError:
         return dict.fromkeys(candidates)
     symbols = {s.name: s for s in expr.free_symbols if s.name in candidates}
     roles: dict[str, str | None] = dict.fromkeys(candidates)
@@ -1746,42 +1779,6 @@ def _noise_expr_and_observable(problem, pid: str, rows):
         return None
 
 
-def _sympify_real(formula: str):
-    """``sympify(formula)`` with every free SYMBOL declared real, or ``None`` if it will not parse.
-
-    petab builds its formulas with ``real=True`` assumptions and ``Symbol(x) != Symbol(x, real=True)``,
-    so an assumption-free parse silently fails to cancel against the noise expression — which is why
-    a gain the observable formula names DIRECTLY was never detected.
-
-    Binding names via ``locals`` must skip anything sympy resolves as a CALLABLE:
-    :func:`formula_symbols` is a bare identifier regex, so ``scale * exp(-k*t)`` yields ``exp`` too,
-    and binding ``exp -> Symbol('exp')`` makes the parse raise ``'Symbol' object is not callable``.
-    Swallowed by the caller's ``except``, that turned every observable whose formula uses ``exp`` /
-    ``log`` / ``sqrt`` / ``piecewise`` into "no amplitude", losing gain normalisation entirely and
-    judging its sigma in the un-normalised coordinate — the same wrong-coordinate verdict the
-    real=True change was made to fix. None of the problems this was measured on has a call in an
-    observableFormula, so none of them covers it; an agent-authored model will.
-    """
-    try:
-        import sympy as sp
-
-        # Skip by CALL SYNTAX, not by sympy's namespace. `callable(getattr(sp, name, None))`
-        # catches `exp`/`log`/`sqrt` but misses `log10`, which sympy has no attribute for and
-        # PEtab uses freely — binding it as a Symbol raises exactly the same way. An identifier
-        # immediately followed by `(` is a call whatever sympy knows about it; sympify then
-        # builds an undefined Function for it, which is fine here since only the multiplicative
-        # structure matters.
-        called = set(re.findall(r"(?<![\w.])([A-Za-z_]\w*)\s*\(", formula))
-        names = {
-            n
-            for n in formula_symbols(formula)
-            if n not in called and not callable(getattr(sp, n, None))
-        }
-        return sp.sympify(formula, locals={n: sp.Symbol(n, real=True) for n in names})
-    except Exception:  # noqa: BLE001 - advisory scale only; caller fails open
-        return None
-
-
 def _observable_amplitude(problem, observable_id: str, noise_expr):
     """The multiplicative AMPLITUDE of ``observable_id`` — a factor appearing in BOTH the observable
     formula and the noise formula (a per-gel ``s_gel1``) — as a sympy
@@ -1803,6 +1800,7 @@ def _observable_amplitude(problem, observable_id: str, noise_expr):
         return None
     try:
         import sympy as sp
+        from petab.v2.math import sympify_petab
 
         scaling = observable_scaling_ids(problem)
         candidates = sorted((s for s in noise_expr.free_symbols if str(s) in scaling), key=str)
@@ -1823,14 +1821,12 @@ def _observable_amplitude(problem, observable_id: str, noise_expr):
         # truth fails.
         # The per-candidate tests below are exactly the ones this function already applied to a
         # lone candidate, so nothing that was not a pure dual-role gain becomes one.
-        # real=True on every symbol, matching how petab builds its formulas. A bare `sympify`
+        # petab's reader, whose symbols are real as the noise expression's are. A bare `sympify`
         # yields assumption-free symbols, and `Symbol(x) != Symbol(x, real=True)`, so
         # `simplify(obs_expr / candidate)` would not cancel and `_is_pure_gain` would reject a
         # gain the formula names DIRECTLY — a readout `s_A * (...)` with noise `s_A * rho_A` is
         # exactly that case.
-        obs_expr = _sympify_real(str(odf.loc[observable_id, OBSERVABLE_FORMULA]))
-        if obs_expr is None:
-            return None
+        obs_expr = sympify_petab(odf.loc[observable_id, OBSERVABLE_FORMULA])
         obs_expr = _resolve_observable_parameters(problem, observable_id, obs_expr)
         gains = [c for c in candidates if _is_pure_gain(c, noise_expr, obs_expr)]
         if not gains:

@@ -613,6 +613,35 @@ def test_a_readout_formula_takes_pythons_power():
     assert libsbml.formulaToL3String(rule.getMath()) == "-(pERK / tERK)^3 + tERK^(2^-1)"
 
 
+def test_a_formula_reads_log_and_names_as_a_rate_does():
+    """libSBML's defaults read `log` as log10, where a rate's is the natural log, and a parameter
+    `Pi` (inorganic phosphate) as 3.14159, in a readout and a seed alike."""
+    antimony, _ = PS.to_antimony(
+        [(_TRANSITION, "mass_action", "r1")],
+        {"naive": Agent("naive")},
+        formulas={"readout_x": "Vmax*Pi/(Km + Pi)*log(naive) + log10(naive)"},
+        seeds=[("naive", Agent("naive"), "Pi*Time")],
+    )
+    sbml = SbmlModel.from_antimony(antimony).sbml_model
+    rule = sbml.getAssignmentRuleByVariable("readout_x")
+    assert libsbml.formulaToL3String(rule.getMath()) == (
+        "(Vmax * Pi / (Km + Pi)) * ln(naive) + log10(naive)"
+    )
+    assert "<pi/>" not in libsbml.writeMathMLToString(rule.getMath())
+    assert _ia(sbml, "naive") == "Pi * Time"
+    assert {"Pi", "Time", "Vmax", "Km"} <= {p.getId() for p in sbml.getListOfParameters()}
+
+
+@pytest.mark.parametrize("log", ["log(naive, 2)", "log(10, naive)", "log10(naive) + log(naive, 2)"])
+def test_a_log_to_a_base_is_refused(log):
+    """libSBML reads `log(x, 2)` as the log of 2 to base x, a rate as the log of x to base 2."""
+    for given in ({"formulas": {"readout_x": log}}, {"seeds": [("naive", Agent("naive"), log)]}):
+        with pytest.raises(ModelUpdateError, match=r"write the log of x to base b as `log\(x\)/"):
+            PS.to_antimony(
+                [(_TRANSITION, "mass_action", "r1")], {"naive": Agent("naive")}, **given
+            )
+
+
 def test_a_readout_formula_reads_an_agent_only_through_amounts():
     """Naming an agent in a formula without declaring it in `amounts` made a parameter of that
     name, so the readout measured a fitted constant instead of the species (`readout_x := X`,

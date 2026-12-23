@@ -1006,19 +1006,35 @@ def test_a_partial_amplitude_overlap_does_not_divide():
     assert {a} <= (a * sigma).free_symbols  # bare Symbol still works
 
 
-def test_observable_formulas_with_function_calls_still_parse():
-    """`formula_symbols` is a bare identifier regex, so it reports `exp`/`log10` as symbols.
-    Binding those through `sympify(locals=...)` raises "'Symbol' object is not callable", which
-    the caller swallows into "no amplitude" — silently losing gain normalisation for every
-    observable whose formula uses a function, and judging its sigma in the un-normalised
-    coordinate. `log10` is the case a sympy-namespace check misses: sympy has no such attribute."""
-    from petab_mcp.reconcile import _sympify_real
+@pytest.mark.parametrize(
+    "formula",
+    ["g*exp(-k*t)", "log10(y)*g", "piecewise(a, t > 1, b)*g", "g*(2*A_2 + x)", "g*S", "g*N",
+     "g*beta", "g*lambda"],
+)
+def test_a_gain_is_found_whatever_else_its_formula_reads(formula):
+    """A formula sympy did not read (a function it lacks, a model id it holds a function or a
+    keyword by) had no roles and no amplitude: its scaling was fitted instead of solved, and its
+    sigma judged in the un-normalised coordinate."""
+    import pandas as pd
+    import sympy as sp
 
-    for formula in ("scale * exp(-k*t) + offset", "log10(y)*s", "piecewise(a, t > 1, b)*gain"):
-        assert _sympify_real(formula) is not None, formula
-    # and the plain case the real=True binding exists for still resolves
-    expr = _sympify_real("s_A * (2*A_2 + x)")
-    assert expr is not None and all(sym.is_real for sym in expr.free_symbols)
+    from petab_mcp import reconcile as R
+
+    assert R._formula_roles(formula, {"g"}) == {"g": R.INNER_TYPE_SCALING}
+    obs = pd.DataFrame(
+        {"observableId": ["o"], "observableFormula": [formula], "noiseFormula": ["g*rho"]}
+    ).set_index("observableId")
+    meas = pd.DataFrame(
+        {"observableId": ["o"], "simulationConditionId": ["c"], "time": [0.0], "measurement": [1.0]}
+    )
+    pdf = pd.DataFrame(
+        {"parameterScale": "lin", "lowerBound": 0.0, "upperBound": 9.0, "nominalValue": 1.0,
+         "estimate": 1},
+        index=pd.Index(["g", "rho"], name="parameterId"),
+    )
+    p = _upgraded(observable_df=obs, measurement_df=meas, parameter_df=pdf)
+    g, rho = sp.symbols("g rho", real=True)
+    assert R._observable_amplitude(p, "o", g * rho) == g
 
 
 # --- a scale the noise formula names, behind an offset (isensee) ----------------------------

@@ -86,7 +86,7 @@ from . import mechanisms as M
 from . import reduction, regulation
 from .errors import MechanismError, ModelUpdateError
 from .protocols import Input, hold
-from .reconcile import SEED_INITIAL_VALUE
+from .reconcile import SEED_INITIAL_VALUE, parse_formula, takes_log_base
 
 
 def to_antimony(
@@ -498,10 +498,13 @@ def _declare(
 
 
 def _parse(formula: str):
-    """``formula`` as libSBML's L3 parser reads it, Python's ``**`` read as its ``^``. The parser
-    has no ``**``, and its ``^`` binds and associates as ``**`` does (``-a^2`` is ``-(a^2)``,
-    ``a^b^c`` is ``a^(b^c)``), so the formula means what it says in Python."""
-    return libsbml.parseL3Formula(formula.replace("**", "^"))
+    """An agent's ``formula`` as libSBML math, ``None`` if it does not read."""
+    if takes_log_base(formula):
+        raise ModelUpdateError(
+            f"{formula!r}: `log` takes one argument here; write the log of x to base b as "
+            "`log(x)/log(b)`"
+        )
+    return parse_formula(formula)
 
 
 def _initial_expression(sbml_model, placeholder: str, species: str, formula: str) -> None:

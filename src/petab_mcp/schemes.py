@@ -394,11 +394,13 @@ def _notation_amounts(text: str) -> tuple[str, tuple[str, ...]]:
 
 
 def _rate(text: str) -> _Rate:
-    """A rate's parameters (its names outside ``amount()``) and its ``amount()`` patterns."""
+    """A rate's parameters (its names outside ``amount()``) and its ``amount()`` patterns. Its
+    ``text`` is the tree checked here, written out: in the agent's spelling a pattern
+    (`amount( sub )`) was not found again, and sympy evaluated it."""
     written = text
     text, agents = _notation_amounts(text)
     try:
-        tree = ast.parse(text, mode="eval").body
+        tree = ast.parse(text.replace("^", "**"), mode="eval").body
     except SyntaxError:
         raise MechanismError(
             f"rate {written!r} does not read: an expression over the rate's parameters, `time`, "
@@ -451,7 +453,9 @@ def _rate(text: str) -> _Rate:
             raise MechanismError(f"rate {text!r}: {ast.unparse(node)!r} is not allowed")
 
     visit(tree)
-    return _Rate(tuple(sorted(set(names))), tuple(amounts), text, agents, tuple(regulators))
+    return _Rate(
+        tuple(sorted(set(names))), tuple(amounts), ast.unparse(tree), agents, tuple(regulators)
+    )
 
 
 def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):

@@ -38,14 +38,12 @@ from petab.v1.math import sympify_petab
 from petab.v2.C import TARGET_ID
 
 from .errors import ProtocolError
+from .reconcile import parse_formula, takes_log_base
 
 #: The file, beside ``problem.yaml``.
 FILENAME = "inputs.tsv"
 _COLUMNS = ("inputId", "formula", "conditionInputs")
 _ID = re.compile(r"[A-Za-z_]\w*")
-#: PEtab's ``log`` is the natural log; libSBML's L3 parser reads it as log10 unless told.
-_PETAB_MATH = libsbml.L3ParserSettings()
-_PETAB_MATH.setParseLog(libsbml.L3P_PARSE_LOG_AS_LN)
 
 
 @dataclass(frozen=True)
@@ -103,6 +101,11 @@ def read(directory: str | Path) -> tuple[Input, ...]:
                 f"{where}: {row.formula!r} is no PEtab math; write the protocol as "
                 "dose*piecewise(0, time < t_on, 1)"
             ) from None
+        if takes_log_base(row.formula):
+            raise ProtocolError(
+                f"{where}: write the log of x to base b as `log(x)/log(b)`; Antimony and SBML read "
+                "the base of `log(x, b)` first"
+            )
         if "time" not in names:
             raise ProtocolError(
                 f"{where}: {row.formula!r} does not change within a period; set it in the "
@@ -163,4 +166,4 @@ def hold(model: libsbml.Model, species_id: str, item: Input) -> None:
             parameter.setValue(0.0)
     rule = model.createAssignmentRule()
     rule.setVariable(species_id)
-    rule.setMath(libsbml.parseL3FormulaWithSettings(item.formula, _PETAB_MATH))
+    rule.setMath(parse_formula(item.formula))

@@ -377,6 +377,26 @@ def _assemble_written(scheme, entities=None):
     return M.assemble([(_PHOSPHO(), "w", "r1")], entities or {}, library)
 
 
+@pytest.mark.parametrize("amount", ["amount( sub )", "amount(sub(mod = \"off\"))"])
+def test_an_amount_reads_however_it_is_spaced_and_quoted(amount):
+    """Only the spelling `ast.unparse` gives was found again in the rate, so any other raised
+    TypeError out of make_changes. A power keeps its parentheses."""
+    model, _ = _assemble_written(
+        f"enz() + sub(mod='off') >> enz() + sub(mod='on') @ kf^(2*{amount})"
+    )
+    (rate,) = model.expressions
+    assert rate.expr.is_Pow and str(rate.expr.exp).startswith("2*")
+
+
+def test_a_scheme_rate_calls_no_builtin(tmp_path):
+    """Python reads a name by its NFKC form, so a full-width `p` called `open`."""
+    made = tmp_path / "made"
+    with pytest.raises(MechanismError):
+        _assemble_written("enz() + sub(mod='off') >> enz() + sub(mod='on') "
+                          f"@ kf*amount( o\uff50en(file='{made}', mode='w') )")
+    assert not made.exists()
+
+
 def test_numbered_sites_a_scheme_adds_are_not_slips_of_each_other():
     """`dom1` and `dom2` differ by one character but are two sites, not a slip of one name."""
     model, _ = _assemble_written(
