@@ -40,7 +40,11 @@ import re
 from typing import Any
 
 from . import criteria
-from .constants import MERGE_PRICE_UNRELIABLE_MOVE, PARAMETER_AT_BOUND_RELATIVE_TOL
+from .constants import (
+    AT_BEST_NLL_TOL,
+    MERGE_PRICE_UNRELIABLE_MOVE,
+    PARAMETER_AT_BOUND_RELATIVE_TOL,
+)
 
 #: An eigenvalue of the FIM below this fraction of its largest is a flat axis.
 FLAT_REL = 1e-3
@@ -96,6 +100,8 @@ def _identifiability_stats(
     ``{std,min,max,n}`` from the multistart. Returns the compact, bounded diagnosis dict."""
     import numpy as np
 
+    from .problem import unscale
+
     names = [p["id"] for p in params_meta]
     m = len(names)
     per = {
@@ -134,11 +140,10 @@ def _identifiability_stats(
             sc = (params_meta[i].get("scale") or "").lower()
             # a legible multiplicative uncertainty for log-scaled params
             if sc in ("log10", "log"):
-                base = 10.0 if sc == "log10" else math.e
-                # base ** se overflows to inf for an unidentifiable parameter (huge-but-finite
-                # se) — keep the JSON NaN/Inf-free like the rest of the API.
+                # overflows to inf for an unidentifiable parameter (huge-but-finite se) — keep the
+                # JSON NaN/Inf-free like the rest of the API.
                 with np.errstate(over="ignore"):
-                    fold = float(base ** se[i])
+                    fold = float(unscale(se[i], sc))
                 if math.isfinite(fold):
                     per[pid]["fold_uncertainty"] = round(fold, 3)
         # marginal correlations from the covariance
@@ -167,7 +172,8 @@ def _identifiability_stats(
         # no combination to remove: `at_bound` names it, and naming it here sent agents hours into
         # remapping it, and the rank it dropped refused true models (issue #338).
         inside = [i for i, p in enumerate(params_meta) if not p.get("at_bound")]
-        evals, evecs = np.linalg.eigh(H[np.ix_(inside, inside)])
+        block = H[np.ix_(inside, inside)]
+        evals, evecs = np.linalg.eigh(block)
         emax = float(evals.max()) if evals.size else 0.0
         for idx in range(len(evals)):
             ev = float(evals[idx])
@@ -183,7 +189,7 @@ def _identifiability_stats(
                 flat_directions.append(
                     {"eigenvalue": round(ev, 6), "rel": round(rel, 6), "participants": participants}
                 )
-        rank = int(np.linalg.matrix_rank(H[np.ix_(inside, inside)])) if inside else 0
+        rank = int(np.linalg.matrix_rank(block)) if inside else 0
         cond = float(
             emax / max(float(evals[evals > 0].min()) if (evals > 0).any() else emax, 1e-300)
         )
@@ -451,9 +457,9 @@ def effective_parameter_count(problem, x_free, *, k: int | None = None) -> float
     parameter space. It equals ``k`` for a correctly specified model (there ``E[ssᵀ] = H``),
     exceeds it where large residuals sit on high-leverage points, and falls short of it along
     directions the data do not determine — those are dropped from ``H⁻¹`` at numpy's rank
-    tolerance, the floor every FIM inversion in this module uses — so ``k_eff`` well below ``k``
-    says the model carries parameters the data cannot tell apart. It is also what TIC charges for
-    in place of ``k``.
+    tolerance, not kept as in :func:`_inverse_factor`: the trace is over what the data determine —
+    so ``k_eff`` well below ``k`` says the model carries parameters the data cannot tell apart. It
+    is also what TIC charges for in place of ``k``.
 
     Both ``J`` and ``H`` come off ONE evaluation, through :func:`_fim_from_rows` — the same call
     that gives the diagnosis its FIM, so the matrix inverted here and the one the agent reads
@@ -500,7 +506,7 @@ def effective_parameter_count(problem, x_free, *, k: int | None = None) -> float
 def _multistart_spread(optimization, free_names: list[str]) -> dict[str, Any]:
     """Per-parameter spread across near-optimal multistarts (scaled space), from the FROZEN
     optimization payload's per-start ``x``. Empty when x/x_names were not recorded, or fewer than
-    two starts came within 1 nll of the best."""
+    two starts came within :data:`AT_BEST_NLL_TOL` of the best."""
     import numpy as np
 
     opt = optimization or {}
@@ -523,7 +529,7 @@ def _multistart_spread(optimization, free_names: list[str]) -> dict[str, Any]:
         if s.get("fval") is not None
         and s.get("x") is not None
         and math.isfinite(float(s["fval"]))
-        and float(s["fval"]) <= best + 1.0
+        and float(s["fval"]) <= best + AT_BEST_NLL_TOL
     ]
     out: dict[str, Any] = {}
     for n in free_names:
@@ -639,9 +645,7 @@ def merge_candidates(
         # Curving DOWN by more than the sensitivity solve's own accuracy: the point is not a
         # minimum, so no pair has a constrained-optimum cost. Refuse rather than price it.
         return None
-    merged = factor[:, None] - factor[None, :]  # c @ factor for every c = e_i - e_j at once
-    curv = (merged**2).sum(axis=-1)  # c @ inv(H) @ c likewise
-    gap = th[:, None] - th[None, :]  # c @ theta likewise
+    gap = th[:, None] - th[None, :]  # c @ theta for every c = e_i - e_j at once
 
     # What the session's criterion charges for the k-th parameter, in nll (see
     # :meth:`criteria.Criterion.parameter_price`): ln(n)/2 under BIC, 1 under AIC, k-dependent
@@ -685,11 +689,13 @@ def merge_candidates(
             if at_bound is not None and (at_bound[i] or at_bound[j]):
                 _skip("at_bound")
                 continue
+            merged = factor[i] - factor[j]  # c @ factor
+            curv = merged @ merged  # c @ inv(H) @ c
             with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
-                exact = float(gap[i, j] ** 2 / (2.0 * curv[i, j]))
+                exact = float(gap[i, j] ** 2 / (2.0 * curv))
                 # the constrained optimum is -(c@theta) inv(H) c / (c@inv(H)@c); report its
                 # largest component, the move an agent would have to believe.
-                move = float(abs(gap[i, j]) * np.abs(factor @ merged[i, j]).max() / curv[i, j])
+                move = float(abs(gap[i, j]) * np.abs(factor @ merged).max() / curv)
             # 2*dnll is the score charge, so a cost within a factor of two of the double ceiling is
             # `Infinity` in the payload — not valid strict JSON, and not a merge candidate either.
             if not (math.isfinite(2.0 * exact) and math.isfinite(move)):
@@ -982,9 +988,10 @@ def pin_image(session, pid: str, value: float) -> dict[str, float] | str:
     inside = [j for j, p in enumerate(meta) if not p["at_bound"]]
     factor, _ = _inverse_factor(H[np.ix_(inside, inside)])
     row = factor[inside.index(i)]
-    profile = factor @ row / (row @ row)
     lb, ub = np.asarray(record.lb, dtype=float), np.asarray(record.ub, dtype=float)
     x = np.asarray(record.x_free, dtype=float)
+    profile = np.zeros_like(x)
+    profile[inside] = factor @ row / (row @ row)
     at = float(scale(value, sc))
     if not lb[i] <= at <= ub[i]:
         return f"`{pid}` can only be pinned inside its bounds."
@@ -993,25 +1000,17 @@ def pin_image(session, pid: str, value: float) -> dict[str, float] | str:
     else:
         step = min(max(1.0, 9.0 * abs(value)), max(ub[i] - at, at - lb[i]))
     beyond = at + step if at + step <= ub[i] else at - step
-
-    def image(to: float):
-        point = x.copy()
-        point[inside] += (to - x[i]) * profile
-        return point
-
-    target = image(at)
+    target, probe = (x + (to - x[i]) * profile for to in (at, beyond))
     # A move is made where leaving it out would cost nll; the rest is the sensitivities' noise.
-    cost = np.diag(H) * (target - x) ** 2 / 2
-    moved = [j for j in inside if j != i and cost[j] > 1e-6]
-    kept = [j for j in range(len(x)) if j != i and j not in moved]
-    target[kept] = x[kept]
+    moves = np.diag(H) * (target - x) ** 2 / 2 > 1e-6
+    moves[i] = True
+    target = np.where(moves, target, x)
+    moved = [j for j in np.flatnonzero(moves) if j != i]
     try:
-        base, *fits = (
-            float(record.pypesto_problem.objective(p)) for p in (x, target, image(beyond))
-        )
+        base, *fits = (record.pypesto_problem.objective(p) for p in (x, target, probe))
+        change = float(np.abs(np.subtract(fits, base)).max())
     except Exception:  # noqa: BLE001 - an unsimulable point is not one the fit is invariant at
-        base, fits = 0.0, [math.inf]
-    change = max(abs(f - base) if math.isfinite(f) else math.inf for f in fits)
+        change = math.inf
     if not change <= PIN_NLL_TOLERANCE:
         return (
             f"`{pid}` is in no flat direction of this fit: moving it to {value:g} and on to "

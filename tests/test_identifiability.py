@@ -131,19 +131,19 @@ def test_a_parameter_the_data_cannot_determine_has_no_small_standard_error(noise
     out = _identifiability_stats(_meta("k1", "kx", "k2"), rows.T @ rows, {})
     p = {x["id"]: x for x in out["parameters"]}
     assert min(p["k1"]["se_scaled"], p["kx"]["se_scaled"]) > 1e4
-    assert p["k1"]["fold_uncertainty"] is None or p["k1"]["fold_uncertainty"] > 1e100
+    assert p["k1"]["fold_uncertainty"] is None
     assert 0.2 < p["k2"]["se_scaled"] < 0.3  # 24**-0.5, and what the noise adds
     assert out["correlations"] == [{"a": "k1", "b": "kx", "r": -1.0}]
 
 
 class _QuadraticObjective:
-    """``|rows @ (x - x0)|² / 2``: a fit whose nll is exactly the quadratic its Hessian says."""
+    """``|rows @ x|² / 2``: a fit whose nll is exactly the quadratic its Hessian says."""
 
-    def __init__(self, rows, x0):
-        self.rows, self.x0 = np.asarray(rows, float), np.asarray(x0, float)
+    def __init__(self, rows):
+        self.rows = np.asarray(rows, float)
 
     def __call__(self, x, sensi_orders=(0,), return_dict=False):
-        fval = float(((self.rows @ (np.asarray(x) - self.x0)) ** 2).sum() / 2)
+        fval = float(((self.rows @ np.asarray(x)) ** 2).sum() / 2)
         return {"fval": fval, "hess": self.rows.T @ self.rows} if return_dict else fval
 
 
@@ -156,7 +156,7 @@ def _fit_quadratic(session, names, rows):
         scales=("log10",) * n,
         lb=(-4.0,) * n,
         ub=(4.0,) * n,
-        objective=_QuadraticObjective(rows, np.zeros(n)),
+        objective=_QuadraticObjective(rows),
     )
 
 

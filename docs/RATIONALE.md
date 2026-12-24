@@ -16,7 +16,7 @@ last week is doing its job.
 entries needs one, about the choice a reader is likeliest to undo. Name the failure, the measured
 cost or the PR number, and stop; do not narrate the investigation, restate what the code does, or
 enumerate every case you checked. Prefer editing or deleting a stale entry over appending beside
-it. `#167`, `#179` and `#245` predate this budget and still carry two entries each; they were left
+it. `#167` and `#179` predate this budget and still carry two entries each; they were left
 split because separate code sites cite a different one of them by name, so they are a legacy
 exception and not a precedent.
 
@@ -76,12 +76,6 @@ the rows toggles AMICI's `add_sigma_residuals` by hand on the engine's ONE cache
 happens under `session.lock` and is restored in a `finally`; the remaining hazard is a
 `get_fit_diagnosis` racing a simulate on another thread, which doubles that simulation's
 residuals.
-
-#245 `identifiability._inverse_factor` (standard errors, correlations, merge prices, pins) KEEPS a
-flat direction and `effective_parameter_count` truncates it, deliberately NOT unified. Truncating
-gives a direction the data never determined variance 0: it priced the one FREE merge as the report's
-most expensive, and as `pinv` it reported `k1` and `kx`, fitted only as `k1*kx`, as each known to
-1.6%. A trace over the determined subspace is what has to leave that direction out.
 
 #243 A `make_changes` result carries no flat `warnings` list — the payload diet cut it at the tool
 boundary (17% of payload bytes, duplicated on 62.8% of 915 payloads) while `bundle_result` went on
