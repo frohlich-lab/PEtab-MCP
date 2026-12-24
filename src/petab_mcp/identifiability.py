@@ -46,6 +46,8 @@ from .constants import MERGE_PRICE_UNRELIABLE_MOVE, PARAMETER_AT_BOUND_RELATIVE_
 FLAT_REL = 1e-3
 #: An eigenvector component above this names its parameter as a member of the direction.
 _MEMBER_WEIGHT = 0.15
+#: What the FIM's inversion resolves, as a fraction of its largest singular value.
+_FIM_RCOND = 1e-15
 #: The nll a pin may move the fit by and still be exact: numerical noise, as for the nesting check.
 PIN_NLL_TOLERANCE = 1e-3
 
@@ -113,10 +115,16 @@ def _identifiability_stats(
 
     if fim is not None and m >= 1:
         H = np.asarray(fim, dtype=float)
-        cov = np.linalg.pinv(H)
+        cov = np.linalg.pinv(H, rcond=_FIM_RCOND)
         var = np.clip(np.diag(cov), 0.0, None)
         se = np.sqrt(var)
+        # A parameter with less information than that has no error or correlation to report: the
+        # inversion gives it 0, and what is left of its row is round-off.
+        seen = np.diag(H) > _FIM_RCOND * np.linalg.norm(H, 2)
+        both_seen = np.outer(seen, seen)
         for i, pid in enumerate(names):
+            if not seen[i]:
+                continue
             per[pid]["se_scaled"] = round(float(se[i]), 4)
             sc = (params_meta[i].get("scale") or "").lower()
             if np.isfinite(se[i]):
@@ -131,11 +139,11 @@ def _identifiability_stats(
         # marginal correlations from the covariance
         dvar = np.sqrt(np.outer(var, var))
         with np.errstate(divide="ignore", invalid="ignore"):
-            marg = np.where(dvar > 0, cov / dvar, 0.0)
+            marg = np.where(both_seen & (dvar > 0), cov / dvar, 0.0)
         # partial correlations from the FIM (precision matrix) itself
         dh = np.sqrt(np.outer(np.abs(np.diag(H)), np.abs(np.diag(H))))
         with np.errstate(divide="ignore", invalid="ignore"):
-            pcorr = np.where(dh > 0, -H / dh, 0.0)
+            pcorr = np.where(both_seen & (dh > 0), -H / dh, 0.0)
         for i in range(m):
             for j in range(i + 1, m):
                 if abs(marg[i, j]) >= corr_threshold:
@@ -276,11 +284,11 @@ def _compute_fim(record):
     and ``sres.T @ sres`` remain as fallbacks, in that order, for an objective with no residual
     mode; ``docs/RATIONALE.md`` has why neither leads.
 
-    On a HIERARCHICAL fit that objective inner-solves the noise sigmas / observable scalings, so
-    the rows carry only the OUTER coordinates and this is the REDUCED FIM. That is the right
-    object: the inner parameters are shipped by the observation model, so they define no mergeable
-    direction, and every rank statement is made against the FIM's OWN dimension (see
-    :func:`_identifiability_stats`) — never against the session's ``k``, which counts them.
+    On a HIERARCHICAL fit the matrix has only the OUTER coordinates, with the solved scalings and
+    offsets free to follow them (:func:`_residual_rows`): a parameter one of them can make up for is
+    in a flat direction here, as in the joint fit. Every rank statement is made against the FIM's
+    OWN dimension (see :func:`_identifiability_stats`) — never against the session's ``k``, which
+    counts the inner parameters.
 
     Returns the ``m×m`` array or ``None`` (best-effort — a missing FIM just drops the correlation
     half of the diagnosis, leaving the multistart spread)."""
@@ -323,6 +331,20 @@ def _compute_fim(record):
         return None
 
 
+def _solved_scales(problem, inner_values) -> dict[str, tuple[int, float, bool]]:
+    """``{id: (position, value, at_bound)}`` of the scalings and offsets a hierarchical ``problem``
+    solved, ``inner_values`` being all it solved, in the calculator's order; empty for a joint one."""
+    from pypesto.C import InnerParameterType
+
+    calculators = getattr(getattr(problem.objective, "calculator", None), "inner_calculators", [])
+    solved = [p for c in calculators for p in c.inner_problem.xs.values()]
+    return {
+        p.inner_parameter_id: (i, float(v), not p.lb < v < p.ub)
+        for i, (p, v) in enumerate(zip(solved, inner_values))
+        if p.inner_parameter_type != InnerParameterType.SIGMA
+    }
+
+
 def _residual_rows(problem, x):
     """``(res, sres, blocks)`` of the built ``problem`` at the FREE point ``x``, in residual mode:
     the residual vector, its sensitivities with respect to ``x`` (one column per free parameter),
@@ -335,11 +357,15 @@ def _residual_rows(problem, x):
     inner problem is solved once at ``x`` (a function-mode call, which reports the inner values),
     and the rows are evaluated by pyPESTO's PLAIN v2 calculator on the hierarchical objective's own
     simulator with those values filled in: the same module, the same solver, nothing built. Its
-    ``sres`` spans the outer parameters followed by the inner ones; the inner columns are dropped
-    (the FIM has no coordinate for them, see :data:`INNER_OMITTED_NOTE`) and the outer ones, already
+    ``sres`` spans the outer parameters followed by the inner ones, and the outer columns, already
     on the estimation scale, are cut to ``x_free_indices``. Without the detour the count is ``None``
     for every fit with an inner-solved sigma, i.e. most real examples; scores built from these rows
     agree with the profiled objective's own gradient, which is the envelope theorem.
+
+    The columns of the solved scalings and offsets are projected out of the outer ones, since those
+    follow the outer parameters: ``sresᵀ·sres`` is then the Schur complement of the joint matrix.
+    One at its bound stays put, and a sigma shares no expected information with the parameters of
+    the mean, so those columns are only dropped.
     """
     import numpy as np
     from pypesto.C import INNER_PARAMETERS, MODE_RES, RDATAS, RES, SRES
@@ -364,7 +390,12 @@ def _residual_rows(problem, x):
             parameter_mapping=None,
             fim_for_hess=obj.fim_for_hess,
         )
-        sres = np.asarray(ret[SRES], dtype=float)[:, list(problem.x_free_indices)]
+        sres = np.asarray(ret[SRES], dtype=float)
+        scales = _solved_scales(problem, inner_values).values()
+        moving = sres[:, [len(outer_ids) + i for i, _, at_bound in scales if not at_bound]]
+        sres = sres[:, list(problem.x_free_indices)]
+        if moving.size:
+            sres = sres - moving @ np.linalg.lstsq(moving, sres, rcond=None)[0]
     else:
         ret = obj(x, sensi_orders=(0, 1), mode=MODE_RES, return_dict=True)
         sres = np.asarray(ret[SRES], dtype=float)
@@ -824,16 +855,27 @@ WORKING_TABLE_NOTE = (
     "a scale has changed since), and nothing has been fitted on it: these numbers "
     "are the fitted optimum of the SAME structure."
 )
-#: Said on a hierarchical fit, where the objective inner-solves the noise sigmas / observable
-#: scalings and the FIM has no coordinate for them. Stated because their ABSENCE from `parameters`,
-#: `n_estimated` and every priced tie would otherwise read as a bug rather than as the intent.
-INNER_OMITTED_NOTE = (
-    "this fit inner-solved its noise sigmas / observable-scaling factors, so they "
-    "are not coordinates of this FIM: `n_estimated` here counts the OUTER "
-    "parameters (fewer than the model's k) and no tie is priced against them. "
-    "They are shipped by the observation model, so they define no merge you "
-    "could write anyway."
-)
+
+
+def inner_omitted_note(inner: dict[str, str]) -> str:
+    """Said on a fit that solved ``inner`` (``{id: type}``) analytically: the FIM has no coordinate
+    for them, and their ABSENCE from ``parameters``, ``n_estimated`` and every priced tie would
+    otherwise read as a bug rather than as the intent."""
+    from .fitting import _names
+    from .reconcile import INNER_TYPE_SIGMA
+
+    note = (
+        f"the fit solved {_names(sorted(inner), limit=8)} analytically, so none is a coordinate of "
+        "this FIM: `n_estimated` here counts the other estimated parameters (fewer than the "
+        "model's k) and no tie is priced against a solved one. The observation model ships them, "
+        "so they define no merge you could write anyway."
+    )
+    if set(inner.values()) - {INNER_TYPE_SIGMA}:
+        note += (
+            " A solved scaling or offset follows the other parameters, so one whose effect it can "
+            "make up for is in a flat direction, without its partner."
+        )
+    return note
 
 
 def unavailable(note: str) -> dict[str, Any]:
@@ -936,8 +978,8 @@ def identifiability(session, *, top_n: int = 8, corr_threshold: float = 0.9) -> 
         n_data=_measurement_count(record.problem),
         criterion=session.criterion,
     )
-    if record.hierarchical:
-        out["inner_parameters_omitted"] = INNER_OMITTED_NOTE
+    if record.inner:
+        out["inner_parameters_omitted"] = inner_omitted_note(record.inner)
     if is_stale(session, record):
         out["stale"] = True
         out["stale_note"] = STALE_NOTE
@@ -954,10 +996,12 @@ def pin_image(session, pid: str, value: float) -> dict[str, float] | str:
     over the parameters inside their bounds) until ``pid`` reaches ``value``, and on to a decade
     beyond it. The fit must not change at either point. The second is what tells a symmetry from a
     value frozen where the fit left it: at ``value`` equal to the fit the first point IS the
-    optimum, so only a direction the data truly leave free keeps the fit a decade on. Two objective
+    optimum, so only a direction the data truly leave free keeps the fit a decade on. The scalings
+    and offsets the fit solves follow, so those that moved are in the image too. Two objective
     evaluations on the frozen problem; nothing is built or fitted.
     """
     import numpy as np
+    from pypesto.C import FVAL, INNER_PARAMETERS
 
     from .problem import scale, unscale
 
@@ -1007,16 +1051,32 @@ def pin_image(session, pid: str, value: float) -> dict[str, float] | str:
             f"pinning `{pid}` at {value:g} moves {outside} past their bounds: widen them first, "
             "then pin."
         )
+    problem = record.pypesto_problem
+    off, solved = [math.inf], []
     try:
-        base, *at = (float(record.pypesto_problem.objective(p)) for p in (x, target, probe))
+        base, *at = (
+            problem.objective(p, sensi_orders=(0,), return_dict=True) for p in (x, target, probe)
+        )
+        solved = [_solved_scales(problem, r.get(INNER_PARAMETERS, ())) for r in (base, *at)]
+        off = [abs(float(r[FVAL]) - float(base[FVAL])) for r in at]
     except Exception:  # noqa: BLE001 - an unsimulable point is not one the fit is invariant at
-        base, at = 0.0, [math.inf]
-    if not all(math.isfinite(f) and abs(f - base) <= PIN_NLL_TOLERANCE for f in at):
+        pass
+    if not all(d <= PIN_NLL_TOLERANCE for d in off):
+        fitted = solved[0] if solved else {}
+        if held := sorted({q for s in solved for q in s if s[q][2] and not fitted[q][2]}):
+            return (
+                f"moving `{pid}` along its flat direction changes the fit once {held}, which the "
+                "fit solves, reach their bounds: widen them first, then pin."
+            )
         return (
             f"moving `{pid}` along its flat direction changes the fit: it is flat only near the "
             f"optimum, so the data do set `{pid}` there. Merge or remove the term instead."
         )
-    return {names[j]: float(unscale(target[j], meta[j]["scale"])) for j in moved}
+    image_of = {names[j]: float(unscale(target[j], meta[j]["scale"])) for j in moved}
+    fitted, there = solved[:2]
+    return image_of | {
+        q: v for q, (_, v, _) in there.items() if not math.isclose(v, fitted[q][1], rel_tol=1e-6)
+    }
 
 
 #: How many ties ride beside a fit's score. Every one shown is a merge the criterion already pays
