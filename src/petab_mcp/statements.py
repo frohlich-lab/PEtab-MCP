@@ -317,14 +317,15 @@ def bound_by(row: dict) -> str:
 
 
 def written_last(row: dict) -> bool:
-    """Whether ``row`` is the row its binding writes (:func:`bound_by`): alone, or joined last."""
+    """Whether ``row`` is the row its binding's emission is kept on (:func:`bound_by`): its own, or
+    the one a joint binding names last."""
     return bound_by(row).split(JOIN)[-1] == row["prefix"]
 
 
 def row_regulators(row: dict) -> dict[str, list[Agent]]:
-    """The regulators a statements record's ``row`` is signed on, by kind: for the row a
-    coarse-grained chain ends with, those the rows folded into its rate imply
-    (:attr:`mechanisms.Emission.implied`); none for any other."""
+    """The regulators a statements record's ``row`` is signed on, by kind: those the rows of its
+    joint binding imply, on the row its emission is kept on
+    (:attr:`mechanisms.Emission.implied`); none on any other."""
     implied = (row.get("emission") or {}).get("implied") or {}
     return {kind: [Agent._from_json(a) for a in given] for kind, given in implied.items()}
 

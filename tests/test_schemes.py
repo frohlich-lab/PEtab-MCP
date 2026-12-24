@@ -145,6 +145,22 @@ def test_entries_round_trip_on_real_agents(make, policy):
     assert compiled == original, text
 
 
+def test_the_way_back_of_a_written_binding_takes_what_its_row_makes():
+    """The row writes each partner free of the other, as only the forward rule takes them."""
+    def free(name, other):
+        return Agent(name, bound_conditions=[BoundCondition(Agent(other), False)])
+    library = dict(M.REGISTRY)
+    library["Complex", "mine"] = M.written(
+        {"statement_type": "Complex", "policy": "mine", "parameters": ["kf", "kr"], "scheme":
+         "members_0(members_1=None) + members_1(members_0=None) >> "
+         "members_0(members_1=1) % members_1(members_0=1) @ kf\n"
+         "members_0(members_1=1) % members_1(members_0=1) >> "
+         "members_0(members_1=None) + members_1(members_0=None) @ kr"})
+    _, (emission,) = M.assemble([(Complex([free("A", "B"), free("B", "A")]), "mine", "b")], {},
+                                library)
+    assert len(emission.rules) == 2
+
+
 def test_two_step_reads_as_pysb():
     assert S.describe("Phosphorylation", "indra_two_step", M.REGISTRY).splitlines() == [
         "enz(sub=None) + sub(mod='off', enz=None) >> enz(sub=1) % sub(mod='off', enz=1) @ kf",
@@ -547,7 +563,7 @@ def _joint(rate, *stmts, binding=None, parameters=("kf", "kr", "kc")):
     ("sub_1(mod_1='off') >> sub_1(mod_1='on') @ k*amount(RAF)", r"`amount\(RAF\)` is no role"),
     # Read nowhere, RAF would leave no trace; another reaction is none the rows are.
     ("sub_1(mod_1='off') >> sub_1(mod_1='on') @ k", r"RAF, an input of it, is read nowhere"),
-    ("sub_1(mod_1='off') >> None @ k", r"added up, row 'r2' among them: the nearest they come "
+    ("sub_1(mod_1='off') >> None @ k", r"added up: the nearest they come "
                                        r"is `ERK -> ERK\{pT185\}`"),
     ("sub_1(mod_1='off') >> sub_1(mod_1='on') + Q() @ k", r"gives no Q"),
 ])
@@ -625,9 +641,9 @@ _SORAFENIB_RAF = Inhibition(Agent("sorafenib"), _RAF, "kinase")
 def test_a_joint_rate_coarse_grains_a_chain_into_the_reaction_of_its_end(
     upstream, rate, reaction, expected, implied
 ):
-    """A chain's scheme is the reaction of the row joined last: one rule, shared by both
-    rows, its output a reactant. What the folded rows change folds away, and each driver the rate
-    reads is the regulator the chain gives it."""
+    """A chain's scheme is its rows' reaction: one rule, shared by both rows, its output a
+    reactant. What the rows fold away is gone from it, and each driver the rate reads is the
+    regulator the chain gives it."""
     end = _MEK_ERK if upstream is _RAF_MEK else _RAF_MEK
     parameters = ["kcat", "K"] if "K" in rate else ["kcat"]
     # Bound to a shared constant, each row keeps what its own emission says.
@@ -635,7 +651,7 @@ def test_a_joint_rate_coarse_grains_a_chain_into_the_reaction_of_its_end(
                              parameters=parameters)
     assert e1.rules == e2.rules and len(model.rules) == 1
     assert e1.parameters == e2.parameters and "k_on" in e2.parameters
-    assert (e1.implied, list(e2.implied), e1.folded, e2.folded) == ({}, implied, (), ("r1",))
+    assert (e1.implied, list(e2.implied), e2.joint) == ({}, implied, ("r1", "r2"))
     (rule,) = model.rules
     assert str(rule.rule_expression) == reaction
     rate = rule.rate_forward.expr
@@ -744,24 +760,19 @@ def test_a_joint_rate_has_an_enzyme_only_where_it_reads_it(rate, read):
 
 def test_a_chain_records_the_forms_its_conversions_fold_away():
     """B of A -> B -> C, every form; ERK between its two phosphorylations; MEK in the state RAF
-    phosphorylates it in, folded away with it; nothing a control row makes."""
+    phosphorylates it in."""
     _, (_, end) = _joint("k", Conversion(None, [_A], [_B]), Conversion(None, [_B], [_C]),
                          parameters=["k"])
     assert [(Agent._from_json(f["agent"]).name, f["any"]) for f in end.folded_forms] == [
         ("B", True)]
     _, (_, end) = _joint("k", Phosphorylation(_MEK, _ERK, "T", "185"),
                          Phosphorylation(_MEK, _P_ERK, "Y", "187"), parameters=["k"])
-    form, amount = end.folded_forms
+    (form,) = end.folded_forms
     assert str(Agent._from_json(form["agent"])) == "ERK(mods: (phosphorylation, T, 185))"
-    assert (Agent._from_json(amount["agent"]).name, amount.get("amount")) == ("MEK", True)
     _, (_, end) = _joint("k*enz_0", _RAF_MEK, _MEK_ERK, parameters=["k"])
-    form, amount = end.folded_forms
+    (form,) = end.folded_forms
     assert (str(Agent._from_json(form["agent"])), form["any"]) == (
         "MEK(mods: (phosphorylation, S, 218))", False)
-    # ...and MEK itself, out of the rule and read nowhere, whose amount the rate does not follow.
-    assert (Agent._from_json(amount["agent"]).name, amount.get("amount")) == ("MEK", True)
-    _, (_, end) = _joint("k/(1+subj_0)", _SORAFENIB_RAF, _RAF_MEK, parameters=["k"])
-    assert [f.get("amount") for f in end.folded_forms] == [True]  # only RAF's amount, unread
 
 
 @pytest.mark.parametrize("lone_first", [True, False])
@@ -813,34 +824,33 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
 @pytest.mark.parametrize(
     "stmts, rate, match",
     [
-        # The chain ends with the row joined last.
+        # Neither row drives the other's reaction.
         ((_MEK_ERK, _RAF_MEK), "kcat*enz_1",
-         r"binding 'r1\+r2': its scheme is the reaction of the row it joins last.* \['r1'\]"),
+         r"binding 'r1\+r2': each of its rows is a step of its scheme's reaction.* \['r1'\]"),
         # Rows that share no agent are two networks, not one chain.
         ((_RAF_MEK, Phosphorylation(Agent("X"), Agent("Y"), "S", "1")), "kcat",
-         r"no path leads from \['r1'\] to what row 'r2' makes"),
+         r"no path leads from \['r1'\] to what that makes"),
         # A binding holding back what the last row takes, read nowhere...
         ((Complex([_A, _B]),
                 Conversion(None, [Agent("A", bound_conditions=[BoundCondition(_B, False)])],
                            [_C])), "kcat",
-         r"row 'r1' folds into the rate of row 'r2' with nothing carrying .*`members_1_0`"),
+         r"row 'r1' folds into its rate with nothing carrying .*`members_1_0`"),
         # A binding the last row's molecule need not be free of, or a step making what a row takes
         # only bound to a partner nothing binds, drives nothing.
         ((Complex([_A, _B]), Conversion(None, [_A], [_C])), "kcat",
-         r"no path leads from \['r1'\] to what row 'r2' makes"),
+         r"no path leads from \['r1'\] to what that makes"),
         ((Conversion(None, [_A], [_B]),
                 DecreaseAmount(None, Agent("B", bound_conditions=[BoundCondition(_C)]))),
          "kcat", r"Row 'r1' makes `B`, which row 'r2' takes as `B\{!C\}`"),
         ((DecreaseAmount(None, Agent("E")), Phosphorylation(Agent("E"), _A, "S", "2")),
-         "kcat", r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
+         "kcat", r"row 'r1' folds into its rate with nothing carrying its effect"),
         # The input the last row changes, its reactant, carries nothing of the row it drives:
         # RAF -> MEK -> RAF{pS338} at `kcat` is MEK held constant.
         ((_RAF_MEK, Phosphorylation(_P_MEK, _RAF, "S", "338")), "kcat",
-         r"row 'r1' folds into the rate of row 'r2' with nothing carrying its effect"),
+         r"row 'r1' folds into its rate with nothing carrying its effect"),
         # What the reaction makes acts on it only with the product present, which J holds absent.
         ((Inhibition(_B, _A), Conversion(None, [_A_ON], [_B])), "kcat",
-         r"B, which row 'r2' makes, drives its reaction through row 'r1'.*Product "
-         r"inhibition needs no row"),
+         r"a path leads from row 'r1' only through what its reaction makes"),
         # Two rows making what the last steps take, of two molecules: two reactions.
         ((Conversion(None, [_A], [_C]), Conversion(None, [Agent("D")], [_C]),
                 Conversion(None, [_C], [_B])), "kcat",

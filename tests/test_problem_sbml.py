@@ -811,6 +811,22 @@ def test_a_degraded_receptor_takes_its_nondepleting_ligands_with_it():
                for taken, made in reactions for x in "LM")
 
 
+def test_a_written_scheme_binding_a_copy_builds_what_the_library_entry_does():
+    """`nondepleting`'s own text, written as another mechanism."""
+    from indra.statements import Complex, DecreaseAmount
+    from petab_mcp import schemes
+
+    library = dict(M.REGISTRY)
+    library["Complex", "excess"] = M.written(
+        {"statement_type": "Complex", "policy": "excess", "parameters": ["kf", "kr"],
+         "scheme": schemes.describe("Complex", "nondepleting", library)})
+    rules = [[str(rx) for rx in PS.to_antimony(
+        [(Complex([Agent("R"), Agent("L")]), policy, "b"),
+         (DecreaseAmount(None, Agent("R")), "indra_default", "d")],
+        {}, library)[0].splitlines() if "->" in rx] for policy in ("nondepleting", "excess")]
+    assert rules[0] == rules[1]
+
+
 def test_a_state_a_conversion_makes_beside_a_row_binding_it_is_taken_in_the_other():
     """BioNetGen refuses a molecule made short of a site (`X -> X{pS1}` beside `Y binds X`)."""
     from indra.statements import Complex, Conversion

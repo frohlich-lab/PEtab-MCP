@@ -8,8 +8,11 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from indra.statements import Activation, Agent, Dephosphorylation, IncreaseAmount, Phosphorylation
+from indra.statements import (
+    Activation, Agent, Dephosphorylation, IncreaseAmount, ModCondition, Phosphorylation,
+)
 
+from petab_mcp import mechanisms as M
 from petab_mcp import problem_sbml as PS
 from petab_mcp.mechanisms import INDRA_DEFAULT
 from petab_mcp.references import StubReferenceResolver
@@ -190,6 +193,23 @@ def test_a_readout_no_input_reaches_is_named(rows, seeds, reached):
         [*rows, _SUB], {"B": _P_S}, seeds=seeds, targets=frozenset({"dose"}), notes=notes
     )
     assert any("No input reaches the readouts `B`" in n for n in notes) is not reached
+
+
+def test_a_row_folded_into_another_binding_turns_no_state_of_a_catalyst():
+    """RAF's row is a step of ERK's: no MEK{p} is in the model for JNK's row to name."""
+    library = dict(M.REGISTRY)
+    library["Phosphorylation+Phosphorylation", "fold"] = M.written(
+        {"statement_type": "Phosphorylation+Phosphorylation", "policy": "fold",
+         "scheme": "sub_1(mod_1='off') >> sub_1(mod_1='on') @ k*amount(enz_0)",
+         "parameters": ["k"]})
+    p_mek = Agent("MEK", mods=[ModCondition("phosphorylation")])
+    chain = [(Phosphorylation(Agent("RAF"), Agent("MEK")), "r"),
+             (Phosphorylation(p_mek, Agent("ERK")), "m")]
+    notes: list[str] = []
+    PS.to_antimony([*((s, "fold", prefix, None, "r+m") for s, prefix in chain),
+                    (Phosphorylation(Agent("MEK"), Agent("JNK")), "indra_default", "n")],
+                   {}, library, notes=notes)
+    assert not [n for n in notes if "catalyst" in n]
 
 
 def test_a_problem_without_inputs_names_no_readout():

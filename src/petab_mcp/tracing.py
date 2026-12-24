@@ -343,7 +343,7 @@ class _Tagger:
 
         named = re.compile(rf"_({REGULATOR_NAME.pattern})$")
         out: dict[str, list] = {}
-        # A joint binding's rows share its rules, the regulators its last row's.
+        # A joint binding's rows share its rules, its regulators on the row it is kept on.
         for e in (e for e in self.emissions if not e.joint or e.prefix == e.joint[-1]):
             derived = self.derived.get(JOIN.join(e.joint) if e.joint else e.prefix) or {}
             for name in e.rules:

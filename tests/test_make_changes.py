@@ -2353,8 +2353,8 @@ def test_a_row_folds_into_two_joint_bindings(tmp_path):
     record = _stored_rows(tmp_path, 0)
     assert [(r["prefix"], r["emission"]["joint"]) for r in record["rows"]] == [
         ("g", ["g", "m"]), ("g", ["g", "l"]), ("l", ["g", "l"]), ("m", ["g", "m"])]
-    assert {(r["prefix"], tuple(r["emission"]["folded"])) for r in record["rows"]
-            if r["emission"]["folded"]} == {("m", ("g",)), ("l", ("g",))}
+    assert {(r["prefix"], tuple(r["emission"]["steps"])) for r in record["rows"]
+            if r["emission"]["steps"]} == {("m", ("g", "m")), ("l", ("g", "l"))}
 
 
 def test_replace_row_rewrites_the_statement_in_place_keeping_its_binding(tmp_path):
@@ -2811,9 +2811,8 @@ def test_a_rate_that_reverses_its_chain_is_refused(tmp_path):
         },
     )
     assert out["applied"] is False and out["error_cause"] == "malformed_mechanism"
-    assert ("row 'conv': the rows folded into its rate (`x`) support only `inhibited by C`: every "
-            "path from C's row to this row's outcome lowers it, but its rate never falls as C "
-            "rises") in out["error"]
+    assert ("binding 'x+conv': its rows support only `inhibited by C`: every path from C's row to "
+            "its reaction lowers it, but its rate never falls as C rises") in out["error"]
 
 
 def test_a_regulator_enters_through_a_row_of_its_own(tmp_path):
@@ -2905,12 +2904,11 @@ def test_the_result_names_the_rows_whose_rate_signs_an_input(tmp_path):
          "mechanisms": [_modulated("k/(1 + amount(enz_0)/K)", "k", "K")]},
     )
     assert out["applied"] is True, out.get("error")
-    signed = [m["message"] for m in out["messages"] if "` give `" in m["message"]]
+    signed = [m["message"] for m in out["messages"] if "its rows give `" in m["message"]]
     assert len(signed) == 1, signed
     assert signed[0].startswith(
-        "`r3`: the paths through `r1`, `r2` give `modulated by C`, and its rate never rises "
-        "as C rises, so it reads as `inhibited by C`; `s3`: the paths through `s1`, `s2` give "
-        "`modulated by C`, and its rate never rises as C rises, so it reads as `inhibited by C`. "
+        "`r1+r2+r3, s1+s2+s3`: its rows give `modulated by C`, and its rate never rises as C "
+        "rises, so it reads as `inhibited by C`. "
         "Check that each mechanism does what you meant; if not, rewrite its rate."
     )
 
@@ -2932,8 +2930,7 @@ def test_a_bound_edit_signs_a_rows_regulators_again(tmp_path):
         {"parameter_id": "r1_r2_r3_a", "lower_bound": -1.0, "upper_bound": -0.01, "scale": "lin"}]})
     assert out["applied"] is True, out.get("error")
     assert _emission(tmp_path, 1)["derived"] == {"modulated_by_0": "inhibited_by"}
-    said = ("`r3`: the paths through `r1`, `r2` give `modulated by C`, and its rate never "
-            "rises as C rises")
+    said = "`r1+r2+r3`: its rows give `modulated by C`, and its rate never rises as C rises"
     assert any(m["message"].startswith(said) for m in out["messages"])
     # In the edit's own event too, where the audit trail reads it.
     events = [json.loads(line) for line in (tmp_path / "prov" / "provenance.jsonl").read_text().splitlines()]
@@ -2952,9 +2949,9 @@ def test_an_edit_reports_only_the_rows_it_touches(tmp_path):
     assert out["applied"] is True, out.get("error")
 
     def said(out):
-        return [m["message"] for m in out["messages"] if "` give `" in m["message"]]
+        return [m["message"] for m in out["messages"] if "its rows give `" in m["message"]]
 
-    assert said(out)[0].startswith("`r3`: the paths through `r1`, `r2` give")
+    assert said(out)[0].startswith("`r1+r2+r3`: its rows give")
     out = _call(mcp, "make_changes", {"justification": "y", "statement_edits": [
         {"op": "add_row", "row": "back: B becomes A", "binding": "mass_action"}]})
     assert out["applied"] is True, out.get("error")
@@ -2965,7 +2962,7 @@ def test_an_edit_reports_only_the_rows_it_touches(tmp_path):
         {"op": "rebind", "prefix": "s1+s2+s3", "binding": "fold"}]}))
     assert out["applied"] is True, out.get("error")
     (message,) = said(out)
-    assert message.startswith("`s3`: the paths through `s1`, `s2` give")
+    assert message.startswith("`s1+s2+s3`: its rows give")
 
 
 @pytest.mark.parametrize(
@@ -3562,8 +3559,8 @@ def test_a_chain_reports_what_its_rate_implies_when_a_folded_row_changes(tmp_pat
     })
     assert out["applied"] is True, out.get("error")
     said = " ".join(m["message"] for m in out["messages"])
-    assert ("`r3`: the paths through `r1`, `r2` give `modulated by C`, and its rate never "
-            "falls as C rises, so it reads as `activated by C`") in said
+    assert ("`r1+r2+r3`: its rows give `modulated by C`, and its rate never falls as C rises, "
+            "so it reads as `activated by C`") in said
     out = _call(mcp, "make_changes", {
         "justification": "x",
         "statement_edits": [{"op": "replace_row", "row": "r1: D phosphorylates E at S1"},
@@ -3606,9 +3603,8 @@ def test_a_chain_folded_into_a_rate_keeps_its_signs(tmp_path):
     for binding in ("fold", "fold k=k_on"):
         out = make("k*amount(subj_0)", "k", binding=binding)
         assert out["applied"] is False and out["error_cause"] == "malformed_mechanism"
-        assert ("row 'r2': the rows folded into its rate (`r1`) support only `inhibited by S`: "
-                "every path from S's row to this row's outcome lowers it, but its rate never falls "
-                "as S rises") in out["error"]
+        assert ("binding 'r1+r2': its rows support only `inhibited by S`: every path from S's row "
+                "to its reaction lowers it, but its rate never falls as S rises") in out["error"]
     out = make("k/(1 + amount(subj_0)/K)", "k", "K")
     assert out["applied"] is True, out.get("error")
     assert "Row `r2` names no state of E" not in " ".join(m["message"] for m in out["messages"])

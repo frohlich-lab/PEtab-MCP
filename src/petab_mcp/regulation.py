@@ -2,8 +2,8 @@
 
 A regulator a chain implies ("sorafenib inhibits RAF" folded into "RAF phosphorylates MEK":
 inhibited by sorafenib, :attr:`mechanisms.Emission.implied`) is a claim about the reaction of its
-last row: which way the rate at which it makes its products moves as the regulator rises. That rate
-is the row's net rate J (:func:`net_rate`), read off its binding's own rules as the model writes
+scheme: which way the rate at which it makes its products moves as the regulator rises. That rate
+is the binding's net rate J (:func:`net_rate`), read off its binding's own rules as the model writes
 them, expanded alone (:func:`binding_model`): the species the binding forms from one molecule of
 each pattern its rules take and each amount its rates read, none another row makes. So it is the
 rate of the binding as built: its own agents, its bindings, and every species a regulator's pattern
@@ -78,12 +78,13 @@ def position(name: str) -> str:
 
 
 def net_rate(model: pysb.Model, rules, stmt,
-             taken: dict[str, tuple[set[int], set[int]]] | None = None) -> NetRate:
+             taken: dict[str, tuple[set[int], set[int], bool]] | None = None) -> NetRate:
     """The net rate J of the row whose ``rules`` built ``stmt``, on ``model`` expanded (see the
     module docstring). ``taken``, by a key, the species of each input the reaction takes, free and
     in any complex, what a rate reads of them but its products an amount of its own, ``[key]``,
-    apart from what mass action takes. Raises :class:`MechanismError` saying why there is none: no
-    reaction, one it shares with another row, or a rate not finite with its products absent."""
+    apart from what mass action takes, but where it is said to raise J, which mass action does too:
+    there what is taken is a share of it. Raises :class:`MechanismError` saying why there is none:
+    no reaction, one it shares with another row, or a rate not finite with its products absent."""
     from .mechanisms import _vanishes, over
     from .statements import _products
 
@@ -113,7 +114,9 @@ def net_rate(model: pysb.Model, rules, stmt,
 
     amounts = {i: sympy.Integer(0) if i in products else held(i) for i in made | used | observed}
     inputs = {key: (sympy.Symbol(f"[{key}]", positive=True), free - products, found)
-              for key, (free, found) in (taken or {}).items()}
+              for key, (free, found, _) in (taken or {}).items()}
+    for key, (*_, raises) in (taken or {}).items():
+        amounts |= {i: held(i) * inputs[key][0] for i in inputs[key][1] & used if raises}
 
     def input_read(o: pysb.Observable) -> sympy.Expr | None:
         """The input the reaction takes whose molecules ``o`` counts, free among them (S, bound to
@@ -132,7 +135,9 @@ def net_rate(model: pysb.Model, rules, stmt,
     names = _named(model.parameters, written)
     change = dict.fromkeys(made | used, sympy.Integer(0))
     seen = {x for rate in written for o in rate.atoms(pysb.Observable)
-            for x in getattr(input_read(o), "free_symbols", ())}
+            for x in getattr(input_read(o), "free_symbols", ())} | {
+                inputs[key][0] for key, (free, _, raises) in (taken or {}).items()
+                if raises and free & used}
     for rx, rate in zip(reactions, written):
         rate = over(rate, {
             o.name: input_read(o) or sympy.Add(*(
@@ -344,7 +349,7 @@ RECORDED = {-1: "inhibited_by", 1: "activated_by", None: "modulated_by"}
 
 
 def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
-    """Each binding's emission, its last row's, with its net rate J (``rate``, :func:`stored`), what
+    """Each binding's emission with its net rate J (``rate``, :func:`stored`), what
     J shows of each regulator its chain implies (:attr:`mechanisms.Emission.implied`; ``derived``,
     :func:`_signed`) and of each input its reaction takes (``rate``'s ``coefficients``,
     :func:`_taken`), for :func:`resign` to sign again on a version's bounds. Each name ranges as
@@ -381,7 +386,7 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
         data, derived, ways = _signed(data, positions, prefix, span=times)
         if unseen := next((s for s in positions if ways.get(s) == 0), None):
             stated = {k: [Agent._from_json(a) for a in on] for k, on in emission.implied.items()}
-            raise MechanismError(_unseen(rate, emission, policy, prefix, stated, unseen))
+            raise MechanismError(_unseen(rate, emission, policy, stated, unseen))
         for says in data.get("coefficients", ()):
             if says["way"] == 0 and rate.regulators[says["by"]]:  # read, and J the same
                 raise MechanismError(
@@ -392,10 +397,12 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
     return out
 
 
-def _taken(own: pysb.Model, emission) -> list[tuple[str, dict, tuple[set[int], set[int]]]]:
+def _taken(own: pysb.Model, emission) -> list[tuple[str, dict, tuple[set[int], set[int], bool]]]:
     """The drivers of a binding's reaction that it takes too, on the binding's ``own`` model: a name
-    for each, what its rows say of it, and its species, free and in any complex. Mass action moves
-    the rate with it whatever its rows say, so only what the rate reads beside is theirs to sign."""
+    for each, what its rows say of it, its species, free and in any complex, and whether they say it
+    raises the reaction. Mass action does so whatever its rows say, so what the rate reads may fall
+    with one that does (S of `kcat*E/(Km + S)`), as long as the net rate does not; of any other,
+    what the rate reads beside is theirs to sign."""
     from .mechanisms import _agent_said
 
     out, binding = [], JOIN.join(emission.joint)
@@ -408,8 +415,8 @@ def _taken(own: pysb.Model, emission) -> list[tuple[str, dict, tuple[set[int], s
             out.append((f"c{len(out)}", {
                 "want": want, "binding": binding, "agent": said,
                 "says": f"by row {', '.join(map(repr, driver['rows']))}, {said} "
-                        f"{'raises' if want == 1 else 'lowers'} the reaction of row "
-                        f"{emission.prefix!r}"}, (_containing(own, [agent], alone=True), holding)))
+                        f"{'raises' if want == 1 else 'lowers'} its reaction"},
+                (_containing(own, [agent], alone=True), holding, want == 1)))
     return out
 
 
@@ -505,22 +512,22 @@ def against(reading: dict) -> str:
     return (
         f"binding {reading['binding']!r}: {reading['says']}, but its net rate "
         f"{'falls' if reading['want'] > 0 else 'rises'} as {reading['agent']} rises"
-        ", beside what mass action does: write it to move the way the chain says"
+        + ("" if reading["want"] > 0 else ", beside what mass action does")
+        + ": write it to move the way the chain says"
     )
 
 
 def _well_posed(value: sympy.Expr) -> bool:
     """Whether J is shown never negative and finite for every value of its names: below 0, or past
     a pole, its sign says nothing of which way the reaction runs (sweep multi108: J(M2=0.5) = -2,
-    J(1.5) = +2). A sum not shown term by term is shown with each ``exp(v)`` in it, ``v`` never
-    positive, read as ``1 - w`` for a ``w`` never negative: ``k*(1 - exp(-X/K))`` is ``k*w``."""
+    J(1.5) = +2)."""
     from .mechanisms import SIGN_TERMS, _sign, _terms
 
     def never_negative(e) -> bool:
         if e.is_nonnegative or _sign(e) == 1:
             return True
         if isinstance(e, sympy.Add):
-            return all(never_negative(a) for a in e.args) or below_one(e)
+            return all(never_negative(a) for a in e.args)
         if isinstance(e, sympy.Mul):
             return all(never_negative(a) for a in e.args)
         if isinstance(e, sympy.Piecewise):
@@ -528,11 +535,6 @@ def _well_posed(value: sympy.Expr) -> bool:
         if isinstance(e, sympy.Pow):
             return bool(e.exp.is_even) or never_negative(e.base)
         return isinstance(e, sympy.exp)
-
-    def below_one(e) -> bool:
-        bound = {f: 1 - sympy.Dummy(nonnegative=True) for f in e.atoms(sympy.exp)
-                 if _sign(f.args[0]) == -1}
-        return bool(bound) and never_negative(e.xreplace(bound))
 
     def positive(e) -> bool:
         if e.is_positive:
@@ -780,14 +782,15 @@ def resign(record: dict, problem) -> tuple[dict, int, list[str]]:
     return record, failed, unsigned
 
 
-def _unseen(rate: NetRate, emission, policy, prefix, stated, s: str) -> str:
+def _unseen(rate: NetRate, emission, policy, stated, s: str) -> str:
     """The refusal of a regulator J (``rate``) does not change with."""
     return (
-        f"row {prefix!r}: {policy!r} reads `{_said(s, stated)}`, and the net rate of its reaction, "
+        f"binding {JOIN.join(emission.joint)!r}: {policy!r} reads `{_said(s, stated)}`, and the "
+        "net rate of its reaction, "
         "its products absent, " + (
-            "is 0: what it does needs the product present. Put that on a row of its own. "
-            if rate.value == 0 else "does not change with it. ")
-        + f"Or rewrite the rows folded into its rate ({', '.join(emission.folded)})"
+            "is 0: what it does needs the product present. Put that on a row of its own"
+            if rate.value == 0 else "does not change with it. Write one that does")
+        + ", or rewrite the binding's rows"
     )
 
 

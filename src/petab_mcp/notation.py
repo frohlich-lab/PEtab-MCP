@@ -422,7 +422,8 @@ class _Reader:
                 agent["activity"] = {"activity_type": word, "is_active": state == "on"}
                 return
             if word not in MODTYPE:
-                self.fail(f"unknown modification {word!r}")
+                self.fail(f"unknown modification {word!r}",
+                          f"one is {', '.join(sorted(MODTYPE))}, then its residue and position")
             self.pos = after
             residue, position = self.site()
             mod = {"mod_type": MODTYPE[word], "residue": residue, "position": position,

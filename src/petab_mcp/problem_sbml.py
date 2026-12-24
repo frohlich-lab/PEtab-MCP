@@ -70,6 +70,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Callable
 from copy import deepcopy
 
 import libsbml
@@ -206,12 +207,12 @@ def to_antimony(
               for cp in o.reaction_pattern.complex_patterns for mp in cp.monomer_patterns}
     folded_only = {
         _n(a.name) for (stmt, _, prefix, *_), e in zip(rows, emissions)
-        if e.joint and prefix != e.joint[-1] for a in M.named_agents(stmt)
+        if e.joint for a in M.named_agents(stmt)
     } - ruled - {_n(a.name) for a in entities.values()} - set(declared) - set(held)
     # Nor is what only folded rows make (B of A -> B -> C, ES of E + S -> ES -> E + P).
     folded_only |= {name for e in emissions for f in e.folded_forms
                     for name in [_n(Agent._from_json(f["agent"]).name)]
-                    if (f["any"] or f.get("new")) and not f.get("amount") and name not in {
+                    if (f["any"] or f.get("new")) and name not in {
                         _n(a.name) for a in Composed.from_json(e.reaction).real_agent_list()}
                     } - set(held)
     _seed(
@@ -254,15 +255,13 @@ def to_antimony(
         model.reset_equations()
         _expand(model)
         present = reduction.reached(model, reduced)
+
+    def formed(a: Agent) -> list[set[int]]:
+        return reduction.formed(model, reduced, M.agent_pattern(
+            as_written or model, a, partners=False)[0], present)
+
     M.refuse_unfaithful(
-        rows, emissions, {
-            **{f"seed {name!r}": agent for name, agent, _ in seeds},
-            **{f"seed {m.name!r} (nothing forms it from what the model starts with)": Agent(m.name)
-               for m in unreached}},
-        as_written or model,
-        frozenset(f"seed {name!r}" for name, _, amount in seeds if _names(amount) & targets),
-        lambda a: reduction.formed(model, reduced, M.agent_pattern(
-            as_written or model, a, partners=False)[0], present),
+        rows, emissions, as_written or model, formed,
         [rx for rx in model.reactions if present.issuperset(rx["reactants"])])
     if notes is not None:
         empty = sorted((synthesised & reached) - held.keys() - declared)
@@ -294,34 +293,37 @@ def to_antimony(
             )
     fired = reduction.fired(model, reduced, present)
     never = []
-    # A joint binding's rows share its rules: it is named once, by its last row.
+    # A joint binding's rows share its rules: it is named once, by the row it is kept on.
     stuck = sorted({e.prefix for e in emissions if not fired.issuperset(e.rules)
                     and (not e.joint or e.prefix == e.joint[-1])})
     # A chain's composite reads the states its steps start from, which is no site misnamed.
     misnamed = {
         e.prefix: hint
         for e in emissions
-        if e.prefix in stuck and not e.folded
+        if e.prefix in stuck and not e.joint
         and (hint := _misnamed(
             f"Row {e.prefix!r}", set().union(*(sites[0][r] for r in e.rules if r not in fired)),
             sites[1],
         ))
     }
     claims = {row[2]: row[0] for row in rows}
-    misnamed |= {e.prefix: hint for e in emissions if e.prefix in stuck and e.folded
-                 and (hint := _takes_folded(e, [claims[p] for p in e.joint]))}
-    for e in (e for e in emissions if e.prefix in stuck and not e.folded):
-        need = {(x.name, k, v) for x in M._driving(claims[e.prefix])
-                for k, v in M._states(x).items()}
-        names = {a.name for a in M._driving(claims[e.prefix])}
-        if by := next(((j, p) for j in emissions for p in j.folded
-                       for taken, given in [taken_and_made(claims[p])]
-                       if need & M._forming(claims[p]) or names & (
-                           {a.name for a, k in given if k > 0} - {a.name for a in taken})), None):
+    misnamed |= {e.prefix: hint for e in emissions if e.prefix in stuck and e.joint
+                 and (hint := _takes_folded(e, [claims[p] for p in e.joint], formed))}
+
+    def folded_by(agents: list[Agent]) -> tuple[str, str] | None:
+        """The row making one of ``agents`` that a binding folds away, and that binding."""
+        need = {(x.name, k, v) for x in agents for k, v in M._states(x).items()}
+        names = {a.name for a in agents}
+        return next(((repr(p), repr(JOIN.join(j.joint))) for j in emissions for p in j.joint
+                     for taken, given in [taken_and_made(claims[p])]
+                     if need & M._forming(claims[p]) or names & (
+                         {a.name for a, k in given if k > 0} - {a.name for a in taken})), None)
+
+    for e in (e for e in emissions if e.prefix in stuck and not e.joint):
+        if by := folded_by(M._driving(claims[e.prefix])):
             misnamed[e.prefix] = (
-                f"Row {e.prefix!r} takes what row {by[1]!r} makes, folded into binding "
-                f"{JOIN.join(by[0].joint)!r}: join it into that binding, or bind {by[1]!r} in a "
-                "binding of its own too.")
+                f"Row {e.prefix!r} takes what row {by[0]} makes, folded into binding {by[1]}: join "
+                f"it into that binding, or bind {by[0]} in a binding of its own too.")
     if stuck:
         # Named with the form each needs, which nothing forms: "never fire" alone does not say
         # what to add (a translocation row whose cargo must first be modified).
@@ -345,6 +347,10 @@ def to_antimony(
             pattern = as_complex_pattern(patterns[f"readout_{sp}"])
             if hint := _misnamed(f"Readout {sp!r}", _states([pattern]), sites[1]):
                 misnamed[sp] = hint
+            elif by := folded_by([entities[sp]]):
+                misnamed[sp] = (
+                    f"Readout {sp!r} reads what row {by[0]} makes, folded into binding {by[1]}: "
+                    f"bind {by[0]} in a binding of its own too.")
     if never:
         generic = (
             "At t = 0 the model holds free, unmodified molecules and what `seeds` declares, and a "
@@ -366,7 +372,7 @@ def to_antimony(
     # An amount a rate reads that nothing forms is 0 throughout: a scheme's `amount(...)`, a role a
     # written rate reads, or an input a chain implies, whether or not its net rate can be read.
     for e in emissions:
-        if e.joint and e.prefix != e.joint[-1]:  # its binding's rules, read by its last row
+        if e.joint and e.prefix != e.joint[-1]:  # its binding's rules, read once
             continue
         stated = {kind: [Agent._from_json(a) for a in given] for kind, given in e.implied.items()}
         for rule in (model.rules[r] for r in e.rules if r in model.rules.keys()):
@@ -381,11 +387,11 @@ def to_antimony(
                     continue
                 if role:
                     raise MechanismError(
-                        f"row {e.prefix!r}: its rate reads `{regulation._said(s, stated)}`, but "
-                        f"nothing in the model forms {regulation._agent(stated, s)}, so the rate "
+                        f"binding {JOIN.join(e.joint)!r}: its rate reads "
+                        f"`{regulation._said(s, stated)}`, but nothing in "
+                        f"the model forms {regulation._agent(stated, s)}, so the rate "
                         "does not change with it. Add the statement that forms it, declare it "
-                        "present in `seeds`, or rewrite the rows folded into its rate "
-                        f"({', '.join(e.folded)})"
+                        "present in `seeds`, or rewrite the binding's rows"
                     )
                 raise MechanismError(_unformed(e, observable, written))
     if notes is not None:
@@ -895,16 +901,22 @@ def _refuse_chains(model: pysb.Model, emissions: list[M.Emission]) -> None:
     )
 
 
-def _takes_folded(emission: M.Emission, over: list[Statement]) -> str | None:
-    """For a joint binding whose rule never fires: a form its scheme takes that another of its rows
-    writes the molecule otherwise than, best one making the form, and that row's role for it."""
+def _takes_folded(emission: M.Emission, over: list[Statement],
+                  formed: Callable[[Agent], list[set[int]]]) -> str | None:
+    """For a joint binding whose rule never fires: a form its scheme takes, none that is
+    ``formed``, that another of its rows writes the molecule otherwise than, best one making the
+    form, and that row's role for it."""
     from .schemes import own_role
 
     for x in M._molecules(Composed.from_json(emission.reaction).takes):
+        if all(formed(x)):
+            continue
         states = {(x.name, k, v) for k, v in M._states(x).items()}
         found = sorted(((states.isdisjoint(M._forming(row)), i, role)
-                        for i, row in enumerate(over[:-1]) for a in M.named_agents(row)
-                        if a.name == x.name and not M._states(x).items() <= M._states(a).items()
+                        for i, row in enumerate(over)
+                        for mine in [[a for a in M.named_agents(row) if a.name == x.name]]
+                        if not any(M._states(x).items() <= M._states(a).items() for a in mine)
+                        for a in mine if M._compatible(a, x, set())
                         and (role := own_role(tuple(over), i, a))), key=lambda f: f[:2])
         if found:
             other, i, role = found[0]
@@ -1064,6 +1076,9 @@ def _stateless_catalysts(rows, emissions, constant: set[str]) -> list[str]:
     from .notation import agent_text, statement_text
     from .statements import _catalyst, _products, _reactants
 
+    # What each binding does: a joint one's reaction, none of the rows it folds into it.
+    does = [(row[2], Composed.from_json(e.reaction) if e.reaction else row[0])
+            for row, e in zip(rows, emissions) if not e.joint or row[2] == e.joint[-1]]
     out = []
     for row, e in zip(rows, emissions):
         stmt, enzyme = row[0], _catalyst(row[0])[0]
@@ -1071,12 +1086,12 @@ def _stateless_catalysts(rows, emissions, constant: set[str]) -> list[str]:
             continue
         name = _n(enzyme.name)
         forms, writers = {}, []  # the catalyst's forms other rows turn into each other, and they
-        for other in rows:
-            taken = [a for a in _reactants(other[0]) if _n(a.name) == name]
-            given = [a for a, effect in _products(other[0]) if effect > 0 and _n(a.name) == name]
+        for by, reaction in does:
+            taken = [a for a in _reactants(reaction) if _n(a.name) == name]
+            given = [a for a, effect in _products(reaction) if effect > 0 and _n(a.name) == name]
             # A row of its own joint binding makes no state apart from it (:mod:`mechanisms`).
-            if other[2] != e.prefix and other[2] not in e.joint and taken and given:
-                writers.append(other[2])
+            if by != e.prefix and by not in e.joint and taken and given:
+                writers.append(by)
                 forms |= {agent_text(a.to_json()): a for a in taken + given}
         if not writers:
             continue

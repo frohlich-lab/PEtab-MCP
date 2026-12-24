@@ -356,8 +356,8 @@ def _molecule_agent(over: tuple[Statement, ...], name: str, agents: dict[str, Ag
     if agent is None:
         if each := sorted(k for k in agents if k.startswith(f"{name}_")):
             raise MechanismError(
-                f"`{name}` is several agents in the joined rows: write which, by its item, then "
-                f"its row's position: {', '.join(f'`{k}`' for k in each)}")
+                f"`{name}` names no one agent of the joined rows: write its item, then its row's "
+                f"position: {' or '.join(f'`{k}`' for k in each)}")
         raise MechanismError(f"the statement gives no {name}")
     return agent
 
@@ -385,7 +385,9 @@ def _activity_site(stmt: Statement, role: str) -> str | None:
 def _site_name(over: tuple[Statement, ...], role: str, site: str, agents: dict[str, Agent]) -> str:
     if (stmt := _mod_of(over, site)) is not None:
         if not isinstance(stmt, Modification):
-            raise MechanismError(f"`{site}` is a modification statement's own site")
+            raise MechanismError(
+                f"`{site}` is a modification statement's own site, and {type(stmt).__name__} is "
+                "none: write the site itself (`Y1068='u'`, `Y1068='p'`)")
         return get_mod_site_name(stmt._get_mod_condition())
     if site == ACT:
         name = _activity(over, role)
@@ -602,12 +604,14 @@ def joint_sides(over: tuple[Statement, ...], model, joint: Joint) -> tuple[list,
     from .mechanisms import let_go
 
     agents = _agents(over)
-    lhs = _pattern_side(over, model, joint.line.lhs, agents, None, True)
+    whole = not joint.line.delete_molecules
+    lhs = _pattern_side(over, model, joint.line.lhs, agents, None, whole)
     carried: dict[str, int] = {}
     for mp in (mp for cp in lhs for mp in cp.monomer_patterns):
         carried[mp.monomer.name] = carried.get(mp.monomer.name, 0) + 1
-    rhs = _pattern_side(over, model, joint.line.rhs, agents, carried, True)
-    let_go(lhs, rhs)
+    rhs = _pattern_side(over, model, joint.line.rhs, agents, carried, whole)
+    if whole:
+        let_go(lhs, rhs)
     return lhs, rhs
 
 
@@ -697,7 +701,7 @@ def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
         need = []
         added: dict[tuple[str, str], list] = {}
         # A molecule a rate reads in the row notation brings the sites its pattern names.
-        read = [_notation_agent(a) for rs in rates for r in rs for a in r.agents]
+        read = [_notation_agent(a, over) for rs in rates for r in rs for a in r.agents]
         for agent in read:
             if _n(agent.name) not in named:
                 refuse_unnamed(prefix, over, f"mechanism {policy!r}", agent)
@@ -862,7 +866,8 @@ def _pattern_side(over, model, side, agents, fresh, whole=False):
             others = names[:at] + names[at + 1:]
             if fresh is None and (other := next((bc for bc in agent.bound_conditions if (
                     v := given.get(get_binding_site_name(bc.agent), at)) is not at
-                    and (v is None) == bc.is_bound), None)):
+                    and (v is None) == bc.is_bound
+                    and not (len(over) == 1 and bc.agent.name in others)), None)):
                 here, there = ("free of", "bound to")[::1 if other.is_bound else -1]
                 raise MechanismError(
                     f"`{mol.name}` writes {agent.name} {here} {other.agent.name}, but its row "
@@ -878,6 +883,14 @@ def _pattern_side(over, model, side, agents, fresh, whole=False):
             used += len(mine) - 1
             stated = {s: None if made and v is ANY else v
                       for s, v in mine[0].site_conditions.items()}
+            if made and len(over) > 1 and agent.activity is None and any(
+                    a.name == agent.name and a.activity is not None
+                    for s in over for a in s.real_agent_list()) and (site := next((
+                        x for x, v in monomer.site_states.items()
+                        if v == list(_ACTIVITY) and x not in given), None)):
+                raise MechanismError(
+                    f"`{mol.name}` makes {agent.name} new and leaves out its {site}, which a row "
+                    f"of its binding reads: write `{site}='active'` or `{site}='inactive'` on it")
             if fresh is None and (other := next((site for site, value in given.items()
                                                  if isinstance(value, str) and isinstance(
                                                      stated.get(site), str)
@@ -901,11 +914,12 @@ def _pattern_side(over, model, side, agents, fresh, whole=False):
     return out
 
 
-def _notation_agent(text: str) -> Agent:
+def _notation_agent(text: str, over: tuple[Statement, ...]) -> Agent:
     from . import notation
 
     try:
-        return Agent._from_json(notation.parse_agent(text))
+        return Agent._from_json(notation.parse_agent(
+            text, {name: a.db_refs for name, a in _by_name(*over).items()}))
     except notation.NotationError as exc:
         raise MechanismError(f"amount({text}): {exc}") from None
 
@@ -925,7 +939,7 @@ def _rate_value(over, model, rate: _Rate, params, agents, name, amounts):
     for k, written in enumerate(rate.agents):
         obs = pysb.Observable(
             f"{name}_agent{k}",
-            get_monomer_pattern(model, _notation_agent(written)),
+            get_monomer_pattern(model, _notation_agent(written, over)),
             _export=False,
         )
         _add(model, obs)

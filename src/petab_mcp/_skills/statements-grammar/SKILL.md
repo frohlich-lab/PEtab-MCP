@@ -31,7 +31,7 @@ and its parameter bindings.
 ## An agent's tags, in braces: `A{pS10, kinase:on}`
 
     pS10, -pS10      phosphorylated at S10, not phosphorylated there; acK5, ubK48 alike
-    kinase:on        an activity, or :off
+    kinase:on        an activity, or :off (a GEF's or GAP's is `gtpbound`)
     @nucleus         a location
     !B, ~B           bound to B, not bound to B: `A{~B} binds B{~A}` grows no chains
     mut:V600E        a mutation
@@ -63,18 +63,18 @@ table never sets.
 
 ## A regulator is a row of its own, joined to the row it drives
 
-    statements=["c: C inhibits E", "r1: E phosphorylates S at T20"], bindings={"c+r1": "mm_i"}
+    statements=["c: C inhibits E", "r1: E phosphorylates S{-pT20} at T20"], bindings={"c+r1": "mm_i"}
 
-One binding over rows that link up folds them into one rate law of the row joined last. An
-activation or inhibition is an input, read by its role; a rate moving with it as no path of the
-rows does is refused, as is a row, no step, that nothing read drives. Write the form a row
-takes or acts in: RAF turning MEK to `MEK{pS218}` drives `MEK{pS218} phosphorylates ERK` (`enz_0`
-RAF), not bare `MEK`; `F activates C` drives `C{activity:on} -> B`, not `C -> B`. Its scheme is
-one `>>` rule, the reaction its rows add up to, the last among them (`A -> C` for `A -> B` and `B
--> C`), else refused, naming the nearest; for others to use B, bind `A -> B` apart too. A role both
-fill alike is bare (`enz`), else by its row's position (`subj_0`, `mod_1`; item first in a list
-role, `obj_from_0_1`), its molecule just as that row writes it: C above goes in by the row turning
-it, `obj() >> obj_to()`. RAF, MEK, ERK: `sub_1(mod_1='off') >> sub_1(mod_1='on') @ k*amount(enz_0)`.
+One binding over rows that link up, in any order, folds them into one reaction and its rate. An
+activation or inhibition is an input, read by its role; a rate moving with it as no path of the rows
+does is refused, as is a row, no step, that nothing read drives. Write the form a row takes or acts
+in: RAF turning MEK to `MEK{pS218}` drives `MEK{pS218} phosphorylates ERK` (`enz_0` RAF), not bare
+`MEK`; `F activates C` drives `C{activity:on} -> B`, not `C -> B`. Its scheme is one `>>` rule, the
+reaction its steps add up to (`A -> C` for `A -> B` and `B -> C`), else refused, naming the nearest;
+for others to use B, bind `A -> B` apart too. A role both fill alike is bare (`enz`), else by its
+row's position (`subj_0`, `mod_1`; item first in a list role, `obj_from_0_1`), its molecule just as
+that row writes it: C above goes in by the row turning it, `obj() >> obj_to()`. RAF, MEK, ERK:
+`sub_1(mod_1='off') >> sub_1(mod_1='on') @ k*amount(enz_0)`.
 
 ## The mechanism library
 
@@ -89,7 +89,7 @@ it, `obj() >> obj_to()`. RAF, MEK, ERK: `sub_1(mod_1='off') >> sub_1(mod_1='on')
 A Michaelis-Menten step for one row, and one inhibited for the two rows above:
 
     {"statement_type": "Phosphorylation", "policy": "mm", "parameters": ["kcat", "Km"],
-     "scheme": "enz() + sub(mod='off') >> enz() + sub(mod='on') @ kcat/(Km + amount(sub))"}
+     "scheme": "enz() + sub(mod='off') >> enz() + sub(mod='on') @ kcat/(Km + amount(sub(mod='off')))"}
     {"statement_type": "Inhibition+Phosphorylation", "policy": "mm_i",
      "parameters": ["kcat", "Km", "Ki"], "scheme": "enz() + sub(mod_1='off') >> enz() +
      sub(mod_1='on') @ kcat/(Km + amount(sub))/(1 + amount(subj)/Ki)"}

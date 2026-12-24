@@ -37,11 +37,8 @@ def with_scheme(definition: dict, stmts) -> dict:
 
 
 def said(end) -> str | None:
-    """The reaction of a built chain, ``end`` its last row's emission, as rows write one, each
-    molecule in the states it is in but its start; ``None`` where no other row is a step of it."""
-    if not end.steps:
-        return None
-
+    """The reaction of a built chain, ``end`` its emission, as rows write one, each
+    molecule in the states it is in but its start."""
     def plainly(agent):
         a = deepcopy(agent)
         a.mods = [m for m in a.mods if m.is_modified]

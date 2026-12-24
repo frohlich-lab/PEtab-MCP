@@ -1414,7 +1414,7 @@ def statements_to_antimony(
         for molecule, sites in e.sites_added.items():
             for site, states in sites.items():
                 added.setdefault((molecule, site), (states, []))[1].append(order.index(e.prefix))
-    if large := [" + ".join(e.folded + (e.prefix,)) for e in emissions if e.unfollowed]:
+    if large := [" + ".join(e.joint) for e in emissions if e.unfollowed]:
         warnings.append(M.warning(
             M.SOURCE_EDIT,
             f"the rows of binding {'; '.join(large)} make too many forms to follow what drives "
@@ -1588,7 +1588,7 @@ def _statements_base(session, rebuilt: bool) -> dict | None:
 
 
 def refuse_reversed_chains(record: dict) -> None:
-    """Refuse a row whose rate moves the way no path of the rows folded into it does
+    """Refuse a binding whose rate moves the way no path of its rows does
     (:attr:`mechanisms.Emission.implied`, :class:`influence.Network`), or whose reactions move
     against its chain on the version's bounds (:func:`regulation._taken`). A direction the rate
     cannot show stays ``modulated by``."""
@@ -1618,9 +1618,8 @@ def refuse_reversed_chains(record: dict) -> None:
                 agent = Agent._from_json(emission["implied"][kind][int(i)])
                 r, agent = role(emission, agent), _agent_said(agent)
                 raise MechanismError(
-                    f"row {row['prefix']!r}: the rows folded into its rate (`"
-                    f"{'`, `'.join(emission['folded'])}`) support only `{REGULATORS[kind]} "
-                    f"{agent}`: every path from {agent}'s row to this row's outcome "
+                    f"binding {'+'.join(emission['joint'])!r}: its rows support only "
+                    f"`{REGULATORS[kind]} {agent}`: every path from {agent}'s row to its reaction "
                     f"{'lowers' if kind == 'inhibited_by' else 'raises'} it, but its rate never "
                     f"{'falls' if kind == 'inhibited_by' else 'rises'} as {agent} rises. "
                     "Rewrite the rate "
@@ -1661,7 +1660,7 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
             + (f"it has no one net rate ({rate['none']})" if "none" in rate else
                f"its rules only bind {reading['agent']}, reading its amount nowhere beside what "
                "the reaction takes" if reading["way"] == 0 else "its net rate" + (
-                " can go negative, or pass a pole, for values of its names within their ranges"
+                " can go negative, or divide by zero, for values of its names within their ranges"
                 if rate.get("ill_posed") else
                 f" cannot be shown to move one way as {reading['agent']} rises"))
             + ", so that is not checked"
@@ -1672,8 +1671,8 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
     now = {row["prefix"]: row for row in record.get("rows", [])}
     was_built = {(row["prefix"], bound_by(row)): row for row in (base or {}).get("rows", [])}
     bound_before, bound = (base or {}).get("bindings") or {}, record.get("bindings") or {}
-    changed: dict[tuple[str, str, str, str, str], list[str]] = {}
-    restored: dict[tuple[str, str, str], list[str]] = {}
+    changed: dict[tuple[str, str, str, str], list[str]] = {}
+    restored: dict[tuple[str, str], list[str]] = {}
     negative: list[tuple[str, list[str]]] = []
     unshown: list[str] = []
     broken = []
@@ -1695,17 +1694,16 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
             and bound_before.get(JOIN.join(joint)) == bound.get(JOIN.join(joint))
         )
         was = (old.get("emission") or {}).get("derived") or {} if same else {}
-        how = f"the paths through `{'`, `'.join(emission.get('folded') or ())}` give"
         unshown += [m for m in unshown_of(row) if not (same and m in unshown_of(old))]
         for name in sorted(set(was) - set(derived)):
             stated, agent = said(row, name)
-            restored.setdefault((how, stated, agent), []).append(row["prefix"])
+            restored.setdefault((stated, agent), []).append(bound_by(row))
         if rate.get("ill_posed") and not (same and was == derived):
             moved = []
             for name in derived:
                 stated, agent = said(row, name)
                 moved.append(f"`{REGULATORS[stated]} {agent}` reads as `modulated by {agent}`")
-            negative.append((row["prefix"], moved))
+            negative.append((bound_by(row), moved))
             continue
         if not derived or (same and was == derived):
             continue
@@ -1714,25 +1712,25 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
             continue
         for name, shown in derived.items():
             stated, agent = said(row, name)
-            changed.setdefault((how, stated, agent, shown, why), []).append(row["prefix"])
+            changed.setdefault((stated, agent, shown, why), []).append(bound_by(row))
     parts = [
-        f"`{', '.join(prefixes)}`: {how} `{REGULATORS[stated]} {agent}`, but its mechanism has "
-        f"no one net rate to show a direction on ({why}), so it reads as `{REGULATORS[shown]} "
+        f"`{', '.join(prefixes)}`: its rows give `{REGULATORS[stated]} {agent}`, but its mechanism "
+        f"has no one net rate to show a direction on ({why}), so it reads as `{REGULATORS[shown]} "
         f"{agent}`" if why else
-        f"`{', '.join(prefixes)}`: {how} `{REGULATORS[stated]} {agent}`, "
+        f"`{', '.join(prefixes)}`: its rows give `{REGULATORS[stated]} {agent}`, "
         f"{'and' if stated == 'modulated_by' else 'but'} "
         f"{_WHAT_THE_RATE_DOES[shown].format(agent)}, so it reads as `{REGULATORS[shown]} {agent}`"
-        for (how, stated, agent, shown, why), prefixes in changed.items()
+        for (stated, agent, shown, why), prefixes in changed.items()
     ]
     parts += [
-        f"`{prefix}`: its rate law can go negative, or pass a pole, for values of its names within "
-        "their ranges, where its sign no longer says which way the reaction runs, so it gives no "
-        "regulator a direction" + (f" ({'; '.join(moved)})" if moved else "")
+        f"`{prefix}`: its rate law can go negative, or divide by zero, for values of its names "
+        "within their ranges, where its sign no longer says which way the reaction runs, so it "
+        "gives no regulator a direction" + (f" ({'; '.join(moved)})" if moved else "")
         for prefix, moved in negative
     ]
     parts += [
-        f"`{', '.join(prefixes)}`: its rate shows `{REGULATORS[stated]} {agent}` again, as {how} it"
-        for (how, stated, agent), prefixes in restored.items()
+        f"`{', '.join(prefixes)}`: its rate shows `{REGULATORS[stated]} {agent}` again, as its "
+        "rows give it" for (stated, agent), prefixes in restored.items()
     ]
     parts += unshown
     if broken:

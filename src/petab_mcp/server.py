@@ -296,13 +296,13 @@ class MechanismDef(BaseModel):
         "over your `parameters`, `amount(<pattern>)`, `time`, exp/log/sqrt and `piecewise(value, "
         "condition, ..., otherwise)` (`piecewise(k_0, time < t_1, k_1)`). BioNetGen multiplies it "
         "by the amount of everything left of `>>`, an enzyme written there too: `enz() + "
-        "sub(mod='off') >> enz() + sub(mod='on') @ kcat/(Km + amount(sub))` is Michaelis-Menten. "
-        "A molecule is a role, or by its name a partner the statement writes a role bound or not "
-        "bound to (`C` of `E{~C}`); a mechanism reads no agent its statements do not name. Over "
-        "the rows a joint binding joins it is one `>>` rule, the one reaction they are, a role by "
-        "its row's position (`enz_0`, `sub_1`; bare where the rows fill it alike), a list role's "
-        "item first (`obj_from_0_1`), its molecule just as that row writes it, each row's "
-        "modification `mod_0`, `mod_1`: `RAF "
+        "sub(mod='off') >> enz() + sub(mod='on') @ kcat/(Km + amount(sub(mod='off')))` is "
+        "Michaelis-Menten. A molecule is a role, or by its name a partner the statement writes a "
+        "role bound or not bound to (`C` of `E{~C}`); a mechanism reads no agent its statements do "
+        "not name. Over the rows a joint binding joins it is one `>>` rule, the one reaction they "
+        "are, a role by its row's position (`enz_0`, `sub_1`; bare where the rows fill it alike), "
+        "a list role's item first (`obj_from_0_1`), its molecule just as that row writes it, each "
+        "row's modification `mod_0`, `mod_1`: `RAF "
         "phosphorylates MEK at S218` and `MEK{pS218} phosphorylates ERK at T185` are "
         "`sub_1(mod_1='off') >> sub_1(mod_1='on') @ k*amount(enz_0)`. A reaction the rows do "
         "not add up to is refused, naming the nearest. Each amount is read by its role alone. "
@@ -1488,13 +1488,13 @@ def _make_changes_statements_doc(bound: bool = True, held: dict[str, Any] | None
         "its rows' statements name. A binding's parameters share a rate constant "
         "with other rows (`kf=k_on` on each), or with a parameter the problem ships, or fix it to "
         "a number (`kf=0.5`). One binding keyed by prefixes joined by `+` "
-        "(`bindings={'r1+r2': 'cascade'}`) folds rows that link up into one rate law of the row "
-        "joined last: `r1: RAF phosphorylates MEK` and `r2: MEK{p} phosphorylates ERK` (its "
-        "`statement_type` `Phosphorylation+Phosphorylation`): ERK a reactant, MEK folded "
+        "(`bindings={'r1+r2': 'cascade'}`) folds rows that link up, in any order, into one "
+        "reaction and its rate: `r1: RAF phosphorylates MEK` and `r2: MEK{p} phosphorylates ERK` "
+        "(its `statement_type` `Phosphorylation+Phosphorylation`): ERK a reactant, MEK folded "
         "away (read in the rate or not), RAF read in the rate, as is an input of each row that is "
         "no step of the reaction, or the binding is refused. An activation or "
         "inhibition is read as an input (`x: C inhibits E` joined to `r1: E phosphorylates S`: C "
-        "slows it). The scheme writes the one reaction the other rows add up to with the last (`A "
+        "slows it). The scheme writes the one reaction the other rows add up to (`A "
         "-> C` for `A -> B` and `B -> C`): nothing forms B, for another row or a readout. Each "
         "input is recorded as the kind the rate shows within its parameters' bounds, again "
         "whenever a row or a bound changes, and one moving the way no path of the rows does is "
@@ -1653,7 +1653,7 @@ def _statements_text(session, version: int | None) -> str:
     for key, binding in (record.get("bindings") or {}).items():
         kind = JOIN.join(str(kinds.get(p)) for p in key.split(JOIN))
         text = notation.render_binding(binding, kind, library) or json.dumps(binding)
-        # What a chain folded into its last row's rate implies, as the rate signs it.
+        # What a chain's rows imply of its reaction, as the rate signs it.
         end = emissions.get(key, {})
         folded = [
             f"{REGULATORS[k]} {mechanisms._agent_said(Agent._from_json(a))}" + (

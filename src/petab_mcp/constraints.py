@@ -394,10 +394,8 @@ class _Step:
 
 
 def steps(record: dict | None) -> list[_Step]:
-    """What the reaction of each of ``record``'s rows (a statements record) changes. A chain folded
-    into one rate (:attr:`mechanisms.Emission.folded`) changes its last row's reaction alone, the
-    one its conversions compose into (:attr:`mechanisms.Emission.reaction`): its other rows are
-    folded away."""
+    """What the reaction of each of ``record``'s rows (a statements record) changes: a joint
+    binding's, the one reaction its scheme writes (:attr:`mechanisms.Emission.reaction`)."""
     from .statements import Composed, written_last
 
     out = []
