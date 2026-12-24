@@ -672,7 +672,13 @@ def test_score_session_stores_the_records_beside_the_head_version(session, engin
 
 def _scaled_problem(formula="observableParameter1_obs_A * x"):
     """A problem whose one observable carries a scaling placeholder, like every blot readout."""
+    from petab.v2.models.sbml_model import SbmlModel
+
     problem = _problem(_rows("e_train").assign(observableParameters="s_train"))
+    problem.model = SbmlModel.from_antimony(
+        "model m\n  species x = 1;\n  k = 0.5;\n  dose = 0;\n  r: x => ; k * x;\nend",
+        model_id="m",
+    )
     return problem.replace(
         observable_df=pd.DataFrame(
             {
@@ -703,9 +709,58 @@ def test_held_out_scalings_are_the_overrides_the_problem_does_not_define():
             _rows("e_test").assign(observableParameters="s_blot"),
             _rows("e_test", times=(2.0,)).assign(observableParameters="s_train"),
             _rows("e_test", times=(3.0,)).assign(observableParameters="2.5"),
+            # v2 lets a cell write a number as an expression: it was read as a scaling named `1/2`
+            _rows("e_test", times=(4.0,)).assign(observableParameters="1/2"),
         ]
     )
     assert V.held_out_scalings(_scaled_problem(), held) == {"s_blot"}
+
+
+@pytest.mark.parametrize(
+    ("formula", "noise", "distribution", "cell"),
+    [
+        # accepted by pyPESTO 0.8.0, which solved it as if the noise did not read it
+        ("observableParameter1_obs_A * x", "0.1*obs_A + 0.05", "normal", "s_blot"),
+        # refused by pyPESTO, which raised out of the scorer
+        ("observableParameter1_obs_A * x", "1", "log-normal", "s_blot"),
+        ("observableParameter1_obs_A + x", "1", "normal", "s_blot"),
+        ("observableParameter1_obs_A * x", "1", "normal", "2*s_blot"),
+    ],
+)
+def test_a_held_out_scaling_with_no_closed_form_is_unsupported(
+    monkeypatch, formula, noise, distribution, cell
+):
+    """Said before anything is built, naming the scaling."""
+    _never_build(monkeypatch)
+    problem = _scaled_problem(formula)
+    problem = problem.replace(
+        observable_df=problem.observable_df.assign(
+            noiseFormula=noise, noiseDistribution=distribution
+        )
+    )
+    held = _rows("e_test").assign(observableParameters=cell)
+    out = V.score_problem(problem, held, build_dir="/tmp/x", model_name="m")
+    assert out["status"] == V.STATUS_FLATTENING_REQUIRED and "['s_blot']" in out["reason"]
+
+
+def test_a_held_out_scaling_is_solved_beside_a_log_normal_observable(monkeypatch):
+    """pyPESTO scores the log-normal observable as a normal one, which keeps a fit joint. Here only
+    the scaling is read off its problem, so the set stays supported."""
+    seen = _intercept_build(monkeypatch)
+    problem = _scaled_problem()
+    other = problem.observable_df.assign(
+        observableFormula="x", observablePlaceholders="", noiseDistribution="log-normal"
+    ).rename(index={"obs_A": "obs_L"})
+    problem = problem.replace(observable_df=pd.concat([problem.observable_df, other]))
+    held = pd.concat(
+        [
+            _rows("e_test").assign(observableParameters="s_blot"),
+            _rows("e_test", observable="obs_L").assign(observableParameters=""),
+        ]
+    )
+    with pytest.raises(_Stop):
+        V.score_problem(problem, held, build_dir="/tmp/x", model_name="m")
+    assert seen[0][1]["hierarchical"]
 
 
 def test_held_out_scalings_are_solved_hierarchically_then_written_in_as_numbers(monkeypatch):
@@ -776,15 +831,10 @@ def test_the_extraneous_prune_is_petabs_lint_not_ours():
     hierarchical or not — refuses the rows left behind. The hierarchical solver cannot help: the
     lint fires before there is an objective to solve."""
     from petab.v2.lint import CheckAllParametersPresentInParameterTable
-    from petab.v2.models.sbml_model import SbmlModel
 
     lint = CheckAllParametersPresentInParameterTable()
     view = _scaled_problem().replace(
         measurement_df=_rows("e_test").assign(observableParameters="s_blot")
-    )
-    view.model = SbmlModel.from_antimony(
-        "model m\n  species x = 1;\n  k = 0.5;\n  dose = 0;\n  r: x => ; k * x;\nend",
-        model_id="m",
     )
     view.parameter_df = pd.concat(
         [

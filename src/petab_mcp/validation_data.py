@@ -50,7 +50,9 @@ from .problem import (
     PARAMETER_SCALE,
     V1_SIMULATION_CONDITION_ID,
     as_bool,
+    split_overrides,
 )
+from .reconcile import INNER_TYPE_SCALING, formula_identifiers, solvable_parameters
 
 
 #: ``status`` values a score can come back with — named rather than folded into ``nll: None``,
@@ -59,7 +61,8 @@ from .problem import (
 #: * ``ok`` — integrated on the held-out conditions and scored.
 #: * ``no_data`` — no held-out measurements.
 #: * ``table_mismatch`` — the table names an observable or experiment the problem does not have.
-#: * ``flattening_required`` — see :func:`_unsupported_reason`.
+#: * ``flattening_required`` — see :func:`_unsupported_reason`, or a held-out scaling with no
+#:   closed form (:func:`_unsolvable_reason`).
 #: * ``non_finite`` — could not be integrated there, or the likelihood diverged. A simulation is
 #:   retried at :data:`RETRY_SOLVER` first; a transfer multistart is not. A result about the model,
 #:   not an infrastructure failure.
@@ -277,39 +280,17 @@ def held_out_scalings(problem, measurement_df) -> "set[str]":
     define — the per-blot scale factors of a held-out Western blot. Empty for a set whose held-out
     rows re-use the shipped scalings (measured on the calibration's scale).
 
-    A token counts when it is not numeric, not a parameter-table row and not a model entity;
-    anything else is an ordinary PEtab override and left alone.
-
-    Whether the observable is actually a scale of the model output is pyPESTO's to enforce:
-    :func:`pypesto.hierarchical.petab.validate_hierarchical_petab_problem` refuses a formula that
-    is not of the expected form for a ``scaling``, and refuses one in a noise formula outright.
+    A name an override reads counts when it is not a parameter-table row and not a model entity;
+    anything else is an ordinary PEtab override and left alone. :func:`_unsolvable_reason` says
+    whether each is a scale the server can solve.
     """
-    import pandas as pd
-
-    out: set[str] = set()
     if measurement_df is None or OBSERVABLE_PARAMETERS not in measurement_df.columns:
-        return out
+        return set()
     known = {str(i) for i in getattr(problem.parameter_df, "index", ())}
     model = getattr(problem, "model", None)
-    for cell in measurement_df[OBSERVABLE_PARAMETERS]:
-        if pd.isna(cell):
-            continue
-        for tok in str(cell).split(PARAMETER_SEPARATOR):
-            tok = tok.strip()
-            if not tok or tok in known or _is_number(tok):
-                continue
-            if model is not None and model.has_entity_with_id(tok):
-                continue
-            out.add(tok)
-    return out
-
-
-def _is_number(token: str) -> bool:
-    try:
-        float(token)
-    except ValueError:
-        return False
-    return True
+    overrides = [v for cell in measurement_df[OBSERVABLE_PARAMETERS] for v in split_overrides(cell)]
+    names = set().union(*(formula_identifiers(v) for v in overrides if isinstance(v, str)))
+    return {n for n in names - known if model is None or not model.has_entity_with_id(n)}
 
 
 def _without_extraneous(view):
@@ -384,29 +365,16 @@ def _build_target(view, reference, build_dir, model_name) -> dict[str, str]:
     return {"output_folder": str(folder), "model_name": f"{model_name}_{tag[:8]}"}
 
 
-def _solve_held_out_scalings(view, scalings, *, target, settings) -> tuple[dict | None, dict]:
-    """The held-out scalings at their analytical optimum for ``view``'s model, or ``None`` when
-    the objective is not finite there; with the solver's settings (:func:`_solver_at`).
-
-    pyPESTO's hierarchical importer does the work: the scalings are appended to the parameter
-    table as estimated ``parameterType: scaling`` rows, everything the model already has keeps the
-    value :func:`_fix_at_point` fixed it at, and the inner solver returns the least-squares scale
-    per row group — the same machinery :func:`petab_mcp.fitting._build_hierarchical_problem` uses
-    for a fit. ``target`` names the build for a view (see :func:`_build_target`).
-    """
-    import copy
-
-    import numpy as np
+def _with_scaling_rows(view, scalings):
+    """``view`` as pyPESTO's hierarchical importer takes it: the held-out ``scalings`` appended to
+    the parameter table as estimated ``parameterType: scaling`` rows, and everything the model
+    already has at the value :func:`_fix_at_point` fixed it at."""
     import pandas as pd
     from petab.v2.C import PARAMETER_ID
-    from pypesto.C import FVAL, INNER_PARAMETERS, PARAMETER_TYPE, InnerParameterType
+    from pypesto.C import PARAMETER_TYPE, InnerParameterType
 
-    from .fitting import pypesto_problem
     from .problem import LIN
 
-    hier = copy.copy(view)
-    pdf = view.parameter_df.copy()
-    pdf[PARAMETER_TYPE] = None
     rows = pd.DataFrame(
         {
             PARAMETER_SCALE: LIN,
@@ -418,7 +386,41 @@ def _solve_held_out_scalings(view, scalings, *, target, settings) -> tuple[dict 
         },
         index=pd.Index(sorted(scalings), name=PARAMETER_ID),
     )
-    hier.parameter_df = pd.concat([pdf, rows])
+    mine = view.parameter_df.assign(**{PARAMETER_TYPE: None})
+    return view.replace(parameter_df=pd.concat([mine, rows]))
+
+
+def _unsolvable_reason(hier, scalings) -> str | None:
+    """Why the ``scalings`` of :func:`_with_scaling_rows`'s ``hier`` cannot be solved, or ``None``.
+    pyPESTO refuses most such sets itself, but solves a scale the noise reads through the
+    observable's id (``0.1*obs_B``) as if it did not, silently. An observable elsewhere whose noise
+    is not normal is no reason: only the scalings are read off the hierarchical problem, and the
+    likelihood off the joint one."""
+    solvable = solvable_parameters(hier)
+    refused = sorted(s for s in scalings if solvable.get(s) != INNER_TYPE_SCALING)
+    return (
+        f"the held-out scaling(s) {refused} cannot be solved analytically: each must be the one "
+        "factor of `scaling * expression + number`, the formula of an observable whose noise is "
+        "normal and does not read it"
+        if refused
+        else None
+    )
+
+
+def _solve_held_out_scalings(hier, *, target, settings) -> tuple[dict | None, dict]:
+    """The held-out scalings of ``hier`` (:func:`_with_scaling_rows`) at their analytical optimum,
+    or ``None`` when the objective is not finite there; with the solver's settings
+    (:func:`_solver_at`).
+
+    pyPESTO's inner solver returns the least-squares scale per row group — the same machinery
+    :func:`petab_mcp.fitting._build_hierarchical_problem` uses for a fit. ``target`` names the
+    build for a view (see :func:`_build_target`).
+    """
+    import numpy as np
+    from pypesto.C import FVAL, INNER_PARAMETERS
+
+    from .fitting import pypesto_problem
+
     pp = pypesto_problem(hier, {**target(hier), "hierarchical": True})
     used = _solver_at(pp, settings)
     # The scalings are the only estimated rows, and they are inner: no outer coordinates.
@@ -562,19 +564,24 @@ def score_problem(
     if unsupported:
         return {"status": STATUS_FLATTENING_REQUIRED, "reason": unsupported}
     _fix_at_point(view, x_full, x_names)
+    hier = _with_scaling_rows(view, scalings) if scalings else None
+    if hier is not None and (unsolvable := _unsolvable_reason(hier, scalings)):
+        return {"status": STATUS_FLATTENING_REQUIRED, "reason": unsolvable}
 
     tolerances = []
     for settings in (None, RETRY_SOLVER):
-        out, used = _score_fixed_at(view, measurement_df, scalings, target, settings)
+        out, used = _score_fixed_at(view, measurement_df, hier, target, settings)
         tolerances.append(used)
         if out["status"] != STATUS_NON_FINITE:
             break
     return {**out, "tolerances": tolerances}
 
 
-def _score_fixed_at(view, measurement_df, scalings, target, settings) -> tuple[dict, dict]:
+def _score_fixed_at(view, measurement_df, hier, target, settings) -> tuple[dict, dict]:
     """One attempt of :func:`score_problem` on its fixed ``view``, the solver at ``settings``
-    (:func:`_solver_at`): the score or :data:`STATUS_NON_FINITE`, with the solver's settings."""
+    (:func:`_solver_at`): the score or :data:`STATUS_NON_FINITE`, with the solver's settings.
+    ``hier`` is ``view`` with its held-out scalings to solve (:func:`_with_scaling_rows`), if it
+    has any."""
     import numpy as np
     from pypesto.C import FVAL
     from pypesto.C import RDATAS as PP_RDATAS
@@ -583,11 +590,11 @@ def _score_fixed_at(view, measurement_df, scalings, target, settings) -> tuple[d
     from .fitting import pypesto_problem
 
     solved = None
-    if scalings:
+    if hier is not None:
         # The blots' own scale factors, solved for THIS model at THIS point, then written into the
         # table as numbers — so the joint evaluation below is the same code path as for an example
         # that has none, and `nll`/`chi2` come off that one path either way.
-        solved, used = _solve_held_out_scalings(view, scalings, target=target, settings=settings)
+        solved, used = _solve_held_out_scalings(hier, target=target, settings=settings)
         if solved is None:
             return {
                 "status": STATUS_NON_FINITE,

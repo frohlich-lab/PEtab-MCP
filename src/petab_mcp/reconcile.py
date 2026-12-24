@@ -992,10 +992,10 @@ def parameter_roles(problem, extra_ids=()) -> dict[str, str]:
 def _formula_roles(formula, candidates: set[str]) -> dict[str, str | None]:
     """The role each of ``candidates`` (the parameters and placeholders it names) plays in an
     observable formula, as pyPESTO's hierarchical solver can take it: the observable must read
-    ``scaling * expr + offset``, with one of each at most, and be written so (``s*A + s*B`` is
-    refused). An ``"offset"`` is a term of its own. A ``"scaling"`` is a factor of the only other
-    term, whose ``expr`` reads the model. Anything else (read nonlinearly, a second scaling or
-    offset, a constant beside the scaled term) is ``None``. Every candidate is ``None`` if the
+    ``scaling * expr + offset + constant``, with one of each at most, and be written so
+    (``s*A + s*B`` is refused). An ``"offset"`` is a term of its own. A ``"scaling"`` is a factor
+    of the only other term that is no number, whose ``expr`` reads the model. Anything else (read
+    nonlinearly, a second scaling or offset) is ``None``. Every candidate is ``None`` if the
     formula does not parse."""
     import sympy as sp
 
@@ -1015,7 +1015,7 @@ def _formula_roles(formula, candidates: set[str]) -> dict[str, str | None]:
     if len(offsets) > 1:  # pyPESTO solves one per observable, and no scaling beside two
         return roles
     roles.update(dict.fromkeys(offsets, INNER_TYPE_OFFSET))
-    scaled = [term for term in terms if str(term) not in offsets]
+    scaled = [term for term in terms if term.free_symbols and str(term) not in offsets]
     if len(scaled) == 1 and scaled[0].free_symbols - set(symbols.values()):
         scalings = alone(sp.Mul.make_args(scaled[0]))
         if len(scalings) == 1:
@@ -1026,22 +1026,25 @@ def _formula_roles(formula, candidates: set[str]) -> dict[str, str | None]:
 def _observation_rows(problem) -> list[tuple[str, dict[str, set[str | None]]]]:
     """Per distinct measurement, its observable and the roles of each parameter its formulas read,
     named there or filling a placeholder: in the observable formula the one :func:`_formula_roles`
-    gives, and in the noise formula ``"sigma"`` if it is the whole of it. ``None`` is any other
-    reading, a noise formula's of an observable by its id included, and a placeholder no formula
-    reads."""
-    if problem.measurement_df is None:
+    gives where the noise is normal, and in the noise formula ``"sigma"`` if it is the whole of it.
+    ``None`` is any other reading, a noise formula's of an observable by its id included, and a
+    placeholder no formula reads."""
+    odf = problem.observable_df
+    if odf is None or problem.measurement_df is None:
         return []
-    odf, params = problem.observable_df, set(problem.parameter_df.index)
+    params = set(problem.parameter_df.index)
     columns = [OBSERVABLE_ID, OBSERVABLE_PARAMETERS, NOISE_PARAMETERS]
     overrides = problem.measurement_df.reindex(columns=columns).drop_duplicates()
     in_noise = _column_symbols(odf, NOISE_FORMULA)
     noise_exprs = _symbolic_noise_formulas(odf)
     out = []
-    for obs_id, formula, noise in odf[[OBSERVABLE_FORMULA, NOISE_FORMULA]].itertuples():
+    formulas = odf[[OBSERVABLE_FORMULA, NOISE_FORMULA, NOISE_DISTRIBUTION]]
+    for obs_id, formula, noise, distribution in formulas.itertuples():
         held = [placeholders(odf, obs_id, kind) for kind in ("observable", "noise")]
         known = params.union(*held)
         # a noise formula that reads the observable reads every parameter of it
-        roles = {} if obs_id in in_noise else _formula_roles(formula, known)
+        separate = distribution == NORMAL and obs_id not in in_noise
+        roles = _formula_roles(formula, known) if separate else {}
         read = {name: {roles.get(name)} for name in formula_symbols(formula) & known}
         for name in formula_symbols(noise) & known:
             whole = name == str(noise_exprs[obs_id])
@@ -1063,18 +1066,8 @@ def separable_parameters(problem) -> dict[str, str]:
     ``{parameter_id: "sigma" | "scaling" | "offset"}``. Each is in that one role
     (:func:`_observation_rows`) for every measurement that reads it, and neither the model's own
     math nor a condition's value reads it. A gain in both the observable and its noise is in neither
-    role.
-
-    A problem with any observable whose noise is not normal has none. pyPESTO refuses a
-    non-normal noise distribution only on an observable that HAS inner parameters, and scores
-    every other observable as normal on the linear scale whatever its distribution
-    (``calculate_quantitative_result``): a log-normal observable beside an inner-solved sigma comes
-    out with a wrong likelihood, silently (5.8 nll on a two-observable toy). Such a problem is
-    fitted jointly.
-    """
-    odf = problem.observable_df
-    if odf is None or (odf[NOISE_DISTRIBUTION] != NORMAL).any():
-        return {}
+    role, nor is a gain or offset of an observable whose noise is not normal: no closed form of its
+    residuals gives it."""
     seen: dict[str, set[str | None]] = {}
     for _, row in _observation_rows(problem):
         for pid, roles in row.items():
@@ -1088,9 +1081,24 @@ def separable_parameters(problem) -> dict[str, str]:
 
 
 def classify_inner_parameters(problem) -> dict[str, str]:
-    """The :func:`separable_parameters` the fit solves analytically, in pyPESTO's hierarchical
-    (inner) problem. The build and every report of what is solved read this, so it claims only what
-    pyPESTO takes: one parameter it refuses makes the whole fit joint. The outer search keeps:
+    """The :func:`solvable_parameters` the fit solves analytically, in pyPESTO's hierarchical
+    (inner) problem. The build and every report of what is solved read this.
+
+    A problem with any observable whose noise is not normal has none. pyPESTO refuses a
+    non-normal noise distribution only on an observable that HAS inner parameters, and scores
+    every other observable as normal on the linear scale whatever its distribution
+    (``calculate_quantitative_result``): a log-normal observable beside an inner-solved sigma comes
+    out with a wrong likelihood, silently (5.8 nll on a two-observable toy). Such a problem is
+    fitted jointly."""
+    odf = problem.observable_df
+    if odf is None or (odf[NOISE_DISTRIBUTION] != NORMAL).any():
+        return {}
+    return solvable_parameters(problem)
+
+
+def solvable_parameters(problem) -> dict[str, str]:
+    """The :func:`separable_parameters` pyPESTO's inner solver finds the optimum of. Only what it
+    takes: one parameter it refuses makes the whole fit joint. Not among them:
 
     * one an observable or noise formula names itself. pyPESTO finds an inner parameter's
       measurements only through their overrides: it raises on one named directly, and solves one
@@ -1164,28 +1172,20 @@ def fixed_table_parameters(problem) -> dict[str, str]:
 
 
 def _measurement_rows_for_sigma(problem, pid: str, frame=None):
-    """Measurement rows whose noise is modelled by sigma parameter ``pid`` — matched via a
-    direct ``noiseParameters`` override, or (for a sigma named directly in the fixed
-    ``noiseFormula`` rather than through a declared noise placeholder) via the observable(s)
-    whose formula names it. ``frame`` is any frame in the measurement table's column names (the
-    simulation records, say) to select from instead. ``None`` if no match/no data."""
+    """Measurement rows whose noise is modelled by sigma parameter ``pid``: those that override a
+    noise placeholder with it, and those of every observable whose ``noiseFormula`` names it.
+    ``frame`` is any frame in the measurement table's column names (the simulation records, say) to
+    select from instead. ``None`` if no match/no data."""
     mdf = problem.measurement_df if frame is None else frame
     if mdf is None or MEASUREMENT not in mdf.columns:
         return None
-    if NOISE_PARAMETERS in mdf.columns:
-        mask = mdf[NOISE_PARAMETERS].apply(
-            lambda cell: cell == cell and pid in {p.strip() for p in str(cell).split(";")}
-        )
-        if mask.any():
-            return mdf[mask]
-    odf = problem.observable_df
-    if odf is not None and NOISE_FORMULA in odf.columns and OBSERVABLE_ID in mdf.columns:
-        obs_ids = [
-            oid for oid, formula in odf[NOISE_FORMULA].items() if pid in formula_symbols(formula)
-        ]
-        if obs_ids:
-            return mdf[mdf[OBSERVABLE_ID].isin(obs_ids)]
-    return None
+    odf, named = problem.observable_df, []
+    if odf is not None and NOISE_FORMULA in odf.columns:
+        named = [oid for oid, noise in odf[NOISE_FORMULA].items() if pid in formula_symbols(noise)]
+    blank = [None] * len(mdf)
+    cells = zip(mdf.get(OBSERVABLE_ID, blank), mdf.get(NOISE_PARAMETERS, blank))
+    rows = mdf[[oid in named or pid in formula_symbols(cell) for oid, cell in cells]]
+    return None if rows.empty else rows
 
 
 def _observable_transformations(problem, rows) -> set[str]:

@@ -2588,15 +2588,6 @@ def _sigma_clause(pid: str, entry: "dict[str, Any]") -> str:
     return f"`{pid}` {sigma:.3g} against a {kind} of {limit:.3g} (noise sd)"
 
 
-def _inner_sigmas(problem: Any) -> set[str]:
-    """The noise sigmas ``problem``'s fit solves analytically, whose bounds are refused."""
-    try:
-        inner = _reconcile.classify_inner_parameters(problem)
-    except Exception:  # noqa: BLE001 - advisory: then every sigma reads as optimized
-        return set()
-    return {pid for pid, kind in inner.items() if kind == _reconcile.INNER_TYPE_SIGMA}
-
-
 def noise_sigma_advice(
     report: "dict[str, Any] | None",
     problem: Any = None,
