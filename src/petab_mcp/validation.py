@@ -37,6 +37,7 @@ from .reconcile import (
     _observable_and_measurement_symbols,
     assignment_rule_targets,
     condition_target_symbols,
+    condition_value_symbols,
     formula_symbols,
     input_species,
     is_parameter_estimated,
@@ -562,10 +563,7 @@ def _dead_rule_parameter_issues(problem) -> list[dict[str, Any]]:
     if sm is None:
         return []
     read, dead = _live_reads(problem)
-    cdf = problem.condition_df
-    if cdf is not None and TARGET_VALUE in cdf.columns:
-        for value in cdf[TARGET_VALUE]:
-            read |= formula_symbols(value)
+    read |= condition_value_symbols(problem)
     pairs = [
         (pid, target)
         for target, names in dead.items()

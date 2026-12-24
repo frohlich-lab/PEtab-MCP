@@ -43,6 +43,7 @@ from petab.v2.C import (
     TARGET_VALUE,
     UPPER_BOUND,
 )
+from petab.v2.math import sympify_petab
 
 from .constants import (
     EXPONENT_LOWER_BOUND,
@@ -824,25 +825,18 @@ def species_influence_graph(sm) -> dict[str, set[str]]:
     return edges
 
 
+def _column_symbols(df, *columns) -> set[str]:
+    """Symbols the cells of ``df``'s ``columns`` name; an absent table or column names none."""
+    cells = [] if df is None else [c for col in columns if col in df.columns for c in df[col]]
+    return set().union(*map(formula_symbols, cells))
+
+
 def _observable_and_measurement_symbols(problem) -> set[str]:
     """Symbols referenced by the observable/noise formulas AND their measurement-level
     ``observableParameters``/``noiseParameters`` overrides — shared by
     :func:`table_referenced_symbols` (which also folds in condition-table symbols) and
     :func:`observation_model_symbols` (which deliberately does NOT)."""
-    names: set[str] = set()
-    odf = problem.observable_df
-    if odf is not None:
-        for col in (OBSERVABLE_FORMULA, NOISE_FORMULA):
-            if col in odf.columns:
-                for val in odf[col]:
-                    names |= formula_symbols(val)
-    mdf = problem.measurement_df
-    if mdf is not None:
-        for col in (OBSERVABLE_PARAMETERS, NOISE_PARAMETERS):
-            if col in mdf.columns:
-                for val in mdf[col]:
-                    names |= formula_symbols(val)
-    return names
+    return noise_sigma_ids(problem) | observable_scaling_ids(problem)
 
 
 def table_referenced_symbols(problem) -> set[str]:
@@ -857,10 +851,7 @@ def table_referenced_symbols(problem) -> set[str]:
 def condition_value_symbols(problem) -> set[str]:
     """Symbols the condition table's ``targetValue`` column reads: a parameter among them drives
     the simulation, as one the model's math reads does."""
-    cdf = problem.condition_df
-    if cdf is None or TARGET_VALUE not in cdf.columns:
-        return set()
-    return set().union(*map(formula_symbols, cdf[TARGET_VALUE]))
+    return _column_symbols(problem.condition_df, TARGET_VALUE)
 
 
 def condition_target_symbols(problem) -> set[str]:
@@ -903,16 +894,9 @@ def noise_sigma_ids(problem) -> set[str]:
     overrides. Narrower than :func:`observation_model_symbols`, which also includes
     observable-SCALING factors (resolved through ``observableFormula``/``observableParameters``)
     that don't get the data-driven bound treatment below."""
-    names: set[str] = set()
-    odf = problem.observable_df
-    if odf is not None and NOISE_FORMULA in odf.columns:
-        for val in odf[NOISE_FORMULA]:
-            names |= formula_symbols(val)
-    mdf = problem.measurement_df
-    if mdf is not None and NOISE_PARAMETERS in mdf.columns:
-        for val in mdf[NOISE_PARAMETERS]:
-            names |= formula_symbols(val)
-    return names
+    return _column_symbols(problem.observable_df, NOISE_FORMULA) | _column_symbols(
+        problem.measurement_df, NOISE_PARAMETERS
+    )
 
 
 def plausibility_sigma_ids(problem) -> set[str]:
@@ -935,16 +919,9 @@ def observable_scaling_ids(problem) -> set[str]:
     """Parameter ids resolved through the observable table's ``observableFormula`` column or
     the measurement table's ``observableParameters`` overrides — i.e. observable-scaling /
     offset factors. The counterpart of :func:`noise_sigma_ids` on the observable side."""
-    names: set[str] = set()
-    odf = problem.observable_df
-    if odf is not None and OBSERVABLE_FORMULA in odf.columns:
-        for val in odf[OBSERVABLE_FORMULA]:
-            names |= formula_symbols(val)
-    mdf = problem.measurement_df
-    if mdf is not None and OBSERVABLE_PARAMETERS in mdf.columns:
-        for val in mdf[OBSERVABLE_PARAMETERS]:
-            names |= formula_symbols(val)
-    return names
+    return _column_symbols(problem.observable_df, OBSERVABLE_FORMULA) | _column_symbols(
+        problem.measurement_df, OBSERVABLE_PARAMETERS
+    )
 
 
 # Inner-parameter type tags (pyPESTO's ``parameterType`` column values). Kept as local
@@ -1021,7 +998,6 @@ def _formula_roles(formula, candidates: set[str]) -> dict[str, str | None]:
     offset, a constant beside the scaled term) is ``None``. Every candidate is ``None`` if the
     formula does not parse."""
     import sympy as sp
-    from petab.v2.math import sympify_petab
 
     try:
         expr = sympify_petab(formula)
@@ -1047,34 +1023,38 @@ def _formula_roles(formula, candidates: set[str]) -> dict[str, str | None]:
     return roles
 
 
-def _observation_rows(problem) -> list[dict[str, set[str | None]]]:
-    """Per distinct measurement, the roles of each parameter its formulas read, named there or
-    filling a placeholder: in the observable formula the one :func:`_formula_roles` gives, and in
-    the noise formula ``"sigma"`` if it is the whole of it. ``None`` is any other reading, a noise
-    formula's of an observable by its id included, and a placeholder no formula reads."""
-    odf, params = problem.observable_df, set(problem.parameter_df.index)
-    if odf is None or problem.measurement_df is None:
+def _observation_rows(problem) -> list[tuple[str, dict[str, set[str | None]]]]:
+    """Per distinct measurement, its observable and the roles of each parameter its formulas read,
+    named there or filling a placeholder: in the observable formula the one :func:`_formula_roles`
+    gives, and in the noise formula ``"sigma"`` if it is the whole of it. ``None`` is any other
+    reading, a noise formula's of an observable by its id included, and a placeholder no formula
+    reads."""
+    if problem.measurement_df is None:
         return []
+    odf, params = problem.observable_df, set(problem.parameter_df.index)
     columns = [OBSERVABLE_ID, OBSERVABLE_PARAMETERS, NOISE_PARAMETERS]
     overrides = problem.measurement_df.reindex(columns=columns).drop_duplicates()
-    in_noise = set().union(*map(formula_symbols, odf[NOISE_FORMULA]))
+    in_noise = _column_symbols(odf, NOISE_FORMULA)
     noise_exprs = _symbolic_noise_formulas(odf)
     out = []
     for obs_id, formula, noise in odf[[OBSERVABLE_FORMULA, NOISE_FORMULA]].itertuples():
         held = [placeholders(odf, obs_id, kind) for kind in ("observable", "noise")]
         known = params.union(*held)
-        roles = _formula_roles(formula, formula_symbols(formula) & known)
-        read = {n: {r, None} if obs_id in in_noise else {r} for n, r in roles.items()}
+        # a noise formula that reads the observable reads every parameter of it
+        roles = {} if obs_id in in_noise else _formula_roles(formula, known)
+        read = {name: {roles.get(name)} for name in formula_symbols(formula) & known}
         for name in formula_symbols(noise) & known:
             whole = name == str(noise_exprs[obs_id])
             read.setdefault(name, set()).add(INNER_TYPE_SIGMA if whole else None)
         for _, *cells in overrides[overrides[OBSERVABLE_ID] == obs_id].itertuples(index=False):
-            filled = {n: v for ns, c in zip(held, cells) for n, v in zip(ns, split_overrides(c))}
+            filled: dict[str, float | str] = {}
+            for names, cell in zip(held, cells):
+                filled.update(zip(names, split_overrides(cell)))
             row: dict[str, set[str | None]] = {}
             for name in read.keys() | filled.keys():
                 if (pid := filled.get(name, name)) in params:
                     row.setdefault(pid, set()).update(read.get(name, {None}))
-            out.append(row)
+            out.append((obs_id, row))
     return out
 
 
@@ -1092,11 +1072,11 @@ def separable_parameters(problem) -> dict[str, str]:
     out with a wrong likelihood, silently (5.8 nll on a two-observable toy). Such a problem is
     fitted jointly.
     """
-    rows = _observation_rows(problem)
-    if not rows or (problem.observable_df[NOISE_DISTRIBUTION] != NORMAL).any():
+    odf = problem.observable_df
+    if odf is None or (odf[NOISE_DISTRIBUTION] != NORMAL).any():
         return {}
     seen: dict[str, set[str | None]] = {}
-    for row in rows:
+    for _, row in _observation_rows(problem):
         for pid, roles in row.items():
             seen.setdefault(pid, set()).update(roles)
     simulated = _model_math_names(problem.model.sbml_model) | condition_value_symbols(problem)
@@ -1122,16 +1102,15 @@ def classify_inner_parameters(problem) -> dict[str, str]:
       sigma is not solved, misses the optimum."""
     if not (separable := separable_parameters(problem)):
         return {}
-    odf = problem.observable_df
-    named = set().union(*map(formula_symbols, [*odf[OBSERVABLE_FORMULA], *odf[NOISE_FORMULA]]))
+    named = _column_symbols(problem.observable_df, OBSERVABLE_FORMULA, NOISE_FORMULA)
     out = {pid: role for pid, role in separable.items() if pid not in named}
-    rows = _observation_rows(problem)
+    rows = [row for _, row in _observation_rows(problem)]
 
     def solvable(pid: str) -> bool:
         mine = [row for row in rows if pid in row]
         beside = {frozenset(out.keys() & row.keys()) for row in mine}
         offsets = {q for row in mine for q, roles in row.items() if INNER_TYPE_OFFSET in roles}
-        return len(beside) == 1 and (out[pid] == INNER_TYPE_OFFSET or offsets <= out.keys())
+        return len(beside) == 1 and offsets <= out.keys()
 
     while lost := {p for p, role in out.items() if role != INNER_TYPE_SIGMA and not solvable(p)}:
         out = {pid: role for pid, role in out.items() if pid not in lost}
@@ -2066,10 +2045,7 @@ def sigma_scale_coupled(problem, pid: str) -> bool:
     rows = _measurement_rows_for_sigma(problem, pid)
     if rows is None or rows.empty:
         return False
-    names: set[str] = set()
-    if NOISE_PARAMETERS in rows.columns:
-        for cell in rows[NOISE_PARAMETERS].dropna().astype(str).unique():
-            names |= {p.strip() for p in cell.split(";")}
+    names = _column_symbols(rows, NOISE_PARAMETERS)
     odf = getattr(problem, "observable_df", None)
     if odf is not None and NOISE_FORMULA in odf.columns and OBSERVABLE_ID in rows.columns:
         for oid in rows[OBSERVABLE_ID].dropna().unique():
@@ -2210,7 +2186,6 @@ def _evaluate(formula, values: dict[str, Any]) -> float | None:
     """``formula`` (PEtab math, parsed or not, or a number) at ``values``; ``None`` when a name in
     it has none."""
     import sympy as sp
-    from petab.v2.math import sympify_petab
 
     try:
         expr = formula if isinstance(formula, sp.Basic) else sympify_petab(formula)
@@ -2252,8 +2227,6 @@ def initial_conditions_report(problem, added: set[str] | None = None) -> list[di
       (``True`` only for a FIXED IC whose ``t0`` is the declared value), or is it overridden;
     * ``newly_added`` — whether this op introduced the IC parameter (from the reconcile diff).
     """
-    from petab.v2.math import sympify_petab
-
     sm = problem.model.sbml_model
     cond_targets = condition_target_symbols(problem)
     added = added or set()

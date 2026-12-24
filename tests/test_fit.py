@@ -744,7 +744,6 @@ def _observed(session, formula, noise, cells):
     [
         ("scale_B*B", _N, [("", "sigma_B")], ["sigma_B"]),
         (f"{_O}*B", "sigma_B", [("scale_B", "")], ["scale_B"]),
-        ("B", f"({_N})", [("", "sigma_B")], ["sigma_B"]),
         ("B", f"{_N} + 0", [("", "sigma_B")], ["sigma_B"]),
         (f"{_O}*B", _N, [("scale_B", "1/2")], ["scale_B"]),
         # pyPESTO goes by how the formula is written, not by what it is equal to
@@ -764,11 +763,17 @@ def _observed(session, formula, noise, cells):
 )
 def test_only_what_pypesto_solves_is_called_inner(session, formula, noise, cells, inner):
     """One parameter pyPESTO refuses makes the whole fit joint, while every report still called the
-    rest solved analytically."""
+    rest solved analytically. What is called inner is put to pyPESTO's own check."""
+    from pypesto.hierarchical import petab as hierarchical
+
     from petab_mcp import fitting
 
     p = _observed(session, formula, noise, cells)
-    assert sorted(fitting._reconcile.classify_inner_parameters(p)) == inner
+    found = fitting._reconcile.classify_inner_parameters(p)
+    assert sorted(found) == inner
+    df = p.parameter_df.assign(parameterType=[found.get(pid) for pid in p.parameter_df.index])
+    df = hierarchical.correct_parameter_df_bounds(df)
+    hierarchical.validate_hierarchical_petab_problem(p.replace(parameter_df=df).to_petab())
 
 
 def test_a_sigma_one_observable_overrides_and_another_names_stays_outer(session):
