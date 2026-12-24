@@ -420,6 +420,13 @@ def test_a_bound_on_a_sigma_the_noise_formula_names_applies(session):
     assert (pin["parameter_id"], pin["bound_value"]) == ("sigma_B", 9.0)
 
 
+def test_a_bound_applies_without_measurements(session):
+    """A measurement table with only its header loads as none."""
+    session.problem = session.problem.replace(measurement_df=None)
+    bounds = {"parameter_id": "k1", "lower_bound": 1e-3, "upper_bound": 9.0}
+    assert O.change_parameters(session, [bounds], justification="narrow k1")["applied"] is True
+
+
 def test_no_pin_where_the_bound_cannot_be_widened(session):
     """#341: the fit report listed an inner-solved sigma at its bound, whose bounds are refused
     above (isensee 63612603_69), and a value at a linear lower bound of 0, where its term is off

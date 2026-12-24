@@ -744,6 +744,12 @@ def _observed(session, formula, noise, cells):
     [
         ("scale_B*B", _N, [("", "sigma_B")], ["sigma_B"]),
         (f"{_O}*B", "sigma_B", [("scale_B", "")], ["scale_B"]),
+        ("B", f"({_N})", [("", "sigma_B")], ["sigma_B"]),
+        ("B", f"{_N} + 0", [("", "sigma_B")], ["sigma_B"]),
+        (f"{_O}*B", _N, [("scale_B", "1/2")], ["scale_B"]),
+        # pyPESTO goes by how the formula is written, not by what it is equal to
+        (f"1*(B + {_O})", _N, [("offset_B", "sigma_B")], ["sigma_B"]),
+        (f"{_O}*A + {_O}*B", _N, [("scale_B", "sigma_B")], ["sigma_B"]),
         ("sigma_B*B", _N, [("", "sigma_B")], []),
         # pyPESTO can keep only a constant, not an outer offset, out of the scaled term
         (f"{_O}*B + offset_B", _N, [("scale_B", "sigma_B")], ["sigma_B"]),
@@ -785,15 +791,30 @@ def test_a_sigma_one_observable_overrides_and_another_names_stays_outer(session)
     assert fitting._reconcile.classify_inner_parameters(p) == {}
 
 
-def test_a_sigma_is_still_solved_beside_a_scale_the_formula_names(fit_session):
-    """pyPESTO finds an inner parameter's measurements only through their overrides, so it raised
-    on `scale_B*B` and the whole fit went joint, the overridden sigma with it. The scale is an outer
-    parameter now, and the objective is the joint one at the solved sigma."""
+@pytest.mark.parametrize(
+    ("formula", "override", "initial"),
+    [
+        # pyPESTO raised on a scale without an override, and the whole fit went joint
+        ("scale_B*B", "", "1"),
+        # a condition sets A from the scale: solved, the model was simulated at a scale of 1
+        (f"{_O}*B", "scale_B", "scale_B"),
+    ],
+)
+def test_a_sigma_is_still_solved_beside_a_scale_that_is_not(
+    fit_session, formula, override, initial
+):
+    """The scale is an outer parameter, and the objective is the joint one at the solved sigma."""
     import numpy as np
+    import pandas as pd
 
     from petab_mcp import fitting
 
-    _observed(fit_session, "scale_B*B", _N, [("", "sigma_B")])
+    p = _observed(fit_session, formula, _N, [(override, "sigma_B")])
+    fit_session.problem = p.replace(
+        measurement_df=p.measurement_df.assign(experimentId="e1"),
+        experiment_df=pd.DataFrame({"experimentId": ["e1"], "time": 0.0, "conditionId": "c1"}),
+        condition_df=pd.DataFrame({"conditionId": ["c1"], "targetId": "A", "targetValue": initial}),
+    )
     problem, inner = fitting.estimation_problem(fit_session, fit_session.engine)
     assert inner == {"sigma_B": "sigma"}
     assert [problem.x_names[i] for i in problem.x_free_indices] == ["k1", "k2", "scale_B"]
