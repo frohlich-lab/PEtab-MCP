@@ -254,6 +254,7 @@ def test_the_reserved_word_list_matches_libantimony():
         # ...and ids that must stay usable, including the one the old filter wrongly rejected.
         | {"B", "S_dose", "lambda", "encodes", "identity", "part", "default", "x2"}
         | {"Pi", "Time", "Avogadro", "Inf"}
+        | {"TRUE", "True", "FALSE", "False", "INF", "NAN", "NaN"}
     )
     disagree = [sid for sid in probes if R._declarable_id(sid) != _antimony_accepts(sid)]
     assert not disagree, f"filter disagrees with libantimony on: {disagree}"

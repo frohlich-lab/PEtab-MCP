@@ -632,20 +632,18 @@ def test_a_formula_reads_log_and_names_as_a_rate_does():
     assert {"Pi", "Time", "Vmax", "Km"} <= {p.getId() for p in sbml.getListOfParameters()}
 
 
-@pytest.mark.parametrize("constant", ["True", "TRUE", "False", "FALSE"])
-def test_a_constant_antimony_reserves_makes_no_parameter(constant):
+def test_a_constant_antimony_reserves_makes_no_parameter():
     """Read as a name, `True` became a parameter `True_`."""
+    constants = ("True", "TRUE", "False", "FALSE")
     antimony, _ = PS.to_antimony(
         [(_TRANSITION, "mass_action", "r1")],
         {"naive": Agent("naive")},
-        formulas={"readout_x": f"piecewise(naive, {constant}, 0)"},
+        formulas={f"readout_{c}": f"piecewise(naive, {c}, 0)" for c in constants},
     )
     sbml = SbmlModel.from_antimony(antimony).sbml_model
-    assert not [
-        p.getId() for p in sbml.getListOfParameters() if p.getId().lower().startswith(constant.lower())
-    ]
-    math = sbml.getAssignmentRuleByVariable("readout_x").getMath()
-    assert R._ast_names(math) == {"naive"}
+    for c in constants:
+        rule = sbml.getAssignmentRuleByVariable(f"readout_{c}")
+        assert R._ast_names(rule.getMath()) == {"naive"}, c
 
 
 @pytest.mark.parametrize("log", ["log(naive, 2)", "log(10, naive)", "log10(naive) + log(naive, 2)"])

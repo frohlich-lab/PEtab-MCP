@@ -91,10 +91,10 @@ ZERO_SHOT_MODEL_ID = "zero_shot_problem"
 # way by test_seed_model.test_the_reserved_word_list_matches_libantimony, so a libantimony
 # release that adds or drops a keyword is caught rather than silently mis-filtered.
 #
-# It covers only the grammar. MathML's own reserved constants (`time`, `pi`, `avogadro`,
-# `exponentiale`, `true`/`false`, `inf`/`nan`) are NOT listed here because :func:`_declarable_id`
-# asks libSBML about those instead of keeping a second list that could drift out of step with
-# the first.
+# It covers the grammar ONLY. The other family of unusable ids — MathML's reserved constants
+# (`time`, `pi`, `avogadro`, `exponentiale`, `true`/`false`, `inf`/`nan`) — is NOT listed here
+# because :func:`_declarable_id` asks libSBML about those instead of keeping a second list that
+# could drift out of step with the first.
 _ANTIMONY_RESERVED = frozenset(
     {
         "DNA",
@@ -125,8 +125,7 @@ _ANTIMONY_RESERVED = frozenset(
 
 
 #: Formulas are read as PEtab math, Antimony and a written rate read them: ``log`` is the natural
-#: log, and a constant is only its own spelling. libSBML's defaults read ``log`` as log10, and an
-#: id ``Pi`` or ``Time`` as the constant.
+#: log, and an id ``Pi`` or ``Time`` is a name. libSBML's defaults read log10 and the constants.
 _FORMULA_MATH = libsbml.L3ParserSettings()
 _FORMULA_MATH.setParseLog(libsbml.L3P_PARSE_LOG_AS_LN)
 _FORMULA_MATH.setComparisonCaseSensitivity(libsbml.L3P_COMPARE_BUILTINS_CASE_SENSITIVE)
@@ -1125,10 +1124,6 @@ def separable_parameters(problem) -> dict[str, str]:
     (``calculate_quantitative_result``): a log-normal observable beside an inner-solved sigma comes
     out with a wrong likelihood, silently (5.8 nll on a two-observable toy). Such a problem is
     fitted jointly.
-
-    Hierarchical optimization is best-effort — see ``fitting`` — so anything this misclassifies
-    fails pyPESTO's own validation there and falls back to a joint fit rather than corrupting
-    anything.
     """
     if (problem.observable_df[NOISE_DISTRIBUTION] != NORMAL).any():
         return {}
