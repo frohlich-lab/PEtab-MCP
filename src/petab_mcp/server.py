@@ -304,11 +304,12 @@ class MechanismDef(BaseModel):
         "item first (`obj_from_0_1`), its molecule just as that row writes it, each row's "
         "modification `mod_0`, `mod_1`: `RAF "
         "phosphorylates MEK at S218` and `MEK{pS218} phosphorylates ERK at T185` are "
-        "`sub_1(mod_1='off') >> sub_1(mod_1='on') @ k*amount(enz_0)`. A reaction the rows are not "
-        "is refused, naming those they are. Each amount is read by its role alone. Each input the "
-        "rate reads is recorded as the kind it shows for every value of its names (sympy, within "
-        "the parameters' bounds): inhibited where the rate never rises with it, activated where it "
-        "never falls, else modulated; one moving the way no path of the rows does is refused.",
+        "`sub_1(mod_1='off') >> sub_1(mod_1='on') @ k*amount(enz_0)`. A reaction the rows do "
+        "not add up to is refused, naming the nearest. Each amount is read by its role alone. "
+        "Each input the rate reads is recorded as the kind it shows for every value of its names "
+        "(sympy, within the parameters' bounds): inhibited where the rate never rises with it, "
+        "activated where it never falls, else modulated; one moving the way no path of the rows "
+        "does is refused.",
     )
     parameters: list[str] = Field(
         default_factory=list,
@@ -1494,7 +1495,7 @@ def _make_changes_statements_doc(bound: bool = True, held: dict[str, Any] | None
         "no step of the reaction, or the binding is refused. An activation or "
         "inhibition is read as an input (`x: C inhibits E` joined to `r1: E phosphorylates S`: C "
         "slows it). The scheme writes the one reaction the other rows add up to with the last (`A "
-        "-> C` for `A -> B` and `B -> C`), and nothing else may need a form it folds away. Each "
+        "-> C` for `A -> B` and `B -> C`): nothing forms B, for another row or a readout. Each "
         "input is recorded as the kind the rate shows within its parameters' bounds, again "
         "whenever a row or a bound changes, and one moving the way no path of the rows does is "
         "refused. "

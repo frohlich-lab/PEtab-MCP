@@ -1326,15 +1326,24 @@ def test_a_scheme_naming_a_state_its_molecule_lacks_is_refused(tmp_path):
     assert "A has no sites" in out["error"]
 
 
-def test_the_result_names_the_sites_a_scheme_added(tmp_path):
+@pytest.mark.parametrize("rows, bindings, at", [
+    ([], {}, 0),
+    # A row in two bindings is one statement.
+    (["r: RAF phosphorylates MEK at S218", "m: MEK{pS218} phosphorylates ERK at T185",
+      "j: MEK{pS218} phosphorylates JNK at T183"], {"r+m": "cascade", "r+j": "cascade"}, 3),
+])
+def test_the_result_names_the_sites_a_scheme_added(tmp_path, rows, bindings, at):
     out = _call(
         _statements_server(tmp_path),
         "make_changes",
         {
             "justification": "A primes, then becomes B",
-            "statements": [_statement_row()],
-            "bindings": {"conv": "primed"},
-            "mechanisms": [
+            "statements": [*rows, _statement_row()],
+            "bindings": {**bindings, "conv": "primed"},
+            "mechanisms": [*[
+                {"statement_type": "Phosphorylation+Phosphorylation", "policy": "cascade",
+                 "scheme": "sub_1(mod_1='off') >> sub_1(mod_1='on') @ k*amount(enz_0)",
+                 "parameters": ["k"]}] * bool(rows),
                 {"statement_type": "PopulationTransition", "policy": "primed",
                  "scheme": "source(phase='naive') >> source(phase='primed') @ kp\n"
                            "source(phase='primed') >> target() @ k",
@@ -1344,7 +1353,8 @@ def test_the_result_names_the_sites_a_scheme_added(tmp_path):
     )
     assert out["applied"] is True, out
     assert any(
-        "schemes added sites no row or entity gives: A phase ['naive', 'primed'] (`statements[0]`)"
+        "schemes added sites no row or entity gives: A phase ['naive', 'primed'] "
+        f"(`statements[{at}]`)"
         in m["message"]
         for m in out["messages"]
     )

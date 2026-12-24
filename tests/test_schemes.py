@@ -752,8 +752,7 @@ def test_a_chain_records_the_forms_its_conversions_fold_away():
     _, (_, end) = _joint("k", Phosphorylation(_MEK, _ERK, "T", "185"),
                          Phosphorylation(_MEK, _P_ERK, "Y", "187"), parameters=["k"])
     form, amount = end.folded_forms
-    assert str(Agent._from_json(form["agent"])) == "ERK(mods: (phosphorylation, T, 185), " \
-        "(phosphorylation, Y, 187, False))"
+    assert str(Agent._from_json(form["agent"])) == "ERK(mods: (phosphorylation, T, 185))"
     assert (Agent._from_json(amount["agent"]).name, amount.get("amount")) == ("MEK", True)
     _, (_, end) = _joint("k*enz_0", _RAF_MEK, _MEK_ERK, parameters=["k"])
     form, amount = end.folded_forms

@@ -400,6 +400,22 @@ def reads(amount, present: set[int]) -> bool:
     return all(not present.isdisjoint(o.species) for o in observables)
 
 
+def formed(model: pysb.Model, reduction: Reduction, pattern: pysb.MonomerPattern,
+           present: set[int]) -> list[set[int]]:
+    """The ``present`` species, and the starts (``-1`` the first) an expansion in which nothing
+    fires holds no species for, that ``pattern``, written over the model before it was reduced,
+    matches: one set for each block of a split monomer it writes sites of. The model holds the
+    pattern where none is empty."""
+    split = reduction.splits.get(pattern.monomer.name)
+    blocks = split.blocks if split else [model.monomers[pattern.monomer.name]]
+    parts = [part(**own) for part in blocks if (
+        own := {s: v for s, v in pattern.site_conditions.items() if s in part.sites})]
+    held = {i: model.species[i] for i in present} | {
+        -1 - i: start.pattern for i, start in enumerate(model.initials)}
+    return [{i for i, x in held.items() if match_complex_pattern(as_complex_pattern(part), x)}
+            for part in parts or [blocks[0]()]]
+
+
 def reached(model: pysb.Model, reduction: Reduction) -> set[int]:
     """The species (indices into ``model.species``) the start reaches when a rewritten rule's
     reaction counts only once a species of its catalyst is reached, as the original rule's would."""

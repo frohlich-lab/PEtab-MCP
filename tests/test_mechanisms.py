@@ -482,7 +482,6 @@ def test_a_written_rate_that_is_no_expression_is_refused(rate, match):
     [
         ("k-1", "named by ASCII letters"),
         ("lambda", "named by ASCII letters"),
-        ("base_kf", "names taken already"),
         ("rate", "names taken already"),
         ("sub", "names taken already"),
         ("time", "names taken already"),
@@ -490,8 +489,8 @@ def test_a_written_rate_that_is_no_expression_is_refused(rate, match):
     ],
 )
 def test_a_declared_parameter_must_be_a_new_name(extra, match):
-    """`k-1` and `base_kf` crashed PySB; `sub`, `time`, `rate` and `exp` were made parameters
-    that the rate's own names then shadowed."""
+    """`k-1` crashed PySB; `sub`, `time`, `rate` and `exp` were made parameters that the rate's own
+    names then shadowed."""
     with pytest.raises(MechanismError, match=match):
         M.written(_saturating() | {"parameters": ["kcat", "Km", extra]})
 

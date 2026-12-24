@@ -164,11 +164,11 @@ class Emission:
     #: For that row, the reaction its scheme writes, the sum of its steps' and its own: what its net
     #: rate is the rate of (:func:`regulation.net_rate`), :meth:`statements.Composed.to_json`.
     reaction: dict = field(default_factory=dict)
-    #: For that row, the forms the chain folds away, each ``{"agent", "any"}``, and the states the
-    #: folded rows turn, ``"turned"`` (:func:`_folded_forms`), which no other row, readout or seed
-    #: may take or make;
-    #: or, with ``"amount"``, a molecule folded out of the rule and read nowhere, which none may
-    #: make or take away, nor seed at what the conditions set (:func:`refuse_unfolded`).
+    #: For that row, the forms the chain folds away, each ``{"agent", "any"}``
+    #: (:func:`_folded_forms`), which its own rate may not read; with ``"amount"``, a molecule
+    #: folded out of the rule and read nowhere, which no other row may make or take away, nor a
+    #: seed start at what the conditions set; with ``"of"``, a form its scheme takes and its rows
+    #: do not, which no other row may turn those they take into (:func:`refuse_unfaithful`).
     folded_forms: tuple[dict, ...] = ()
 
 
@@ -734,10 +734,10 @@ def refuse_rate_names(
 #: A name a written mechanism's own parameter may take: ASCII, as SBML ids are.
 _PARAMETER_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 #: Names a written mechanism's parameter may not take: what a rate reads otherwise, and the
-#: components the mechanism builds beside its parameters (``<prefix>_rate``, the base entry's
-#: ``<prefix>_base_<kind>``; a scheme's rules ``<prefix>_r<i>`` and rates ``<prefix>_rate<i>_<j>``).
+#: components the mechanism builds beside its parameters (``<prefix>_rate``; a scheme's rules
+#: ``<prefix>_r<i>`` and rates ``<prefix>_rate<i>_<j>``).
 _TAKEN = re.compile(
-    rf"time|amount|exp|log|sqrt|piecewise|rate(?:\d+_\d+\w*)?|r\d+|base_\w*|{REGULATOR_NAME.pattern}"
+    rf"time|amount|exp|log|sqrt|piecewise|rate(?:\d+_\d+\w*)?|r\d+|{REGULATOR_NAME.pattern}"
 )
 
 
@@ -758,7 +758,7 @@ def refuse_declared(policy: str, declared, roles) -> None:
             f"{policy!r} declares {taken} in `parameters`, names taken already: `time`, `amount` "
             "and exp/log/sqrt are the rate's own, a role is read as an amount, `inhibited_by` "
             "and its kin name a chain's implied regulators, and `rate`, "
-            "`r<i>`, `rate<i>_<j>` and `base_...` name what the mechanism builds. Name each "
+            "`r<i>` and `rate<i>_<j>` name what the mechanism builds. Name each "
             f"apart, e.g. `k_{taken[0]}`"
         )
 
@@ -857,14 +857,15 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
         from .schemes import compile_scheme
 
         return compile_scheme(definition, problem_ids)
-    joint = joint_scheme(definition, roles, problem_ids)
-    names, rate, tokens = set(declared), joint.rate, joint.reads
-    value = parse_rate(rate)
+    scheme, names = joint_scheme(definition, roles, problem_ids), set(declared)
+    parse_rate(scheme.rate)
 
     def policy_fn(
         chain: tuple[Statement, ...], model: pysb.Model, prefix: str
     ) -> Emission:
-        (drivers, folded, composed, forms, steps, kept, back, net,
+        joint = scheme.over(chain, prefix)
+        rate, tokens, value = joint.rate, joint.reads, parse_rate(joint.rate)
+        (drivers, folded, composed, forms, steps, back, net,
          (left, right)) = _coarse_grained(chain, prefix, model, joint)
         stmt, mint = chain[-1], prefix.replace(JOIN, "_")
         from .schemes import (
@@ -907,7 +908,8 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                     "it, by its item, then its row's position: " + ", ".join(each))
             raise MechanismError(
                 empty_role(prefix, f"the rate of {policy!r}", stmt, role)
-                + "; a role holding several agents is read by position (`obj_from_0`)"
+                + "; a role holding several agents is read by position (`obj_from_0`" + (
+                    ", then its row's, `obj_from_0_1`)" if len(chain) > 1 else ")")
             )
         from .constraints import _subject
         from .statements import taken_and_made
@@ -920,21 +922,8 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
             [agents[s.name] for s in value.free_symbols if s.name in agents])}
         present = {mp.monomer.name for cp in [*left, *right] for mp in cp.monomer_patterns}
         takes, makes = composed.takes, composed.makes
-        # What the steps make for the rows after them, not the last row's own product.
-        between = {_n(a.name) for i in [*steps, len(chain) - 1]
-                   for a in taken_and_made(chain[i])[0]}
-        if (only := sorted(read_names & between & {
-                _n(m.name) for a, e in makes if e > 0 for m in _molecules([a])} - {
-                _n(m.name) for m in _molecules(takes)})):
-            raise MechanismError(
-                f"binding {prefix!r}: its rate reads {only[0]}, which its steps compose away: the "
-                f"reaction makes {only[0]} and takes "
-                f"{', '.join(sorted({a.name for a in takes})) or 'nothing'}, so that read is of its "
-                "own product, absent until it runs. Read what the reaction takes, or bind the rows "
-                "apart"
-            )
 
-        own_of = _own(chain, ways_back(chain), kept, steps, takes)
+        own_of = _own(chain, ways_back(chain), steps, takes)
         role = partial(_role_of, agents.items())
 
         def by_role(x: Agent, others=()) -> str:
@@ -982,15 +971,11 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                 led |= grew
             return led
 
-        # What a folded step uses up, read, keeps the amount the rate follows: one no other row
-        # may make, its loss folded away.
-        forms = [{**f, "read": True} if f.get("amount") and _n(
-            Agent._from_json(f["agent"]).name) in read_names else f
-            for f in _but_sources(forms, [
-                x for of in own_of.values() for x in of if any(
-                    _n(x.name) in v for v in given.values()) or not any(
-                    _one(m, x) for row in chain[:-1] for m, e in taken_and_made(row)[1]
-                    if e > 0)])]
+        forms = [f for f in _but_sources(forms, [
+            x for of in own_of.values() for x in of if any(
+                _n(x.name) in v for v in given.values()) or not any(
+                _one(m, x) for row in chain[:-1] for m, e in taken_and_made(row)[1] if e > 0)])
+            if not (f.get("amount") and _n(Agent._from_json(f["agent"]).name) in read_names)]
         led = carried([agents[s.name] for s in value.free_symbols if s.name in agents])
         if apart := sorted(own_of.keys() - steps - led):
             k = apart[0]
@@ -1012,7 +997,7 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
         formed = {f for s_ in chain[:-1] for f in _forming(s_)}
         unfollowed = sorted(folded - present - read_names)
         counted = {_n(Agent._from_json(f["agent"]).name) for f in forms
-                   if f.get("amount") or f["any"]}
+                   if f.get("amount") or f["any"] or f.get("new")}
         asked_of = [_in_state(a, *({(a.name, k, v) for k, v in _states(a).items()} - formed))
                     for s_ in chain for a in named_agents(s_)
                     if _n(a.name) in unfollowed and _n(a.name) not in counted]
@@ -1029,7 +1014,7 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                 pysb.Observable(f"{mint}_{at.get(_form(agents[name]), name)}",
                                 get_monomer_pattern(model, agents[name]), _export=False),
             )
-            for name in sorted({*tokens, *(set(agents) & set(roles))})
+            for name in sorted(tokens)
         }
         _add(model, *params.values(), *observables.values())
         read = {**params, **amounts, "time": time}
@@ -1222,9 +1207,7 @@ def _emit(
     from .schemes import emitted_roles
 
     emissions: list[Emission] = [None] * len(rows)
-    # Joint bindings first: a chain's end is built by INDRA under the name a row stating what it
-    # strips to would take, before the chain names it its own.
-    for stmt, policy, prefix, at in sorted(units, key=lambda unit: len(unit[3]) == 1):
+    for stmt, policy, prefix, at in units:
         try:
             emission = instantiate(stmt, model, policy, prefix, library)
         except ComponentDuplicateNameError as exc:
@@ -1433,17 +1416,16 @@ def _changes(stmt: Statement) -> list[Agent]:
 def _coarse_grained(
     over: tuple[Statement, ...], prefix: str, model: pysb.Model, joint: Joint
 ) -> tuple[list[tuple[Agent, list[str], int | None]], set[str], Composed, list[dict], set[int],
-           set[str], set[int], Network, tuple[list, list]]:
+           set[int], Network, tuple[list, list]]:
     """The rows ``over`` of joint binding ``prefix`` under its scheme ``joint``: those whose
     reactions the scheme's adds up its steps (:meth:`influence.Reactions.add_up`), the rest driving
     it, a control row (:data:`_CONTROL`) by its subject, a row changing a catalyst folded away with
     it (MEK of RAF -> MEK -> ERK). Returns the drivers, ``(agent, rows, sign)``, each with the rows
     it drives the reaction by and the sign it does (:meth:`influence.Network.sign`; None where
     both); the molecules folded away; the scheme's reaction; the forms folded away
-    (:func:`refuse_unfolded`); the steps; what goes round the reaction; the ways back
-    (:func:`influence.ways_back`); the rows' network; and the reaction's two sides.
-    Refused: a twin (:func:`_refuse_twin`), a conversion half written
-    (:func:`_refuse_half_written`), a molecule made where the chain does not place it
+    (:func:`refuse_unfaithful`); the steps; the ways back (:func:`influence.ways_back`); the rows'
+    network; and the reaction's two sides. Refused: a twin (:func:`_refuse_twin`), a conversion half
+    written (:func:`_refuse_half_written`), a molecule made where the chain does not place it
     (:func:`_refuse_placed_apart`), a row no path leads from, and a scheme that is no sum of their
     reactions."""
     from .constraints import _subject
@@ -1475,7 +1457,7 @@ def _coarse_grained(
         raise MechanismError(
             f"binding {prefix!r}: its rows make more forms than a binding follows: bind some "
             "apart")
-    steps, round_ = summed.add_up(joint.line.text, over, rows)
+    steps, round_, (taken, odd) = summed.add_up(joint.line.text, over, rows)
     kept = {a.name for s in over for a in named_agents(s) if _n(a.name) in round_}
     composed = _composed(over, *sides)
     net = network(over, rows, composed, frozenset(steps))
@@ -1492,7 +1474,9 @@ def _coarse_grained(
             "the way to it reads, but by undoing it. " + (
                 _form_missed(over, rows, [rows.index(p) for p in loose])
                 or "Join the row the chain ends in last") + ", or bind them apart")
-    forms = _folded_forms(over, steps, aside, composed, kept)
+    forms = _folded_forms(over, steps, aside, composed, kept) + [
+        {"agent": a.to_json(), "any": False, "of": [x.to_json() for x in _as_agents(
+            over, taken) if x.name == a.name]} for a in _as_agents(over, odd)]
 
     folded = {_n(x.name) for s in over[:-1] for x in _changes(s)}
     # What drives the reaction, each by the rows it takes part in: those it catalyses, as they
@@ -1525,8 +1509,10 @@ def _coarse_grained(
                 got := net.stands_for(x).keys() & by_)), None):
             drivers.append((x, [rows[j] for j in sorted(ways)],
                             net.sign(x, set(ways) if x.name in taken else None)))
-    return (drivers, folded, composed, forms, steps, kept if steps else set(), aside,
-            net, sides)
+        # A step's, whose mark nothing further reads (K of two marks, one step).
+        elif ways := {j for j in steps if by[j] is not None and _form(by[j]) == form}:
+            drivers.append((x, [rows[j] for j in sorted(ways)], 1))
+    return (drivers, folded, composed, forms, steps, aside, net, sides)
 
 
 def _form_missed(over: tuple[Statement, ...], rows: list[str], loose: list[int]) -> str:
@@ -1598,16 +1584,15 @@ def _form_unmet(over: tuple[Statement, ...], rows: list[str], i: int) -> str:
     return ""
 
 
-def _own(over: tuple[Statement, ...], back: dict[int, set[int]], kept: set[str], steps: set[int],
+def _own(over: tuple[Statement, ...], back: dict[int, set[int]], steps: set[int],
          takes: list[Agent]) -> dict[int, list[Agent]]:
-    """What each row of a chain but the last, acts by, one
-    of which the rate must read: its subject; else what it takes that no other row makes, but,
-    beside another, one a further row reads bound to or free of the rest, which it acts on (RAF of
-    `sorafenib binds RAF`, read as ``RAF{~sorafenib}``), or, off the reaction's ``steps``, one going
-    round it (``kept``; E of `E + S2 -> ES2`). Left out where the constant stands for the row: a
-    way back (``back``, :func:`influence.ways_back`) with no subject, but for what goes round it (F
-    of `F + S{pS1} -> FS`, `FS -> F + S{-pS1}`), and a row only turned back, off the reaction, by
-    what it ``takes`` too (X, not S, of `S + X -> SX`, `SX -> S + X` beside `S -> P`)."""
+    """What each row of a chain but the last acts by, one of which the rate must read: its subject;
+    else what it takes that no other row makes, but, beside another, one a further row reads bound
+    to or free of the rest, which it acts on (RAF of `sorafenib binds RAF`, read as
+    ``RAF{~sorafenib}``). Left out where the constant stands for the row: a way back (``back``,
+    :func:`influence.ways_back`) with no subject, but for what goes round it (F of `F + S{pS1} ->
+    FS`, `FS -> F + S{-pS1}`), and a row only turned back, off the reaction's ``steps``, by what it
+    ``takes`` too (X, not S, of `S + X -> SX`, `SX -> S + X` beside `S -> P`)."""
     from .constraints import _subject
     from .statements import taken_and_made
 
@@ -1627,9 +1612,12 @@ def _own(over: tuple[Statement, ...], back: dict[int, set[int]], kept: set[str],
             found[k] = [c]
             continue
         names = {t.name for t in taken_and_made(row)[0]}
-        # A way back makes nothing anew, but one acting by something is a source beside the others.
+        # A way back makes nothing anew, but one acting by something is a source beside the others;
+        # nor does a row a partner it only lets go (IKB, as NFKB{!IKB} is degraded).
         fed = {n for i, by in feeders(over, k).items() for n in by
-               if i not in back or i in found}
+               if (i not in back or i in found) and not any(
+                   _n(b.agent.name) == n for t in taken_and_made(over[i])[0]
+                   for b in t.bound_conditions if b.is_bound)}
         own = [a for a in (row.obj_from if isinstance(row, Conversion) else row.real_agent_list())
                if a.name in names and _n(a.name) not in fed]
         if k in back:
@@ -1638,7 +1626,6 @@ def _own(over: tuple[Statement, ...], back: dict[int, set[int]], kept: set[str],
             continue
         acted = {a.name for j, s in enumerate(over) if j != k for a in named_agents(s)
                  for b in a.bound_conditions if b.agent.name in names - {a.name}}
-        acted |= kept if k not in steps else set()
         found[k] = [a for a in own if a.name not in acted] or own
         if any(k in of and not {i, *of} & steps for i, of in back.items()):
             found[k] = [a for a in found[k] if all(t.name != a.name for t in takes)]
@@ -1654,15 +1641,7 @@ def _but_sources(forms: list[dict], inputs: list[Agent]) -> list[dict]:
     names = {x.name for x in inputs}
     given = {a.name for f in forms if f["any"] and not f.get("amount")
              for a in [Agent._from_json(f["agent"])]} & names
-    out = []
-    for f in forms:
-        a = Agent._from_json(f["agent"])
-        if a.name in given and f["any"]:
-            if f.get("amount") or not (_facets(a) or a.bound_conditions):
-                continue
-            f = {**f, "any": False}
-        out.append(f)
-    return out
+    return [f for f in forms if not (f["any"] and Agent._from_json(f["agent"]).name in given)]
 
 
 def _form(agent: Agent) -> tuple:
@@ -2002,6 +1981,17 @@ def _refuse_fed_back(key: str, feeding, takes, makes, own: Agent | None, last: S
         )
 
 
+def _in_common(a: Agent, b: Agent) -> Agent:
+    """``a`` in the states and bonds ``b`` writes too."""
+    if _form(a) == _form(b):
+        return a
+    same = {k for k, v in _states(a).items() if _states(b).get(k) == v}
+    out = _with_facets(Agent(a.name, db_refs=a.db_refs), a, {k for k in same if k[0] != "bond"})
+    out.bound_conditions = [
+        bc for bc in a.bound_conditions if ("bond", _n(bc.agent.name)) in same]
+    return out
+
+
 def _states(agent: Agent) -> dict[tuple, object]:
     """The states ``agent`` is written in (:func:`_facets`), its partners too."""
     return _facets(agent) | {("bond", _n(b.agent.name)): b.is_bound
@@ -2154,6 +2144,7 @@ def _folded_forms(over: tuple[Statement, ...], steps: set[int], aside: set[int],
     does not go round (``kept``); what a row driving it makes and uses up, a catalyst it changes
     (MEK of RAF -> MEK -> ERK) or, driving no row on (:func:`_links`), beside it. A way back
     (``aside``; PTEN's `PIP3 -> PIP2` beside PI3K's) folds nothing away."""
+
     end, starts = len(over) - 1, _start_locations(over)
     gives = given_back(over)
     driving = {i for i in range(end) if any(
@@ -2167,12 +2158,6 @@ def _folded_forms(over: tuple[Statement, ...], steps: set[int], aside: set[int],
         """``a`` in the states a row taking it writes, as it starts where it writes none (ERK{pT185,
         -pY187} between its phosphorylations, B{-pS1} of `A -> B` before B's)."""
         return _as_started(a, {k for t in taking if _one(a, t) for k in _states(t)}, starts)
-
-    def turned(i: int, name: str) -> list[tuple]:
-        """The states and bonds of ``name`` row ``i``, the steps and the last row turn."""
-        return sorted({k for j in {i, *steps, end} for t in _bound_both(over[j])[0]
-                       for a, e in _bound_both(over[j])[1] if e > 0 and t.name == a.name == name
-                       for k, _ in _states(t).items() ^ _states(a).items()}, key=str)
 
     forms: list[dict] = []
     for i in range(end):
@@ -2196,229 +2181,161 @@ def _folded_forms(over: tuple[Statement, ...], steps: set[int], aside: set[int],
                 if not (a.name in kept and any(g == i and _n(a.name) in v
                                                for (g, _), v in gives.items())):
                     forms.append({"agent": a.to_json(), "any": True, "fed": True})
-            elif _states(before) != _states(a):  # what a binding beside the steps makes, any state
-                forms.append({"agent": (a if isinstance(over[i], Complex) and i not in steps
-                                        else started(a)).to_json(), "any": False,
-                              "turned": turned(i, a.name)})
+            elif _states(before) != _states(a) and _states(
+                    _as_started(Agent(a.name), {*_states(a)}, starts)) != _states(a):
+                forms.append({"agent": a.to_json(), "any": False})
         if i not in steps:
             forms += [{"agent": x.to_json(), "any": True, "amount": True} for x in taken
                       if not any(a.name == x.name for a in made)]
 
-    def fed(a: Agent) -> dict | None:
-        """``a`` made new, :func:`started`, unless the reaction has it so (D of `A -> B + D`
-        before `B -> C`); any form, where the reaction has none of its molecule."""
-        if a.name not in left:
-            return {"agent": Agent(a.name).to_json(), "any": True}
-        a = started(a)
-        return None if any(x.name == a.name and _states(x) == _states(a) for x in reaction) else {
-            "agent": a.to_json(), "any": False}
+    def fed(a: Agent) -> dict:
+        """``a`` made new, :func:`started`; any form, where the reaction has none of its
+        molecule."""
+        return {"agent": started(a).to_json(), "any": False, "new": True} if a.name in left else {
+            "agent": Agent(a.name).to_json(), "any": True}
 
-    return [
-        f for f in (fed(Agent._from_json(f["agent"])) if f.get("fed") else f for f in forms)
-        if f is not None and not (
-            (f.get("amount") or f.get("beside")) and Agent._from_json(f["agent"]).name in left)
-        and not (not f["any"] and any(  # the reaction's own form
-            x.name == (a := Agent._from_json(f["agent"])).name and _states(x) == _states(a)
-            for x in reaction))
-    ]
+    def has(a: Agent) -> bool:
+        """Whether the reaction takes ``a``, or makes it so (D of `A -> B + D` before `B -> C`)."""
+        return any(x.name == a.name and _states(x).items() <= _states(a).items()
+                   for x in _molecules(composed.takes)) or any(
+            x.name == a.name and _states(x) == _states(a) for x in reaction)
+
+    forms = [fed(Agent._from_json(f["agent"])) if f.get("fed") else f for f in forms]
+    return [f for f in forms for a in [Agent._from_json(f["agent"])] if not (
+        a.name in left if f.get("amount") or f.get("beside") else not f["any"] and has(a))]
 
 
-def _fresh(model: pysb.Model, x: Agent, form: dict) -> bool:
-    """Whether ``x``, made new or seeded, is in states ``form`` (:attr:`Emission.folded_forms`)
-    may be in: free of partners it is not written bound to, bound to none the form is free of."""
-    agent = Agent._from_json(form["agent"])
+def _starts(model: pysb.Model, x: Agent, agent: Agent) -> bool:
+    """Whether ``x``, made new or seeded, is ``agent``: in its states, unmodified and inactive where
+    it writes none, bound to the partners ``agent`` is and to none it is free of."""
     have = _made_new(model, x)
     bound = {_n(bc.agent.name) for bc in x.bound_conditions if bc.is_bound}
-    return _n(x.name) == _n(agent.name) and (form["any"] or all(
+    return _n(x.name) == _n(agent.name) and all(
         have.get(k, False if k[0] in ("mod", "activity") else None if k[0] == "mut" else v) == v
         for k, v in _modelled(agent).items()) and all(
-        (_n(bc.agent.name) in bound) == bc.is_bound for bc in agent.bound_conditions))
+        (_n(bc.agent.name) in bound) == bc.is_bound for bc in agent.bound_conditions)
 
 
-def refuse_unfolded(
-    rows: list[tuple], emissions: list[Emission], made: dict[str, Agent], read: dict[str, Agent],
-    model: pysb.Model, varying: frozenset[str] = frozenset(),
+def _bound(agent: Agent, *bonds: BoundCondition) -> Agent:
+    """``agent``, with the ``bonds`` its only ones."""
+    agent = deepcopy(agent)
+    agent.bound_conditions = [*bonds]
+    return agent
+
+
+def refuse_unfaithful(
+    rows: list[tuple], emissions: list[Emission], made: dict[str, Agent],
+    model: pysb.Model, varying: frozenset[str], formed: Callable[[Agent], list[set[int]]],
+    reactions: list[dict],
 ) -> None:
-    """Refuse a chain that folds away a form (:attr:`Emission.folded_forms`) that a row outside it,
-    a seed (``made``) or a species the problem reads (``read``) makes or acts on: no rule makes the
-    form any more. A form counts as made where something makes, or takes and changes, the agent in
-    states the form may be in, one of them turned by the folded rows, and as read only where a
-    pattern writes every state of it. A molecule folded out and read nowhere (``amount``) counts
-    where anything makes or takes it, or seeds it at an amount the conditions set (the seeds
-    ``varying``) or in no form its rows take; one read that a folded row takes away (``read``),
-    where anything makes it. Another binding is read as it is built."""
-    from .constraints import _subject
+    """Refuse a binding that is not true of its own rows (:attr:`Emission.folded_forms`) in this
+    ``model``: a molecule its rate reads nowhere, its amount in the constant, that another row
+    makes or takes away, or a seed (``made``) starts at an amount the conditions set (the seeds
+    ``varying``) or in no form its rows take; a scheme taking a form its rows do not, which another
+    row turns theirs into (``reactions``; the species of a form, ``formed``,
+    :func:`reduction.formed`); a row nothing starts; and a rate reading a form its own rows fold
+    away, which nothing else makes. What else the model does with a folded form is no claim of the
+    binding's."""
     from .statements import taken_and_made
 
-    fresh = partial(_fresh, model)
-
     def sides(x: Agent) -> list[Agent]:  # a seed's molecules, each bound as it holds them
-        return [x, *(replace_bonds(bc.agent, [*bc.agent.bound_conditions, BoundCondition(
-            Agent(x.name))]) for bc in x.bound_conditions if bc.is_bound)]
+        return [x, *(_bound(bc.agent, *bc.agent.bound_conditions, BoundCondition(Agent(x.name)))
+                     for bc in x.bound_conditions if bc.is_bound)]
 
-    def replace_bonds(agent: Agent, bonds: list) -> Agent:
-        agent = deepcopy(agent)
-        agent.bound_conditions = bonds
-        return agent
+    def said(e: Emission) -> str:
+        return f"binding {JOIN.join(e.joint)!r}" if e.joint else f"row {e.prefix!r}"
 
-    def held(form: dict, emission: Emission) -> set[str]:
-        """The partners a folded binding of ``emission`` binds the form's molecule to."""
-        name = _n(Agent._from_json(form["agent"]).name)
-        return {_n(b.agent.name) for b in Agent._from_json(form["agent"]).bound_conditions
-                if b.is_bound} & {_n(m.name) for p in emission.folded
-                                  if isinstance(stmt := stmts.get(p), Complex)
-                                  and name in {_n(m.name) for m in stmt.members}
-                                  for m in stmt.members}
+    def writes(x: Agent, form: Agent) -> bool:  # in every state of it
+        a, b = _states(x), _states(form)
+        return _n(x.name) == _n(form.name) and all(a.get(k) == v for k, v in b.items())
 
-    def bonded(x: Agent, form: dict, partners: set[str]) -> bool:  # bound as a folded binding binds
-        return _n(x.name) == _n(Agent._from_json(form["agent"]).name) and bool(
-            {_n(b.agent.name) for b in x.bound_conditions if b.is_bound} & partners)
-
-    def touches(x: Agent, form: dict, acts: bool) -> bool:
-        agent = Agent._from_json(form["agent"])
-        if _n(x.name) != _n(agent.name):
-            return False
-        if form["any"]:
-            return True
-        a, b = _states(x), _states(agent)
-        if acts:
-            both = a.keys() & b.keys()
-            return bool(both & {*map(tuple, form.get("turned", both))}) and all(
-                a[k] == b[k] for k in both)
-        return bool(b) and all(a.get(k) == v for k, v in b.items())
-
-    def amount(taken, given, form: dict) -> bool:
-        name = _n(Agent._from_json(form["agent"]).name)
+    def changes(reaction, name: str) -> bool:
+        taken, given = taken_and_made(reaction)
         took, gave = {_n(x.name) for x in taken}, {_n(x.name): e for x, e in given}
         return (name in gave and (gave[name] < 0 or name not in took)) or (
-            name in took and name not in gave)
+            name in took and name not in gave) or (
+            # a binding changes each member's free amount alike
+            isinstance(reaction, Complex) and name in {_n(m.name) for m in reaction.members})
 
     stmts = {row[2]: row[0] for row in rows}
     ends = {e.joint: e for e in emissions if e.joint}
+    of = {r: e for e in emissions for r in e.rules}
 
     def met(own: tuple[str, ...], agent: Agent) -> bool:
         """Whether ``agent`` is seeded, from any side, or made by a rule but the ``own``."""
-        form = {"agent": agent.to_json(), "any": False}
-        return any(fresh(y, form) for x in made.values() for y in sides(x)) or any(
+        return any(_starts(model, y, agent) for x in made.values() for y in sides(x)) or any(
             _makes(model, rule, agent, 1, forward=True) for rule in model.rules
             if rule.name not in own)
 
-    # Each reaction as the model builds it: what takes part in it (its statement, else its
-    # composite), the agents it reads, its prefix and binding, and the name of a chain's catalyst,
-    # folded out of its rule (MEK of RAF -> MEK -> ERK).
-    built: list[tuple[Statement | Composed, list[Agent], str, tuple[str, ...], set[str]]] = []
-    for (stmt, _, prefix, *_), emission in zip(rows, emissions):
-        joint = emission.joint or (prefix,)
-        if prefix != joint[-1]:
-            continue
-        c, changes = _subject(stmt), {_n(x.name) for x in _changes(stmt)}
-        out = {_n(c.name)} - changes if c is not None and emission.folded else set()
-        named = [x for x in named_agents(stmt) if not (emission.reaction and _n(x.name) in changes)
-                 and _n(x.name) not in out]
-        named += [Agent._from_json(a) for given in emission.implied.values() for a in given]
-        built.append((Composed.from_json(emission.reaction) if emission.reaction else stmt, named,
-                      prefix, joint, out))
-    for emission in emissions:
-        for form in emission.folded_forms:
-            # Made by its own rows bound again (`k` alone beside `k+z`), a row acting on it has it.
-            made_ = not form.get("amount") and any(
-                _makes(model, model.rules[r], Agent._from_json(form["agent"]), 1, True)
-                for other in emissions if (joint := tuple(other.joint or (other.prefix,)))
-                != tuple(emission.joint) and set(joint) <= set(emission.joint)
-                for r in other.rules if r in model.rules.keys())
-            rows_, how = [], ""
-            for reaction, named, prefix, joint, out in built:
-                if prefix in emission.joint or form.get("read"):  # read: what a rule makes alone
-                    continue
-                taken, given = taken_and_made(reaction)
-                taken = [x for x in taken if _n(x.name) not in out]
-                given = [(a, e) for a, e in given if _n(a.name) not in out]
-                if form.get("amount"):  # a binding changes each member's free amount alike
-                    hit = amount(taken, given, form) or isinstance(
-                        reaction, Complex) and any(
-                        _n(m.name) == _n(Agent._from_json(form["agent"]).name)
-                        for m in reaction.members) or not form["any"] and any(
-                        touches(x, form, True) for x in [*taken, *(a for a, _ in given)])
-                else:
-                    names = {_n(x.name) for x in taken}
-                    hit = not made_ and (any(touches(x, form, True) for x in taken) or any(
-                        touches(x, form, False) for x in named)) or any(
-                        fresh(a, form) if e > 0 and _n(a.name) not in names
-                        else touches(a, form, True) for a, e in given if e > 0 or not made_)
-                label = f"row {prefix!r}" if len(joint) == 1 else f"binding {JOIN.join(joint)!r}"
-                if hit and label not in rows_:
-                    rows_.append(label)
-            # Read by its rules too: a scheme's may make more than its rows claim.
-            for other in emissions:
-                joint = other.joint or (other.prefix,)
-                label = f"row {joint[0]!r}" if len(joint) == 1 else f"binding {JOIN.join(joint)!r}"
-                if label not in rows_ and not set(joint) & set(emission.joint) and any(
-                        _makes(model, model.rules[r], Agent._from_json(form["agent"]), e)
-                        for r in other.rules if r in model.rules.keys()
-                        for e in ((1,) if form.get("read") or made_ else (1, -1))):
-                    rows_.append(label)
-            if form.get("read"):
-                seeds = species = []
-            elif form.get("amount"):
-                name = _n(Agent._from_json(form["agent"]).name)
-                own = [n for n, x in made.items() if any(_n(y.name) == name for y in sides(x))]
-                over = tuple(stmts[p] for p in emission.joint)
-                seeds, how = [n for n in own if n in varying], " at what the conditions set"
-                if not seeds and not all(met((), x) for x in _starts_as(over, name, model)):
-                    seeds, how = own, " in a form its rows do not take"
-                species = [n for n, x in read.items() if _n(x.name) == name]
-            else:
-                # A seed of what the binding's rate reads, its rules not holding it (a catalyst
-                # folded out, read), is that amount, in whatever form.
-                rules = [model.rules[r] for r in emission.rules if r in model.rules.keys()]
-                own = {mp.monomer.name for rule in rules
-                       for o in _observables(rule.rate_forward)
-                       for cp in o.reaction_pattern.complex_patterns for mp in cp.monomer_patterns
-                       } - {mp.monomer.name for rule in rules
-                            for side in (rule.reactant_pattern, rule.product_pattern)
-                            for cp in side.complex_patterns if cp is not None
-                            for mp in cp.monomer_patterns}
-                # Not a complex a folded binding forms, from any side or in part: none but that
-                # binding forms it.
-                partners = held(form, emission)
-                seeds = [n for n, x in made.items() if any(
-                    fresh(y, form) and (form["any"] or partners or _n(y.name) not in own)
-                    or bonded(y, form, partners) for y in sides(x))]
-                species = [n for n, x in read.items() if touches(x, form, False)]
-            if not (rows_ or seeds or species):
-                continue
-            agent = _agent_said(Agent._from_json(form["agent"]))
-            key = JOIN.join(emission.joint)
-            does = (("makes, changes or takes it away", "make, change or take it away")
-                    if form.get("amount")
-                    else ("makes or acts on it", "make or act on it"))
-            uses = "; ".join(f"{', '.join(who)} {verbs[len(who) > 1]}" for who, verbs in (
-                (rows_, does), (seeds, (f"starts it{how}", f"start it{how}")), (species, ("reads it", "read it"))
-            ) if who)
-            fix = (["join those rows into the binding where they drive its reaction, or bind "
-                    "the rows forming what they need in a binding of their own too"]
-                   if rows_ else []) + (
-                ["seed or read what the reaction takes or makes"]
-                if species or seeds and not form.get("amount") else [])
-            if form.get("read"):
-                raise MechanismError(
-                    f"binding {key!r} folds a row taking {agent} away into a rate that reads it, so "
-                    f"{agent} is no longer lost, but {', '.join(rows_)} "
-                    f"{'make' if len(rows_) > 1 else 'makes'} it: it would only build up. Join "
-                    "those rows into the binding, or bind the row taking it away apart"
-                )
-            if form.get("amount"):
-                raise MechanismError(
-                    f"binding {key!r}: its rate reads `{agent}` nowhere, so its reaction would not "
-                    f"follow that amount, but {uses}. "
-                    + ", ".join(["Read it in the rate by its role", *fix, "or bind the rows apart"])
-                )
+    def only_made(emission: Emission, parts: list[set[int]]) -> bool:
+        """Whether no rule but ``emission``'s own makes a species of ``parts``."""
+        return all(of[r].joint == emission.joint for rx in reactions if any(
+            sum(p in part for p in rx["products"]) > sum(r in part for r in rx["reactants"])
+            for part in parts) for r in rx["rule"] if r in of)
+
+    def absent(emission: Emission, x: Agent, form: dict) -> bool:
+        """Whether a rate reading ``x`` reads only what ``emission``'s rows fold away."""
+        parts = formed(x)
+        return form["any"] or form.get("new") or only_made(emission, parts) and not any(
+            n < 0 for part in parts for n in part)
+
+    def unread(emission: Emission, agent: Agent) -> None:
+        name, over = _n(agent.name), tuple(stmts[p] for p in emission.joint)
+        by = [said(e) for (stmt, _, prefix, *_), e in zip(rows, emissions)
+              if prefix not in emission.joint and prefix == (e.joint or (prefix,))[-1] and changes(
+                  Composed.from_json(e.reaction) if e.reaction else stmt, name)
+              # Read by its rules too: a scheme's may make more than its rows claim.
+              or not {*(e.joint or (e.prefix,))} & {*emission.joint} and any(
+                  _makes(model, model.rules[r], agent, k)
+                  for r in e.rules if r in model.rules.keys() for k in (1, -1))]
+        own = [n for n, x in made.items() if any(_n(y.name) == name for y in sides(x))]
+        seeds, how = [n for n in own if n in varying], " at what the conditions set"
+        if not seeds and not all(met((), x) for x in _starts_as(over, name, model)):
+            seeds, how = own, " in a form its rows do not take"
+        if not (by or seeds):
+            return
+        by = [*dict.fromkeys(by)]
+        uses = "; ".join(f"{', '.join(who)} {verbs[len(who) > 1]}" for who, verbs in (
+            (by, ("makes, changes or takes it away", "make, change or take it away")),
+            (seeds, (f"starts it{how}", f"start it{how}"))) if who)
+        raise MechanismError(
+            f"{said(emission)}: its rate reads `{_agent_said(agent)}` nowhere, so its reaction "
+            f"would not follow that amount, but {uses}. Read it in the rate by its role, "
+            + ("join those rows into the binding where they drive its reaction, or bind the rows "
+               "forming what they need in a binding of their own too, " if by else "")
+            + "or bind the rows apart")
+
+    def wider(emission: Emission, agent: Agent, own: list[Agent]) -> None:
+        good, odd = [p for a in own for p in formed(a)], formed(agent)
+        if by := next((of[r] for rx in reactions if any(
+                {*rx["reactants"]} & g and {*rx["products"]} & p for g in good for p in odd)
+                for r in rx["rule"] if r in of and of[r].joint != emission.joint), None):
             raise MechanismError(
-                f"binding {key!r} folds `{agent}` away" + (", every form of it," if form["any"]
-                                                          else "")
-                + f" as a step of one reaction, so no rule makes it, but {uses}. "
-                + f"{', '.join(fix).capitalize()}, or bind the conversion that makes it apart"
-            )
+                f"{said(emission)}: its scheme's reaction takes `{_agent_said(agent)}` too, which "
+                f"{said(by)} makes and its own rows leave as it is: write it as they take it, "
+                f"`{_agent_said(own[0])}`")
+
+    own_form = []  # what a rate reads that its own rows fold away
+    for emission in emissions:
+        reads = _as_agents(tuple(stmts[p] for p in emission.joint), [
+            cp for r in emission.rules if emission.folded_forms
+            for o in sorted(_observables(model.rules[r].rate_forward), key=lambda o: o.name)
+            for cp in o.reaction_pattern.complex_patterns])
+        for form in emission.folded_forms:
+            agent = Agent._from_json(form["agent"])
+            agent = Agent(agent.name) if form["any"] else agent
+            if form.get("amount"):
+                unread(emission, agent)
+            elif "of" in form:
+                wider(emission, agent, [Agent._from_json(a) for a in form["of"]])
+            elif (not all(parts := formed(agent)) or only_made(emission, parts)) and (x := next((
+                    x for x in reads if (writes(x, agent) or writes(agent, x))
+                    and absent(emission, x, form)), None)):
+                own_form.append(
+                    f"row {emission.prefix!r}: its rate reads `{_agent_said(x)}`, which its "
+                    "binding folds away as a step of its reaction, so no rule makes it: read what "
+                    "the reaction takes, by the role of the row taking it, or bind the row making "
+                    "it apart")
 
     for end in ends.values():
         if stuck := _unstarted(tuple(stmts[p] for p in end.joint), partial(met, end.rules),
@@ -2446,6 +2363,8 @@ def refuse_unfolded(
                         + (" where it starts" if other[1].location is None else "")
                         + ": write one form for both" if other else "Add the row that forms it")
                     + ", declare it in `seeds`, or bind the row apart"))
+    if own_form:
+        raise MechanismError(own_form[0])
 
 
 def _as_agents(over: tuple[Statement, ...], cps: list[pysb.ComplexPattern]) -> list[Agent]:
@@ -2456,7 +2375,6 @@ def _as_agents(over: tuple[Statement, ...], cps: list[pysb.ComplexPattern]) -> l
             [Agent(s.agent.name, location=s.from_location or "cytoplasm")]
             if isinstance(s, Translocation) else [])]):
         names[_n(a.name)] = a.name
-        bonds[get_binding_site_name(a)] = a.name
         for key, value in [*_facets(a).items(), *(
                 ((k, v) for s in over for k, v in _turns(s).get(a.name, {}).items()))]:
             for v in (True, False) if isinstance(value, bool) else (value,):
@@ -2464,6 +2382,12 @@ def _as_agents(over: tuple[Statement, ...], cps: list[pysb.ComplexPattern]) -> l
                     _started(Agent(a.name), {key}, {key: v}) if key[0] != "mut" else Agent(
                         a.name, mutations=[MutCondition(key[1], key[2], v)]))).items()
                 states[_n(a.name), site, at] = key, v
+    for s in over:
+        taken, made = _bound_both(s)
+        for a, b in ((a, b.agent) for a in _molecules([*named_agents(s), *taken, *(
+                x for x, _ in made)]) for b in a.bound_conditions):
+            for x, y in ((a, b), (b, a)):
+                bonds[_n(x.name), get_binding_site_name(y)] = y.name
     out = []
     for cp in cps:
         mps, ends = cp.monomer_patterns, {}
@@ -2478,9 +2402,8 @@ def _as_agents(over: tuple[Statement, ...], cps: list[pysb.ComplexPattern]) -> l
                             MutCondition(got[0][1], got[0][2], got[1])]), {got[0]})
                 if isinstance(bond, int):
                     ends.setdefault(bond, []).append(i)
-                elif site in bonds and state is None:
-                    agents[i].bound_conditions.append(
-                        BoundCondition(Agent(bonds[site]), bond is not None))
+                elif (y := bonds.get((mp.monomer.name, site))) and state is None:
+                    agents[i].bound_conditions.append(BoundCondition(Agent(y), bond is not None))
         todo = [max(range(len(mps)), key=lambda i: len(_states(agents[i])))]  # noqa: B023
         out.append(agents[todo[0]])
         done = {*todo}
@@ -2529,7 +2452,7 @@ def _refuse_unpaired(prefix: str, said: str, left: list, right: list) -> None:
         was, now = of.pop(0), mp.site_conditions
         for only, other, side in ((now, was, "left"), (was, now, "right")):
             if new := sorted(only.keys() - other.keys()):
-                start = default_state(mp.monomer)
+                start = default_state(mp.monomer) if side == "left" else other | only
                 raise MechanismError(
                     f"binding {prefix!r}: its scheme's reaction, `{said}`, writes "
                     f"{', '.join(new)} of {mp.monomer.name} on one side only: write "
@@ -2620,30 +2543,24 @@ def _refuse_unchanging(rows: list[tuple], emissions: list[Emission], model: pysb
     """Refuse a row that built a rule whose two sides are the same: the model would not contain
     what the row asserts, and the rule's constant would be fitted to nothing. A state written on
     an agent holds on both sides of a rule that sets it (:func:`_state_unwritten`), so the
-    message names the agents' written states. A joint binding's rule is named as the binding's
-    (:data:`statements.JOIN`)."""
+    message names the agents' written states."""
     from .notation import agent_text
 
     for row, emission in zip(rows, emissions):
         stmt, policy, prefix = row[:3]
-        said, kind = (
-            (f"binding {JOIN.join(emission.joint)!r}", emission.entry[0]) if emission.joint
-            else (f"row {prefix!r}", type(stmt).__name__)
-        )
-        stmts = [r[0] for r in rows if r[2] in emission.joint] or [stmt]
         for name in emission.rules:
             rule = model.rules[name]
             if not _unchanging(rule):
                 continue
             written = []
-            for agent in (a for s in stmts for a in s.real_agent_list()):
+            for agent in stmt.real_agent_list():
                 if agent.mods or agent.activity or agent.location or agent.bound_conditions:
                     try:
                         written.append(agent_text(agent.to_json()))
                     except ValueError:
                         written.append(str(agent))
             raise MechanismError(
-                f"{said}: {kind} under {policy!r} builds "
+                f"row {prefix!r}: {type(stmt).__name__} under {policy!r} builds "
                 f"`{rule.rule_expression}`, which changes nothing"
                 + (
                     f": the row writes {', '.join(written)}, and a state written on an agent holds "

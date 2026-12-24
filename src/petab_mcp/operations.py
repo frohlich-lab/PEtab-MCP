@@ -1409,10 +1409,11 @@ def statements_to_antimony(
     )
     # What a scheme gave a molecule that nothing else gives it, so the agent sees it happen.
     added: dict[tuple[str, str], tuple[list[str], list[int]]] = {}
-    for i, e in enumerate(emissions):
+    order = list(dict.fromkeys(e.prefix for e in emissions))
+    for e in emissions:
         for molecule, sites in e.sites_added.items():
             for site, states in sites.items():
-                added.setdefault((molecule, site), (states, []))[1].append(i)
+                added.setdefault((molecule, site), (states, []))[1].append(order.index(e.prefix))
     if large := [" + ".join(e.folded + (e.prefix,)) for e in emissions if e.unfollowed]:
         warnings.append(M.warning(
             M.SOURCE_EDIT,
@@ -1623,9 +1624,9 @@ def refuse_reversed_chains(record: dict) -> None:
                     f"{'lowers' if kind == 'inhibited_by' else 'raises'} it, but its rate never "
                     f"{'falls' if kind == 'inhibited_by' else 'rises'} as {agent} rises. "
                     "Rewrite the rate "
-                    + (f"so it falls as the input rises (`k/(1 + {r}/K)`)"
+                    + (f"so it falls as the input rises (`k/(1 + amount({r})/K)`)"
                        if kind == "inhibited_by" else
-                       f"so it rises as the input rises (`k*{r}/(K + {r})`)")
+                       f"so it rises as the input rises (`k*amount({r})/(K + amount({r}))`)")
                 )
 
 

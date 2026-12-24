@@ -232,11 +232,14 @@ def role_agents(stmt: Statement) -> dict[str, Agent]:
 
 
 def _by_name(*over: Statement) -> dict[str, Agent]:
-    """Every agent the statements name (:func:`statements.named_agents`), by its molecule name; the
-    first where two share one."""
+    """Every agent the statements name (:func:`statements.named_agents`), by its molecule name, in
+    the states and bonds all that share one write."""
+    from .mechanisms import _in_common
+
     agents: dict[str, Agent] = {}
     for agent in (a for stmt in over for a in named_agents(stmt)):
-        agents.setdefault(_n(agent.name), agent)
+        name = _n(agent.name)
+        agents[name] = _in_common(agents[name], agent) if name in agents else agent
     return agents
 
 
@@ -266,6 +269,15 @@ def _agents(over: tuple[Statement, ...]) -> dict[str, Agent]:
         name: given[0] for name, given in _role_names(over).items()
         if len({name_key(a) for a in given}) == 1
     }
+
+
+def own_role(over: tuple[Statement, ...], i: int, agent: Agent) -> str | None:
+    """How a scheme over the rows ``over`` writes ``agent`` by its role in row ``i``: bare where the
+    rows fill the role alike."""
+    agents, key = _agents(over), name_key(agent)
+    mine = [r for r, a in role_agents(over[i]).items() if name_key(a) == key]
+    return next((r for r in mine if r in over[i]._agent_order and r in agents),
+                f"{mine[-1]}_{i}" if mine else None)
 
 
 def _which(over: tuple[Statement, ...], name: str) -> tuple[Statement, str]:
@@ -342,6 +354,10 @@ def _molecule_agent(over: tuple[Statement, ...], name: str, agents: dict[str, Ag
     """The agent a scheme's molecule ``name`` is: a role's, or another the statements name."""
     agent = agents.get(name) or _by_name(*over).get(name)
     if agent is None:
+        if each := sorted(k for k in agents if k.startswith(f"{name}_")):
+            raise MechanismError(
+                f"`{name}` is several agents in the joined rows: write which, by its item, then "
+                f"its row's position: {', '.join(f'`{k}`' for k in each)}")
         raise MechanismError(f"the statement gives no {name}")
     return agent
 
@@ -510,13 +526,39 @@ def _scheme(definition: dict, known_roles: list[str], problem_ids: dict[str, str
 
 @dataclass(frozen=True)
 class Joint:
-    """A joint binding's scheme, one rule: the reaction, without what it takes and gives back; and
-    its rate as BioNetGen runs it, each amount by the role it is read by, what the rule gives back
-    among them."""
+    """A joint binding's scheme, one rule: its reaction, and its rate, each amount by the role it is
+    read by."""
 
     line: Line
     rate: str
     reads: tuple[str, ...]
+
+    def over(self, over: tuple[Statement, ...], prefix: str) -> Joint:
+        """This scheme of the rows ``over`` of binding ``prefix``, its rate as BioNetGen runs it:
+        what its rule takes and gives back, by whichever of its names, read by its role and out of
+        the reaction."""
+        from .mechanisms import _role_of
+
+        agents, text, reads = _agents(over), self.rate, [*self.reads]
+        lhs, rhs = list(self.line.lhs), list(self.line.rhs)
+
+        def key(mols: tuple[Molecule, ...]) -> list[tuple]:
+            return [(name_key(_molecule_agent(over, m.name, agents)), m.sites) for m in mols]
+
+        for mols in self.line.lhs:
+            if (same := next((x for x in rhs if key(x) == key(mols)), None)) is None:
+                continue
+            name = next((m.name for m in (mols[0], same[0]) if m.name in agents), None)
+            if len(mols) > 1 or mols[0].sites or name is None:
+                role = name or _role_of(agents.items(), _molecule_agent(over, mols[0].name, agents))
+                raise MechanismError(
+                    f"binding {prefix!r}: its rule gives {mols[0].name} back, so its rate reads "
+                    "it, as its row writes it: write the role alone on both sides"
+                    + (f", `{role}()`" if role else f" ({', '.join(sorted(agents))})"))
+            reads.append(name)
+            lhs.remove(mols), rhs.remove(same)
+            text = f"{name}*({text})"
+        return Joint(replace(self.line, lhs=tuple(lhs), rhs=tuple(rhs)), text, tuple(reads))
 
 
 def joint_scheme(definition: dict, known_roles: list[str],
@@ -538,8 +580,8 @@ def joint_scheme(definition: dict, known_roles: list[str],
                 f"(`{mols[0].name}`), its states and partners in the row")
         if re.sub(r"(_\d+){1,2}$", "", mols[0].name) not in known_roles:
             raise MechanismError(
-                f"{policy!r}: {said} is no role: a scheme over joined rows reads an amount, and "
-                f"gives a molecule back, by its role ({', '.join(known_roles)})")
+                f"{policy!r}: {said} is no role: a scheme over joined rows reads an amount by its "
+                f"role ({', '.join(known_roles)})")
         return mols[0].name
 
     if rate.agents:
@@ -551,13 +593,7 @@ def joint_scheme(definition: dict, known_roles: list[str],
         reads.append(name := role(tuple(_molecule(n) for n in _complex_nodes(pattern)),
                                   f"`amount({pattern})`"))
         text = text.replace(f"amount({pattern})", name, 1)
-    lhs, rhs = list(line.lhs), list(line.rhs)
-    for mols in line.lhs:
-        if mols in rhs:
-            reads.append(name := role(mols, "a molecule its rule gives back"))
-            lhs.remove(mols), rhs.remove(mols)
-            text = f"{name}*({text})"
-    return Joint(replace(line, lhs=tuple(lhs), rhs=tuple(rhs)), text, tuple(reads))
+    return Joint(line, text, tuple(reads))
 
 
 def joint_sides(over: tuple[Statement, ...], model, joint: Joint) -> tuple[list, list]:
@@ -854,6 +890,12 @@ def _pattern_side(over, model, side, agents, fresh, whole=False):
                 )
             if unknown := sorted(set(given) - set(monomer.sites)):
                 raise MechanismError(f"{agent.name} has no site(s) {unknown}")
+            for site, value in given.items():
+                state = value[0] if isinstance(value, tuple) else value
+                if isinstance(state, str) and state not in monomer.site_states.get(site, ()):
+                    raise MechanismError(
+                        f"`{mol.name}` names a state {state!r} {agent.name}'s site {site!r} does "
+                        f"not take; {_sites_text(agent.name, monomer.sites, monomer.site_states)}")
             mps += [monomer(**(stated | given)), *mine[1:]]
         out.append(pysb.ComplexPattern(mps, None))
     return out
