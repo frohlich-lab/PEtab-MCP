@@ -130,7 +130,7 @@ def test_a_parameter_the_data_cannot_determine_has_no_small_standard_error(noise
     rows = np.array([[3.0, 3.0, 2.0], [5.0, 5.0 * (1 + noise), -4.0], [7.0, 7.0, 2.0]])
     out = _identifiability_stats(_meta("k1", "kx", "k2"), rows.T @ rows, {})
     p = {x["id"]: x for x in out["parameters"]}
-    assert min(p["k1"]["se_scaled"], p["kx"]["se_scaled"]) > 1e4
+    assert min(p["k1"]["se_scaled"], p["kx"]["se_scaled"]) > 1e3
     assert p["k1"]["fold_uncertainty"] is None
     assert 0.2 < p["k2"]["se_scaled"] < 0.3  # 24**-0.5, and what the noise adds
     assert out["correlations"] == [{"a": "k1", "b": "kx", "r": -1.0}]
@@ -227,6 +227,104 @@ def test_a_stiff_parameter_leaves_the_others_their_own_uncertainty():
     assert price["a", "b"] < 0.01 and price["c", "d"] == pytest.approx(50.0)
 
 
+def test_a_nearly_inert_parameter_changes_nothing_for_the_others():
+    """REGRESSION: sensitivities of 1e-9, all solver noise, were scaled up to count as data. They
+    absorbed the fit, so that the others' standard errors were too wide and their merges too
+    cheap."""
+    from petab_mcp.identifiability import merge_candidates
+
+    rows = np.random.default_rng(3).normal(size=(4, 4)) * [10.0, 10.0, 10.0, 1e-9]
+    H = rows.T @ rows
+
+    def read(n):
+        out = _identifiability_stats(_meta(*"abcz"[:n]), H[:n, :n], {})
+        ties = merge_candidates(H[:n, :n], "abcz"[:n], [1.0, 0.0, 2.0, 0.0][:n], top_n=9)["ties"]
+        price = {tuple(t["parameters"]): t["dnll"] for t in ties}
+        se = [p["se_scaled"] for p in out["parameters"][:3]]
+        return [*se, price["a", "b"], price["a", "c"], price["b", "c"]]
+
+    assert read(4) == pytest.approx(read(3), rel=1e-3)
+
+
+def test_a_pin_leaves_a_nearly_inert_parameter_near_its_estimate(session):
+    """REGRESSION: a parameter whose sensitivities are solver noise went along with the pin by up to
+    thousands of decades, where nothing simulates, and the pin was refused."""
+
+    class Bounded(_QuadraticObjective):
+        def __call__(self, x, **kwargs):
+            assert np.abs(x).max() < 30, "not simulable"
+            return super().__call__(x, **kwargs)
+
+    rows = np.random.default_rng(3).normal(size=(4, 4)) * [10.0, 10.0, 10.0, 1e-9]
+    rows[:, 1] = rows[:, 0] * (1 + 1e-9 * rows[:, 2])
+    _fit_quadratic(session, tuple("abcz"), rows)
+    session.fit_record.pypesto_problem.objective = Bounded(rows)
+    assert pin_image(session, "a", 10.0) == {"b": pytest.approx(0.1, rel=1e-5)}
+
+
+def test_a_bound_holds_its_parameter_for_the_uncertainty_of_the_others():
+    """REGRESSION: with only k1*kx identifiable and k1 at its bound, the data determine kx; it was
+    reported undetermined, and its merges free, beside a rank that left k1 out."""
+    from petab_mcp.identifiability import merge_candidates
+
+    rows = np.array([[90.0, 90.0, 1.0], [10.0, 10.0, 50.0]])
+    H, names, theta = rows.T @ rows, ["k1", "kx", "k2"], [1.0, 0.5, 0.0]
+    meta = _meta(*names)
+    meta[0]["at_bound"] = True
+    out = _identifiability_stats(meta, H, {})
+    k1, kx, _ = out["parameters"]
+    assert k1["se_scaled"] is None and kx["se_scaled"] == pytest.approx(0.011, abs=1e-3)
+    assert out["correlations"] == [] and [c["id"] for c in out["candidates"]] == ["k1"]
+
+    held = merge_candidates(H, names, theta, at_bound=[True, False, False])["ties"]
+    assert held == merge_candidates(H[1:, 1:], names[1:], theta[1:])["ties"]
+
+
+@pytest.mark.parametrize("stiff", [1e7, 1e8])
+def test_a_stiff_symmetry_leaves_its_neighbours_their_own_uncertainty(stiff):
+    """REGRESSION: a flat direction's variance was set by the stiffest of them all, so noise of
+    1e-8 in the sensitivities of an ordinary symmetry reached a parameter the data determine."""
+    rng = np.random.default_rng(1)
+    r = rng.normal(size=(8, 3)) * [stiff, 10.0, 10.0]
+    rows = np.column_stack([r[:, 0], r[:, 0], r[:, 1], r[:, 1], r[:, 2]])
+    rows *= 1 + 1e-8 * rng.normal(size=rows.shape)
+    out = _identifiability_stats(_meta(*"abcde"), rows.T @ rows, {})
+    se = {p["id"]: p["se_scaled"] for p in out["parameters"]}
+    assert se["e"] == pytest.approx(np.linalg.inv(r.T @ r)[2, 2] ** 0.5, rel=0.05)
+    assert min(se[i] for i in "abcd") > 5
+
+
+def test_a_vanishing_sensitivity_has_a_finite_standard_error():
+    """REGRESSION: a sensitivity of 1e-157 put `Infinity` in the payload, which is no JSON."""
+    import json
+
+    out = _identifiability_stats(_meta("a", "b"), np.diag([1e-314, 1.0]), {})
+    json.dumps(out, allow_nan=False)
+    assert out["parameters"][0]["se_scaled"] > 1e3 and out["parameters"][1]["se_scaled"] == 1.0
+
+
+def test_a_pin_makes_the_small_moves_that_add_up(session):
+    """REGRESSION: each of 40 compensating moves cost less than the cutoff and was left out, and
+    together they cost more than the pin's tolerance."""
+    names = tuple(f"p{i}" for i in range(41))
+    _fit_quadratic(session, names, [[2.0] + [1.0] * 40])
+    assert set(pin_image(session, "p0", 10**0.025)) == set(names[1:])
+
+
+def test_a_linear_pin_is_tried_inside_the_box(session):
+    """REGRESSION: `at + (ub - at)` can round to just above `ub`, and the check then stepped the
+    other way, to -0.606 here."""
+
+    def objective(x, sensi_orders=(0,), return_dict=False):
+        fval = 0.0 if 0.0 <= x[0] <= 1.7 else float("nan")
+        return {"fval": fval, "hess": np.zeros((1, 1))} if return_dict else fval
+
+    session.fit_record = _record(
+        session, names=("a",), x=(0.6,), scales=("lin",), lb=(0.0,), ub=(1.7,), objective=objective
+    )
+    assert pin_image(session, "a", 0.547) == {}
+
+
 def test_the_multistart_spread_reads_near_optimal_starts_only():
     """REGRESSION: with fewer than three starts within 1 nll of the best, the best five were read
     instead, however bad, so one good start among failed ones made every parameter unstable."""
@@ -312,6 +410,14 @@ def test_at_bound_is_a_candidate():
     a = next(c for c in out["candidates"] if c["id"] == "a")
     assert "at_bound" in a["reasons"]
     assert "b" not in {c["id"] for c in out["candidates"]}
+
+
+def test_a_bound_is_reported_without_a_fim_or_a_spread():
+    """REGRESSION: with one start near the best there is no spread, and a fit whose FIM failed then
+    had no diagnosis at all, though it knew which parameters sat at a bound."""
+    out = _identifiability_stats(_meta("a", at_bound=True) + _meta("b"), None, {})
+    assert out["available"] is True and out["method"] == "bounds"
+    assert [c["id"] for c in out["candidates"]] == ["a"]
 
 
 def test_no_signal_reports_unavailable():
@@ -541,11 +647,10 @@ def test_the_merge_price_is_continuous_as_a_direction_goes_flat():
 
     determined = price(0.0)["dnll"]  # c wholly inside what the data pinned down
     assert determined == 18.0
-    prices = [price(w)["dnll"] for w in (0.7071, 1e-2, 1e-3, 1e-4, 1e-5)]
+    prices = [price(w)["dnll"] for w in np.geomspace(0.7071, 1e-7, 71)]
     assert prices == sorted(prices)  # less overlap with the flat direction, dearer
-    assert all(p <= determined for p in prices)  # ...and never dearer than no overlap at all
-    for cheap, dear in zip(prices[1:], prices[2:]):  # a DECADE of overlap is two orders of price
-        assert dear <= 150 * cheap, (cheap, dear)  # no cliff: this ratio was 1.2 million
+    assert prices[0] == 0.0 and prices[-1] == determined  # ...from free to no overlap at all
+    assert max(np.diff(prices)) < 3  # no cliff: a tenth of a decade of overlap is no verdict
 
     # the cheap end of that ramp is cheap because the optimum wanders down the flat direction, and
     # the row says how far: a merge that needs a move of 20000 is not an edit that survives a refit.

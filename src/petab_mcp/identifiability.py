@@ -50,33 +50,50 @@ from .constants import (
 FLAT_REL = 1e-3
 #: An eigenvector component above this names its parameter as a member of the direction.
 _MEMBER_WEIGHT = 0.15
+#: How far a parameter ranges where the data do not determine it: in units of its estimation scale,
+#: or times its value there.
+FREE_RANGE = 1e4
+#: A share of an undetermined direction's effect on the data below this is the accuracy the
+#: sensitivities were solved to, not a member.
+_MEMBER_NOISE = 1e-6
 #: The nll a pin may move the fit by and still be exact: numerical noise, as for the nesting check.
 PIN_NLL_TOLERANCE = 1e-3
 
 
-def _inverse_factor(H):
-    """``(W, eigenvalues)`` with ``W @ W.T`` the inverse of the symmetric ``H``.
+def _inverse_factor(H, x, held=None):
+    """``(W, eigenvalues)`` with ``W @ W.T`` the inverse of the symmetric FIM ``H`` at the estimate
+    ``x``. A ``held`` parameter does not vary: its row is 0.
 
-    ``H`` is scaled to a unit diagonal first, so that one stiff parameter does not set the numerical
-    rank of the others (the eigenvalues are of that scaled matrix). An eigenvalue within its rank
-    tolerance is a direction the data never determined, whose variance diverges: it is kept, at a
-    curvature near 0. A pseudo-inverse would drop it, so that a parameter nothing determines reads
-    as perfectly known, and the one free merge as the dearest in the report. Its members' variances
-    cancel in a combination the data do determine, which is why callers get the factor: the
-    difference of two rows keeps the digits a difference of variances loses.
+    A direction the data never determined has an infinite variance. A pseudo-inverse drops it, so
+    that a parameter nothing determines reads as perfectly known, and the one free merge as the
+    dearest in the report. Here a prior too weak to move a determined parameter bounds it instead
+    (:data:`FREE_RANGE`), which also leaves a parameter of negligible effect nothing to say about
+    the others. The variances of such a direction's members cancel in a combination the data do
+    determine, which is why callers get the factor: the difference of two rows keeps the digits a
+    difference of variances loses.
+
+    ``H`` is scaled to a unit diagonal, so that one stiff parameter does not set the numerical rank
+    of the others (the eigenvalues are of that scaled matrix). An eigenvalue within the rank
+    tolerance is rounding, and its direction is left to the prior.
     """
     import numpy as np
 
-    d = np.sqrt(np.abs(np.diag(H)))
-    d[d == 0] = 1.0
+    free = np.flatnonzero(~np.asarray(np.zeros(len(H)) if held is None else held, dtype=bool))
+    H = H[np.ix_(free, free)]
+    prior = 1.0 / (FREE_RANGE * np.maximum(1.0, np.abs(np.asarray(x, dtype=float)[free])))
+    d = np.sqrt(np.abs(np.diag(H)) + prior**2)
     evals, evecs = np.linalg.eigh(H / np.outer(d, d))
-    tol = len(d) * float(np.finfo(float).eps) * max(1.0, float(np.abs(evals).max()))
+    tol = len(d) * float(np.finfo(float).eps) * float(np.abs(evals).max(initial=1.0))
     flat = evals <= tol
-    # An SE of about 10 or more, however stiff the direction's members: the tolerance alone is a
-    # real curvature where they are stiff enough. A wider one spreads the sensitivities' noise.
-    stiffness = float(((evecs[:, flat] * d[:, None]) ** 2).sum())
-    curvature = min(tol, 1e-2 / max(1.0, stiffness))
-    return evecs / d[:, None] / np.sqrt(np.where(flat, curvature, evals)), evals
+    members = evecs[:, flat]
+    members[np.linalg.norm(members, axis=1) < _MEMBER_NOISE] = 0.0
+    data = np.sqrt(evals[~flat])[:, None] * evecs[:, ~flat].T
+    data -= data @ members @ np.linalg.pinv(members)
+    # as further rows, not added to the matrix, where rounding would swamp it
+    _, s, axes = np.linalg.svd(np.vstack([data, np.diag(prior / d)]), full_matrices=False)
+    W = np.zeros((len(x), len(free)))
+    W[free] = axes.T / s / d[:, None]
+    return W, evals
 
 
 def _identifiability_stats(
@@ -132,10 +149,15 @@ def _identifiability_stats(
 
     if fim is not None and m >= 1:
         H = np.asarray(fim, dtype=float)
-        factor, _ = _inverse_factor(H)
+        # A parameter at its bound is held by it, not by the data: it has no standard error, and the
+        # others have theirs with it in place.
+        held = [bool(p.get("at_bound")) for p in params_meta]
+        inside = np.flatnonzero(np.logical_not(held))
+        factor, _ = _inverse_factor(H, [p.get("estimate_scaled") or 0.0 for p in params_meta], held)
         cov = factor @ factor.T
         se = np.sqrt(np.diag(cov))
-        for i, pid in enumerate(names):
+        for i in inside:
+            pid = names[i]
             per[pid]["se_scaled"] = round(float(se[i]), 4)
             sc = (params_meta[i].get("scale") or "").lower()
             # a legible multiplicative uncertainty for log-scaled params
@@ -147,7 +169,8 @@ def _identifiability_stats(
                 if math.isfinite(fold):
                     per[pid]["fold_uncertainty"] = round(fold, 3)
         # marginal correlations from the covariance
-        marg = cov / np.outer(se, se)
+        with np.errstate(invalid="ignore"):
+            marg = cov / np.outer(se, se)
         # partial correlations from the FIM (precision matrix) itself
         dh = np.sqrt(np.outer(np.abs(np.diag(H)), np.abs(np.diag(H))))
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -171,7 +194,6 @@ def _identifiability_stats(
         # bounds. A pinned one is held by its bound, not the data, so the flat axis through it is
         # no combination to remove: `at_bound` names it, and naming it here sent agents hours into
         # remapping it, and the rank it dropped refused true models (issue #338).
-        inside = [i for i, p in enumerate(params_meta) if not p.get("at_bound")]
         block = H[np.ix_(inside, inside)]
         evals, evecs = np.linalg.eigh(block)
         emax = float(evals.max()) if evals.size else 0.0
@@ -189,7 +211,7 @@ def _identifiability_stats(
                 flat_directions.append(
                     {"eigenvalue": round(ev, 6), "rel": round(rel, 6), "participants": participants}
                 )
-        rank = int(np.linalg.matrix_rank(block)) if inside else 0
+        rank = int(np.linalg.matrix_rank(block)) if inside.size else 0
         cond = float(
             emax / max(float(evals[evals > 0].min()) if (evals > 0).any() else emax, 1e-300)
         )
@@ -253,6 +275,8 @@ def _identifiability_stats(
         if fim is not None
         else "multistart"
         if spread
+        else "bounds"
+        if candidates
         else "none"
     )
     return {
@@ -602,6 +626,7 @@ def merge_candidates(
     ``inv(H)`` is that of :func:`_inverse_factor`: where H is flat along ``c``,
     ``c @ inv(H) @ c`` diverges and the tie is FREE, and the price is continuous in the pair's
     overlap with the flat direction, so no threshold on an eigenvector component decides a verdict.
+    A parameter at its bound stays there while the others make room for the tie.
 
     ``move_scaled`` is how far the furthest parameter has to travel, on the estimation scale, to
     reach that constrained optimum. Read it against the gap the tie closes: a near-free price bought
@@ -640,8 +665,8 @@ def merge_candidates(
         return None
     if any(t is not None and len(t) != k for t in (scales, at_bound)):
         return None  # module-public: a mis-sized table is None like every other unusable input
-    factor, evals = _inverse_factor(H)  # the FIM is symmetric by construction
-    if evals.min() < -math.sqrt(np.finfo(float).eps) * np.abs(evals).max():
+    factor, evals = _inverse_factor(H, th, at_bound)  # the FIM is symmetric by construction
+    if evals.min(initial=0.0) < -math.sqrt(np.finfo(float).eps) * np.abs(evals).max(initial=0.0):
         # Curving DOWN by more than the sensitivity solve's own accuracy: the point is not a
         # minimum, so no pair has a constrained-optimum cost. Refuse rather than price it.
         return None
@@ -690,12 +715,13 @@ def merge_candidates(
                 _skip("at_bound")
                 continue
             merged = factor[i] - factor[j]  # c @ factor
-            curv = merged @ merged  # c @ inv(H) @ c
             with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
-                exact = float(gap[i, j] ** 2 / (2.0 * curv))
                 # the constrained optimum is -(c@theta) inv(H) c / (c@inv(H)@c); report its
-                # largest component, the move an agent would have to believe.
-                move = float(abs(gap[i, j]) * np.abs(factor @ merged).max() / curv)
+                # largest component, the move an agent would have to believe, and its cost in the
+                # data alone, which is 0 where only the prior in inv(H) resists it.
+                shift = gap[i, j] * (factor @ merged) / (merged @ merged)
+                exact = float(shift @ H @ shift / 2.0)
+                move = float(np.abs(shift).max())
             # 2*dnll is the score charge, so a cost within a factor of two of the double ceiling is
             # `Infinity` in the payload — not valid strict JSON, and not a merge candidate either.
             if not (math.isfinite(2.0 * exact) and math.isfinite(move)):
@@ -985,24 +1011,25 @@ def pin_image(session, pid: str, value: float) -> dict[str, float] | str:
         return (
             "this fit's FIM could not be computed (see the server log), so no direction is known."
         )
-    inside = [j for j, p in enumerate(meta) if not p["at_bound"]]
-    factor, _ = _inverse_factor(H[np.ix_(inside, inside)])
-    row = factor[inside.index(i)]
     lb, ub = np.asarray(record.lb, dtype=float), np.asarray(record.ub, dtype=float)
     x = np.asarray(record.x_free, dtype=float)
-    profile = np.zeros_like(x)
-    profile[inside] = factor @ row / (row @ row)
+    factor, _ = _inverse_factor(H, x, [p["at_bound"] for p in meta])
+    profile = factor @ factor[i] / (factor[i] @ factor[i])
     at = float(scale(value, sc))
     if not lb[i] <= at <= ub[i]:
         return f"`{pid}` can only be pinned inside its bounds."
     if sc in ("log", "log10"):
         step = float(scale(10.0, sc))
+        beyond = at + step if at + step <= ub[i] else at - step
     else:
-        step = min(max(1.0, 9.0 * abs(value)), max(ub[i] - at, at - lb[i]))
-    beyond = at + step if at + step <= ub[i] else at - step
+        step = max(1.0, 9.0 * abs(value))
+        up, down = min(at + step, ub[i]), max(at - step, lb[i])
+        beyond = up if up - at >= at - down else down
     target, probe = (x + (to - x[i]) * profile for to in (at, beyond))
-    # A move is made where leaving it out would cost nll; the rest is the sensitivities' noise.
-    moves = np.diag(H) * (target - x) ** 2 / 2 > 1e-6
+    target[i], probe[i] = at, beyond  # exactly: a rounding error can leave the box
+    # A move is made where leaving it out would cost nll. The rest is the sensitivities' noise, and
+    # together costs less than a tenth of the tolerance.
+    moves = np.diag(H) * (target - x) ** 2 / 2 > PIN_NLL_TOLERANCE / 10 / len(x) ** 2
     moves[i] = True
     target = np.where(moves, target, x)
     moved = [j for j in np.flatnonzero(moves) if j != i]
