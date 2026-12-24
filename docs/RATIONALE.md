@@ -77,8 +77,8 @@ happens under `session.lock` and is restored in a `finally`; the remaining hazar
 `get_fit_diagnosis` racing a simulate on another thread, which doubles that simulation's
 residuals.
 
-#245 The CLAMP in `identifiability._clamped_inverse` (standard errors, correlations, merge prices,
-pins) and the truncation in `effective_parameter_count` are deliberately NOT unified. Truncating
+#245 `identifiability._inverse_factor` (standard errors, correlations, merge prices, pins) KEEPS a
+flat direction and `effective_parameter_count` truncates it, deliberately NOT unified. Truncating
 gives a direction the data never determined variance 0: it priced the one FREE merge as the report's
 most expensive, and as `pinv` it reported `k1` and `kx`, fitted only as `k1*kx`, as each known to
 1.6%. A trace over the determined subspace is what has to leave that direction out.

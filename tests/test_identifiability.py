@@ -185,6 +185,48 @@ def test_a_parameter_the_data_set_is_not_pinned(session):
     assert "no flat direction" in pin_image(session, "b", 1.0)
 
 
+@pytest.mark.parametrize("rows", [[[0.5, 1e6]], [[1e7, 1e7]], [[1e9, 1e9]]])
+def test_a_pin_applies_the_values_it_verified(session, rows):
+    """REGRESSION: a move of 5e-7 decades was left out after the fit was verified with it, though
+    `b` is so sensitive that leaving it out cost 0.125 nll; and an exact symmetry was refused at
+    the numerical floor of its own FIM, read as curvature."""
+    _fit_quadratic(session, ("a", "b"), rows)
+    image = pin_image(session, "a", 10.0)
+    objective = session.fit_record.pypesto_problem.objective
+    assert objective([1.0, np.log10(image["b"])]) < 1e-3
+
+
+@pytest.mark.parametrize("quartic, pinned", [(1.0, False), (0.0, True)])
+def test_a_pin_at_a_linear_0_is_tried_away_from_the_optimum(session, quartic, pinned):
+    """REGRESSION: the point beyond the pin was ten times its value, which at 0 is the optimum
+    again, so a parameter whose unit step costs 0.5 nll was pinned."""
+
+    def objective(x, sensi_orders=(0,), return_dict=False):
+        fval = float(quartic * x[0] ** 4 + 1e-4 * x[0] ** 2) / 2
+        return {"fval": fval, "hess": np.array([[1e-4]])} if return_dict else fval
+
+    session.fit_record = _record(
+        session, names=("a",), x=(0.0,), scales=("lin",), lb=(-4.0,), ub=(4.0,), objective=objective
+    )
+    image = pin_image(session, "a", 0.0)
+    assert image == {} if pinned else "no flat direction" in image
+
+
+def test_a_stiff_parameter_leaves_the_others_their_own_uncertainty():
+    """REGRESSION: one numerical floor for the whole FIM, set by its most sensitive parameter, was
+    read as curvature: the undetermined a and b had an SE of 0.02, and c a quarter of its own."""
+    from petab_mcp.identifiability import merge_candidates
+
+    rows = np.array([[1e9, 1e9, 0.0, 0.0], [0.0, 0.0, 10.0, -10.0], [0.0, 0.0, 10.0, 10.0]])
+    out = _identifiability_stats(_meta("a", "b", "c", "d"), rows.T @ rows, {})
+    se = {p["id"]: p["se_scaled"] for p in out["parameters"]}
+    assert min(se["a"], se["b"]) > 5
+    assert se["c"] == se["d"] == pytest.approx(0.0707, abs=1e-4)
+    ties = merge_candidates(rows.T @ rows, list("abcd"), [1.0, 0.0, 1.0, 0.0])["ties"]
+    price = {tuple(t["parameters"]): t["dnll"] for t in ties}
+    assert price["a", "b"] < 0.01 and price["c", "d"] == pytest.approx(50.0)
+
+
 def test_the_multistart_spread_reads_near_optimal_starts_only():
     """REGRESSION: with fewer than three starts within 1 nll of the best, the best five were read
     instead, however bad, so one good start among failed ones made every parameter unstable."""
