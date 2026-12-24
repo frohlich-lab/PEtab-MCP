@@ -939,16 +939,17 @@ def _sigma_estimated_everywhere(problem, d) -> bool:
 
 
 def _offset_centred_observables(problem) -> set[str]:
-    """Observables every measurement of which reads an offset the fit solves analytically
-    (:func:`reconcile.classify_inner_parameters`), in its formula or through its
-    ``observableParameters``. That offset is the mean of its points' residuals, so it puts their
-    mean at 0 and takes the sign test's power on bias. Empty on any failure."""
+    """Observables every measurement of which reads an estimated offset
+    (:func:`reconcile.separable_parameters`), in its formula or through its
+    ``observableParameters``. Solved analytically or optimized with the rest, that offset is the
+    mean of its points' residuals, so it puts their mean at 0 and takes the sign test's power on
+    bias. Empty on any failure."""
     from . import reconcile as R
     from .problem import split_overrides
 
     try:
-        inner = R.classify_inner_parameters(problem)
-        offsets = {pid for pid, kind in inner.items() if kind == R.INNER_TYPE_OFFSET}
+        separable = R.separable_parameters(problem)
+        offsets = {pid for pid, kind in separable.items() if kind == R.INNER_TYPE_OFFSET}
         if not offsets:
             return set()
         odf, mdf = problem.observable_df, problem.measurement_df

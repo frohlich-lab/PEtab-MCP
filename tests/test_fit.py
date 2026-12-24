@@ -613,6 +613,41 @@ def test_a_version_keeps_its_fitted_values_in_its_parameter_table_only(fit_sessi
     assert sess.simulation["fitted_parameters"] == pytest.approx(fitted)
 
 
+@pytest.mark.parametrize(
+    ("obs_b", "obs_a", "inner"),
+    [
+        ("{} * B", "scale_B * A", {"sigma_B": "sigma"}),
+        # pyPESTO refuses a scale beside an outer offset
+        ("{} * B + offset_B", "A", {"sigma_B": "sigma"}),
+        ("{} * B", "A", {"scale_B": "scaling", "sigma_B": "sigma"}),
+    ],
+)
+def test_a_scale_or_offset_a_formula_names_stays_outer(session, obs_b, obs_a, inner):
+    """``scale_B`` fills ``obs_B``'s placeholder. Where ``obs_A``'s formula names it too, pyPESTO
+    solved it over ``obs_B`` alone and reported success: nll 16879, optimum 8651."""
+    import pandas as pd
+
+    from petab_mcp import fitting
+
+    p = session.problem
+    scale, sigma = "observableParameter1_obs_B", "noiseParameter1_obs_B"
+    b = p.observable_df.assign(
+        observableFormula=obs_b.format(scale),
+        observablePlaceholders=scale,
+        noiseFormula=sigma,
+        noisePlaceholders=sigma,
+    )
+    a = b.assign(
+        observableFormula=obs_a, noiseFormula="0.1", observablePlaceholders="", noisePlaceholders=""
+    ).rename(index={"obs_B": "obs_A"})
+    m = p.measurement_df.assign(observableParameters="scale_B", noiseParameters="sigma_B")
+    m_a = m.assign(observableId="obs_A", observableParameters="", noiseParameters="")
+    p = p.replace(observable_df=pd.concat([b, a]), measurement_df=pd.concat([m, m_a]))
+    for pid in ("scale_B", "offset_B", "sigma_B"):
+        p.parameter_df.loc[pid] = p.parameter_df.loc["k1"]
+    assert fitting._reconcile.classify_inner_parameters(p) == inner
+
+
 def test_a_log_normal_observable_keeps_the_fit_joint(session):
     """pyPESTO refuses a log-normal observable that HAS inner parameters, but scores one without
     them as normal on the linear scale, so it beside an inner-solvable sigma would come out wrong:

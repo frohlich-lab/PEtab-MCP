@@ -91,21 +91,13 @@ ZERO_SHOT_MODEL_ID = "zero_shot_problem"
 # way by test_seed_model.test_the_reserved_word_list_matches_libantimony, so a libantimony
 # release that adds or drops a keyword is caught rather than silently mis-filtered.
 #
-# It covers the grammar, and the spellings of MathML's constants that Antimony reserves and
-# :func:`parse_formula` reads as names (`True`, `INF`). The constants themselves (`time`, `pi`,
-# `avogadro`, `exponentiale`, `true`/`false`, `inf`/`nan`) are NOT listed here because
-# :func:`_declarable_id` asks libSBML about those instead of keeping a second list that could
-# drift out of step with the first.
+# It covers only the grammar. MathML's own reserved constants (`time`, `pi`, `avogadro`,
+# `exponentiale`, `true`/`false`, `inf`/`nan`) are NOT listed here because :func:`_declarable_id`
+# asks libSBML about those instead of keeping a second list that could drift out of step with
+# the first.
 _ANTIMONY_RESERVED = frozenset(
     {
         "DNA",
-        "FALSE",
-        "False",
-        "INF",
-        "NAN",
-        "NaN",
-        "TRUE",
-        "True",
         "after",
         "at",
         "compartment",
@@ -138,13 +130,16 @@ _ANTIMONY_RESERVED = frozenset(
 _FORMULA_MATH = libsbml.L3ParserSettings()
 _FORMULA_MATH.setParseLog(libsbml.L3P_PARSE_LOG_AS_LN)
 _FORMULA_MATH.setComparisonCaseSensitivity(libsbml.L3P_COMPARE_BUILTINS_CASE_SENSITIVE)
+#: The other spellings Antimony reserves for a constant. Read as a name, one became a parameter.
+_CONSTANT_SPELLINGS = re.compile(r"(?<![\w.])(?:TRUE|True|FALSE|False|INF|NAN|NaN)\b")
 
 
 def parse_formula(formula: str):
     """``formula`` as libSBML math (:data:`_FORMULA_MATH`), ``None`` if it does not read. Python's
     ``**`` is read as the parser's ``^``, which binds and associates as ``**`` does (``-a^2`` is
     ``-(a^2)``, ``a^b^c`` is ``a^(b^c)``), so the formula means what it says in Python."""
-    return libsbml.parseL3FormulaWithSettings(formula.replace("**", "^"), _FORMULA_MATH)
+    text = _CONSTANT_SPELLINGS.sub(lambda m: m[0].lower(), formula.replace("**", "^"))
+    return libsbml.parseL3FormulaWithSettings(text, _FORMULA_MATH)
 
 
 def takes_log_base(formula: str) -> bool:
@@ -1113,11 +1108,9 @@ def observable_parameter_roles(problem) -> dict[str, str | None]:
     return {pid: next(iter(r)) if len(r) == 1 else None for pid, r in seen.items()}
 
 
-def classify_inner_parameters(problem) -> dict[str, str]:
-    """Which ESTIMATED parameters can be solved analytically in a hierarchical (inner) problem,
-    and as what type — ``{parameter_id: "sigma" | "scaling" | "offset"}``.
-
-    A parameter is inner-eligible only if it belongs purely to the fixed OBSERVATION model:
+def separable_parameters(problem) -> dict[str, str]:
+    """Which ESTIMATED parameters belong purely to the fixed OBSERVATION model, and as what type —
+    ``{parameter_id: "sigma" | "scaling" | "offset"}``:
     a noise sigma (via ``noiseFormula`` / measurement ``noiseParameters``) → ``"sigma"``, or an
     observable parameter (via ``observableFormula`` / ``observableParameters``) in the role
     :func:`observable_parameter_roles` gives it → ``"scaling"`` or ``"offset"``. A parameter that
@@ -1155,6 +1148,20 @@ def classify_inner_parameters(problem) -> dict[str, str]:
         elif in_scaling and not in_sigma and roles.get(pid) is not None:
             out[pid] = roles[pid]
         # both, or no clean observable role → leave outer
+    return out
+
+
+def classify_inner_parameters(problem) -> dict[str, str]:
+    """The :func:`separable_parameters` the fit solves analytically, in a hierarchical (inner)
+    problem: only the sigmas if an observable formula names a scaling or offset itself. pyPESTO
+    finds an inner parameter's measurements only through their overrides. It raises on one named
+    directly, and solves one that is both over its override rows alone, silently (nll 16879 where
+    the optimum is 8651 on a two-observable toy); nor does it solve a scaling beside an offset the
+    outer search holds."""
+    out = separable_parameters(problem)
+    named = set().union(*map(formula_symbols, problem.observable_df[OBSERVABLE_FORMULA]))
+    if named & out.keys():
+        return {pid: kind for pid, kind in out.items() if kind == INNER_TYPE_SIGMA}
     return out
 
 

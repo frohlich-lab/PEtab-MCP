@@ -388,6 +388,21 @@ def test_an_amount_reads_however_it_is_spaced_and_quoted(amount):
     assert rate.expr.is_Pow and str(rate.expr.exp).startswith("2*")
 
 
+@pytest.mark.parametrize(
+    ("rate", "read"),
+    [
+        ("(time)", "time"),  # raised KeyError, as a parameter's bare name
+        ("kf*sqrt(1e-400)", "1.0e-200*r1_kf"),  # 0 as a Python float
+    ],
+)
+def test_a_rate_keeps_its_time_and_its_numbers(rate, read):
+    model, _ = _assemble_written(
+        f"sub(mod='off') >> sub(mod='on') @ {rate}\nsub(mod='on') >> sub(mod='off') @ kf"
+    )
+    (expression,) = model.expressions
+    assert str(expression.expr) == read
+
+
 def test_a_scheme_rate_calls_no_builtin(tmp_path):
     """Python reads a name by its NFKC form, so a full-width `p` called `open`."""
     made = tmp_path / "made"

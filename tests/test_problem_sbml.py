@@ -632,6 +632,22 @@ def test_a_formula_reads_log_and_names_as_a_rate_does():
     assert {"Pi", "Time", "Vmax", "Km"} <= {p.getId() for p in sbml.getListOfParameters()}
 
 
+@pytest.mark.parametrize("constant", ["True", "TRUE", "False", "FALSE"])
+def test_a_constant_antimony_reserves_makes_no_parameter(constant):
+    """Read as a name, `True` became a parameter `True_`."""
+    antimony, _ = PS.to_antimony(
+        [(_TRANSITION, "mass_action", "r1")],
+        {"naive": Agent("naive")},
+        formulas={"readout_x": f"piecewise(naive, {constant}, 0)"},
+    )
+    sbml = SbmlModel.from_antimony(antimony).sbml_model
+    assert not [
+        p.getId() for p in sbml.getListOfParameters() if p.getId().lower().startswith(constant.lower())
+    ]
+    math = sbml.getAssignmentRuleByVariable("readout_x").getMath()
+    assert R._ast_names(math) == {"naive"}
+
+
 @pytest.mark.parametrize("log", ["log(naive, 2)", "log(10, naive)", "log10(naive) + log(naive, 2)"])
 def test_a_log_to_a_base_is_refused(log):
     """libSBML reads `log(x, 2)` as the log of 2 to base x, a rate as the log of x to base 2."""
