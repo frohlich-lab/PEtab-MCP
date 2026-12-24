@@ -200,7 +200,7 @@ def test_a_rate_may_switch_with_piecewise():
         {
             "statement_type": "Activation+PopulationTransition",
             "policy": "while_dosed",
-            "scheme": "source() >> target() @ k*piecewise(1, amount(subj) > 0, 0)",
+            "scheme": "obj() >> target() @ k*piecewise(1, amount(subj) > 0, 0)",
             "parameters": ["k"],
         },
     )
@@ -977,7 +977,7 @@ def test_the_kind_a_rate_records_leaves_the_odes_as_they_are(rate):
         stype = f"{cls.__name__}+PopulationTransition"
         library[(stype, "fold")] = M.written(
             {"statement_type": stype, "policy": "fold", "parameters": ["k", "Ki"],
-             "scheme": f"source() >> target() @ {rate}"},
+             "scheme": f"obj() >> target() @ {rate}"},
         )
     active = PopulationTransition(
         Agent("naive", activity=ActivityCondition("activity", True)), Agent("effector"))

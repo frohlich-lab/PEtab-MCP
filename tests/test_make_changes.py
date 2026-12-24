@@ -2797,7 +2797,7 @@ def test_a_rate_that_reverses_its_chain_is_refused(tmp_path):
             "bindings": {"x+conv": "inhibited"},
             "mechanisms": [{"statement_type": "Inhibition+PopulationTransition",
                             "policy": "inhibited", "parameters": ["k"],
-                            "scheme": "source() >> target() @ k*amount(subj_0)"}],
+                            "scheme": "obj() >> target() @ k*amount(subj)"}],
         },
     )
     assert out["applied"] is False and out["error_cause"] == "malformed_mechanism"
@@ -2832,7 +2832,7 @@ def test_a_regulator_enters_through_a_row_of_its_own(tmp_path):
     mcp, joined = change("joined", ["x: C inhibits A", "conv: A{activity:on} becomes B"],
                          {"x+conv": "inhibited"}, {
         "statement_type": "Inhibition+PopulationTransition", "policy": "inhibited",
-        "scheme": "source() >> target() @ k*Ki/(Ki + amount(subj))", "parameters": ["k", "Ki"]})
+        "scheme": "obj() >> target() @ k*Ki/(Ki + amount(subj))", "parameters": ["k", "Ki"]})
     assert joined["applied"] is True, joined.get("error")
     rows = _text(mcp, "get_model", {"format": "statements"})
     assert ("x: C inhibits A\nconv: A{activity:on} becomes B\n"

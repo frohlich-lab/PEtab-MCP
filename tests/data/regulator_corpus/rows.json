@@ -414,7 +414,7 @@
    {
     "statement_type": "Inhibition+DecreaseAmount",
     "policy": "w",
-    "scheme": "obj() >> None @ k/(1 + amount(subj_0)/K) delete_molecules",
+    "scheme": "obj_0() >> None @ k/(1 + amount(subj_0)/K) delete_molecules",
     "parameters": [
      "k",
      "K"

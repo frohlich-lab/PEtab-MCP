@@ -824,6 +824,13 @@ def _pattern_side(over, model, side, agents, fresh, whole=False):
                 _site_name(over, mol.name, s, agents): _site_value(over, s, v) for s, v in mol.sites
             }
             others = names[:at] + names[at + 1:]
+            if fresh is None and (other := next((bc for bc in agent.bound_conditions if (
+                    v := given.get(get_binding_site_name(bc.agent), at)) is not at
+                    and (v is None) == bc.is_bound), None)):
+                here, there = ("free of", "bound to")[::1 if other.is_bound else -1]
+                raise MechanismError(
+                    f"`{mol.name}` writes {agent.name} {here} {other.agent.name}, but its row "
+                    f"writes it {there} it: write the role of a row that takes it so")
             agent.bound_conditions = [
                 bc for bc in agent.bound_conditions if not bc.is_bound or not (
                     bc.agent.name in others or get_binding_site_name(bc.agent) in given)]
@@ -842,7 +849,8 @@ def _pattern_side(over, model, side, agents, fresh, whole=False):
                 raise MechanismError(
                     f"`{mol.name}` writes {other} {given[other]!r}, but its row writes "
                     f"{agent.name} with {other} {stated[other]!r}: a molecule of a scheme is its "
-                    "row's agent, in the states the row writes it in"
+                    "row's agent, in the states the row writes it in. Write the role of a row "
+                    "that takes it so"
                 )
             if unknown := sorted(set(given) - set(monomer.sites)):
                 raise MechanismError(f"{agent.name} has no site(s) {unknown}")

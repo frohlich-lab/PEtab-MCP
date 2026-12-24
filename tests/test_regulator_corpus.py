@@ -42,7 +42,7 @@ from petab_mcp import notation, problem_sbml, regulation
 from petab_mcp import operations as O
 from petab_mcp.errors import PetabMcpError
 from petab_mcp.schemes import placeholder
-from petab_mcp.statements import JOIN, with_defaults
+from petab_mcp.statements import JOIN, Composed, with_defaults
 
 CORPUS = Path(__file__).parent / "data" / "regulator_corpus"
 #: Seconds one entry may take.
@@ -224,7 +224,7 @@ def test_the_corpus_entry_keeps_its_verdict(entry):
         if not claims:
             continue
         assert "none" not in emission.rate, "a row with no net rate records a sign"
-        reaction = regulation._reaction_of(stmt, emission, {r[2]: r[0] for r in rows})
+        reaction = Composed.from_json(emission.reaction)
         rate = regulation.net_rate(regulation.binding_model(model, emission.rules), emission.rules,
                                    reaction)
         if entry.get("problem"):

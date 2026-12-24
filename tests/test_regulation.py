@@ -1251,7 +1251,7 @@ _D_FORMS = ("x: D{-pS5} activates K", "y: D{pS5} inhibits K", "p: K phosphorylat
                                     r"rises as the input rises \(`k\*subj_0/"),
     (_D_FORMS, "k*subj_0*(1+subj_1/K)", r"inhibited by D\{pS5\}`.*never falls as D\{pS5\} rises.*so it falls "
                               r"as the input rises \(`k/\(1 \+ subj_1/K\)`\)"),
-    (("u: U is a GAP for E", "p: E{gtpbound:on} phosphorylates S at S1"), "k*(1+gap_0/K)",
+    (("u: U is a GAP for E", "p: E{gtpbound:on} phosphorylates S at S1"), "k*enz*(1+gap_0/K)",
      r"inhibited by U`.*`k/\(1 \+ gap/K\)`\)"),
     # An enzyme going round the reaction drives it.
     (("a: N + S -> NS", "p: NS -> N + B"), "k/(1+obj_from_0_0/K)",
@@ -1277,12 +1277,17 @@ def test_a_row_that_binds_is_a_step_or_drives_the_reaction():
             "Autophosphorylation", f"{reaction} @ {rate}", "k", policy="fold"))
 
     bound = "members_0_0(egfr=1) % enz(Y1068='p', egf=1)"
-    free = "enz(Y1068='u', egf=None) + members_0_0(egfr=None)"
+    free = "members_1_0(Y1068='u', egf=None) + members_0_0(egfr=None)"
     assert _kinds(_end(built(f"{free} >> {bound}"))) == {}
-    assert _kinds(_end(built("enz(Y1068='u') >> enz(Y1068='p')"))) == {"activated_by": ["EGF"]}
+    held = "members_1_0(Y1068='u') >> members_1_0(Y1068='p')"
+    assert _kinds(_end(built(held))) == {"activated_by": ["EGF"]}
     with pytest.raises(MechanismError, match=r"not its rows' reactions added up, .* nearest they "
                                              r"come is `EGFR\{!EGF\} -> EGFR\{pY1068, !EGF\}`"):
         built("enz(Y1068='u') >> None", "k")
+    # A role is what its row writes, a bond with it.
+    with pytest.raises(MechanismError, match=r"`enz` writes EGFR free of EGF, but its row writes "
+                                             r"it bound to it: write the role of a row"):
+        built("enz(Y1068='u', egf=None) + members_0_0(egfr=None) >> " + bound)
 
 
 def _rate_of(stmt_type: str, rate: str, *parameters: str, **more) -> dict:
@@ -1635,7 +1640,7 @@ def test_an_unreached_catalyst_read_by_amount_is_seeded_as_a_seed_of_it_is():
     """A catalyst folded out and read is that amount in whatever form, seeded or not."""
     _build([(("r1: P dephosphorylates K at S1", "r2: K{-pS1} phosphorylates S at Y1"), "fold"),
             ("l1: A becomes K{pS1}", "mass_action"), ("l2: K becomes A", "mass_action")],
-           _rate_of("Phosphorylation", "k*enz_1/(1+enz_0)", "k"))
+           _rate_of("Phosphorylation", "k*sub_0/(1+enz_0)", "k"))
 
 
 def test_a_reading_whose_sign_cannot_be_shown_is_said_once():
@@ -1714,7 +1719,7 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
             ([(("x: Vemurafenib inhibits BRAF{mut:V600E}",
                 "r: BRAF{mut:V600E} phosphorylates MEK at S218"), "fold")],
              _rate_of("Phosphorylation", "k/(1+subj_0)", "k"),
-             r"row 'r' asks for `BRAF\{mut:V600E\}`"),
+             r"row 'x' needs `BRAF\{mut:V600E\}`, which no row that fires forms"),
             # A chain ending in a row that changes nothing.
             ([(("a: R autophosphorylates at Y1", "b: R becomes R"), "fold")],
              _rate_of("PopulationTransition", "k", "k"),
@@ -1789,7 +1794,7 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
     *[([((step, last), "fold")], [_rate_of("Phosphorylation", rate, "k")], MechanismError,
        rf"row '{step[0]}' needs `{need}`, which no row that fires forms and nothing seeds")
       for step, last, rate, need in [
-        ("k: K phosphorylates M{pS5} at S1", "p: M{pS1} phosphorylates E at S1", "k*enz_0*enz_1",
+        ("k: K phosphorylates M{pS5} at S1", "p: M{pS1} phosphorylates E at S1", "k*enz_0*sub_0",
          r"M\{pS5\}"),
         ("t: M moves from nucleus to cytoplasm", "p: M{@cytoplasm} phosphorylates E at S1",
          "k*agent_0", r"M\{@nucleus\}")]],
@@ -1837,17 +1842,17 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
           "r: M{pS1} phosphorylates E at S2"), "k*enz_1")]],
     # What acts stands for no row making it as it acts.
     ([(("a: K phosphorylates M at S1", "b: M{pS1} inhibits K", "r: M{pS1} phosphorylates E at S2"),
-       "fold")], [_rate_of("Phosphorylation", "k*enz_2", "k")], MechanismError,
+       "fold")], [_rate_of("Phosphorylation", "k*sub_0", "k")], MechanismError,
      r"row 'a' folds .*: K, an input of it, is read nowhere"),
     # round twenty-six: the last row's catalyst in a form no folded row forms, read by another
     # row's agent of its name; an activator's object form kept.
     ([(("a: X activates M", "z: M{pS1} increases G"), "fold")],
      [_rate_of("IncreaseAmount", "k*subj_0*obj_0", "k")], MechanismError,
-     r"row 'z' asks for `M\{pS1\}`, which its rate reads nowhere"),
+     r"row 'z' needs `M\{pS1\}`, which no row that fires forms"),
     ([(("x: X activates K{pS5}", "r: K{activity:on} phosphorylates S at S1"), "fold"),
       ("l: L phosphorylates K at S5", "indra_default")],
      [_rate_of("Phosphorylation", "k*subj_0", "k")], MechanismError,
-     r"row 'r' asks for `K\{pS5\}`, which its rate reads nowhere"),
+     r"its rate reads `K\{pS5\}` nowhere, so its reaction would not follow that amount"),
     # round twenty-six: a complex's members alike in either order, one of them read.
     *[([(("b: A binds B binds C", "p: A{!B, !C} phosphorylates S at S1"), "fold"), (w, "indra_default")],
        [_rate_of("Phosphorylation", "k", "k")], MechanismError,
@@ -1866,7 +1871,7 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
      r"needs `M\{!X\}`, which no row that fires forms"),
     ([(("b: Y{pS1} phosphorylates X at S1", "a: X{pS1} phosphorylates Y at S1",
         "c: Y{pS1} phosphorylates Z at S1", "p: Z{pS1} phosphorylates T at S1"), "fold")],
-     [_rate_of("Phosphorylation", "k*enz_1*enz_2", "k")], MechanismError,
+     [_rate_of("Phosphorylation", "k*sub_0*sub_1", "k")], MechanismError,
      r"row 'b' needs `Y\{pS1\}`, which only row 'a' forms, each waiting on what the others form"),
     # round twenty-seven: a control row acting on the last row's product, or a step putting back
     # another's site only on the product, drives nothing.
@@ -1930,7 +1935,7 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
      MechanismError, r"as S rises"),
     # round twenty-nine: a subject the reaction takes in the form the chain strips.
     (*_folded(("k: K phosphorylates S at S5", "x: S{pS5} inhibits J",
-     "p: J phosphorylates S at S1"), "k*subj_1/(1+enz_0)"), MechanismError, r"as S rises"),
+     "p: J phosphorylates S at S1"), "k*sub/(1+enz_0)"), MechanismError, r"as S rises"),
     # round twenty-nine: a read of what the steps compose away, steps round a loop, one claim
     # written twice.
     (*_folded(("a: A -> S", "p: K phosphorylates S at S1"), "k*sub_1"), MechanismError,
@@ -2064,8 +2069,7 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
         (("x: CAMP activates PKA", "i: PKI inhibits PKA"), "k*subj_0", "fold", [], MechanismError,
          r"row 'i' needs `PKA\{activity:on\}`, which only row 'x' forms, folded beside it"),
         (("c: S -> M by E{pS1}", "x: M + E{-pS1} -> ME"), "k*subj_0", "fold", [], MechanismError,
-         r"E\{pS1\}, which a row before the last drives its reaction with, is in that reaction "
-         r"in another form, which would stand for it: bind the rows apart$"),
+         r"row 'c' needs `E\{pS1\}`, which no row that fires forms"),
       ]],
     # round thirty-four: a step making its catalyst new in another form.
     (*_folded(("b: X -> B + E{-pS1} by E{pS1}", "z: B -> P"), "k"), MechanismError,
@@ -2176,7 +2180,7 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
          r"row 'a' folds .* A, an input of it, is read nowhere"),
         (("a: HK{-pH1} + ATP -> HK{pH1} + ADP", "b: HK{pH1} + RR{-pD1} -> HK{-pH1} + RR{pD1}",
           "p: RR{pD1} phosphorylates S at S1"), "k", [],
-         r"HK\S*, an input of it, is read nowhere: .* or ATP by its"),
+         r"ATP, an input of it, is read nowhere: "),
         (("b: S{pT5} -> S{pS1, -pT5} by K", "c: L phosphorylates S{pS1} at T5"), "k*subj", [],
          r"row 'b' needs `S\{pT5\}`, which only row 'c' forms"),
         # round forty: a way back feeds nothing, so what the row it turns back converts on is
@@ -2655,7 +2659,7 @@ def test_a_chain_on_a_seeded_molecule_builds(rows, law, seed, implied):
          [("r: RAF phosphorylates MEK at S218", "indra_default")], "Phosphorylation",
          "k*enz_1/(1+subj_0/K)", {"inhibited_by": ["TRAMETINIB"], "activated_by": ["MEK"]}),
         (("x: X activates K{pS5}", "r: K{activity:on} phosphorylates S at S1"),
-         [("l: L phosphorylates K at S5", "indra_default")], "Phosphorylation", "k*subj_0*enz_1",
+         [("l: L phosphorylates K at S5", "indra_default")], "Phosphorylation", "k*subj_0*obj",
          {"activated_by": ["X", "K"]}),
     ]],
     # round twenty-seven: a molecule made new where a row states it, a catalyst made new in a
@@ -2891,7 +2895,7 @@ def test_a_chain_on_a_seeded_molecule_builds(rows, law, seed, implied):
          [("q: K phosphorylates A at S1", "indra_default")], {"implied": {}}),
         (("t: TF increases P", "m: P moves to nucleus", "r: P{@nucleus} increases G"), "k*subj_0",
          "fold", [], {"implied": {"activated_by": ["TF"]}}),
-        (("t: R autophosphorylates at Y1", "p: R{pY1} phosphorylates S at S1"), "k*enz", "fold",
+        (("t: R autophosphorylates at Y1", "p: R{pY1} phosphorylates S at S1"), "k*enz_0", "fold",
          [], {"implied": {"activated_by": ["R"]}}),
       ]],
     # round thirty-one: a substrate read beside the input among its forms, not signed, so said.
@@ -2933,12 +2937,13 @@ def test_a_chain_on_a_seeded_molecule_builds(rows, law, seed, implied):
       ]],
     # round thirty-four: the folded catalyst read stands for the form its row takes, its start
     # state written or not.
-    *[(*_folded(rows, "k*subj"), {"implied": {"activated_by": [name]}}) for rows, name in [
+    *[(*_folded(rows, f"k*{role}"), {"implied": {"activated_by": [name]}})
+      for rows, role, name in [
         (("m: TF{@cytoplasm} moves from cytoplasm to nucleus", "t: TF{@nucleus} increases M"),
-         "TF"),
-        (("d: TF{-pS1} is phosphorylated at S1", "t: TF{pS1} increases M"), "TF"),
+         "agent", "TF"),
+        (("d: TF{-pS1} is phosphorylated at S1", "t: TF{pS1} increases M"), "sub", "TF"),
         (("m: NFKB{~IKB} moves from cytoplasm to nucleus", "t: NFKB{@nucleus} increases M"),
-         "NFKB"),
+         "agent", "NFKB"),
       ]],
     # round thirty-four: a way back, spelt as its row writes it or not, signed down beside a step
     # or the last row; uncatalysed, beside a catalysed one.
@@ -3236,7 +3241,7 @@ def test_a_chain_on_a_seeded_molecule_builds(rows, law, seed, implied):
         (("q: P dephosphorylates S at S1", "c: S{-pS1} -> W", "p: K phosphorylates S at S1"),
          "k/(1+enz_0)", {"inhibited_by": ["P"]}, {}),
         (("a: A -> D", "b: E phosphorylates A at S1"), "k*obj_from", {}, {}),
-        (("y: S binds E", "a: P -> S by E{!S}", "d: S becomes K"), "k*subj",
+        (("y: S binds E", "a: P -> S by E{!S}", "d: S becomes K"), "k*members_1_0",
          {"activated_by": ["E"]}, {}),
         (("t: T increases A", "a: A -> B by U", "p: B phosphorylates S at S1"),
          "k*subj_0*subj_1", {"activated_by": ["T", "U"]}, {}),
@@ -3247,8 +3252,8 @@ def test_a_chain_on_a_seeded_molecule_builds(rows, law, seed, implied):
     # A loop's rows read: what makes M{pS1} by K, what it does back by M.
     *[(*_folded(("a: K phosphorylates M at S1", "b: M{pS1} inhibits K",
                  "r: M{pS1} phosphorylates E at S2"), law), {"implied": implied})
-      for law, implied in (("k*enz_0*(1+subj_1)", {"activated_by": ["K", "M"]}),
-                           ("k*enz_0*enz_2", {"activated_by": ["K", "M"]}))],
+      for law, implied in (("k*enz_0*(1+sub_0)", {"activated_by": ["K", "M"]}),
+                           ("k*enz_0*sub_0", {"activated_by": ["K", "M"]}))],
     (*_folded(("r0: MDM2 inhibits P53", "r1: P53 increases MDM2", "r2: P53 increases BAX"),
               "k*subj_2"), {"implied": {"activated_by": ["P53"]}}),
     # An input the reaction takes, a direction not shown claimed nothing of, and a reactant
@@ -3328,7 +3333,7 @@ def test_every_cycle_builds(rows, law, reaction, implied):
     through the last row turn back those on them."""
     built, definitions = _folded(rows, law)
     end = _end(_build(built, *definitions))
-    assert (said(end.reaction),
+    assert (said(end),
             _kinds(end)) == (reaction, implied)
 
 
@@ -3386,7 +3391,7 @@ def test_a_chain_builds_as_round_forty_one_found_it_should(rows, law, reaction, 
     """Round forty-one."""
     built, definitions = _folded(rows, law)
     end = _end(_build(built, *definitions))
-    assert (said(end.reaction),
+    assert (said(end),
             _kinds(end)) == (reaction, implied)
 
 
@@ -3480,7 +3485,7 @@ def test_a_chain_builds_as_round_forty_two_found_it_should(rows, law, reaction, 
     """Round forty-two."""
     built, definitions = _folded(rows, law)
     end = _end(_build(built, *definitions))
-    assert (said(end.reaction),
+    assert (said(end),
             _kinds(end)) == (reaction, implied)
 
 
@@ -3582,7 +3587,7 @@ def test_a_chain_builds_as_round_forty_four_found_it_should(rows, law, reaction,
     """Round forty-four."""
     built, definitions = _folded(rows, law)
     end = _end(_build(built, *definitions))
-    assert (said(end.reaction),
+    assert (said(end),
             _kinds(end)) == (reaction, implied)
 
 
@@ -3664,7 +3669,7 @@ def test_a_chain_is_refused_as_round_forty_four_found_it_should_be(rows, law, ma
       "e: RELA{~NFKBIA} moves from cytoplasm to nucleus"), "k*(1+subj/K)/(1+members_0_1/K)", None,
      {"activated_by": ["IKBKB"], "inhibited_by": ["NFKBIA"]}, []),
     (("a: IKBKB decreases NFKBIA{!RELA}", "d: NFKBIA binds RELA",
-      "e: RELA{~NFKBIA} increases IL6"), "k*subj_2*(1+subj_0/K)/(1+members_0_1/K)", None,
+      "e: RELA{~NFKBIA} increases IL6"), "k*members_1_1*(1+subj_0/K)/(1+members_0_1/K)", None,
      {"activated_by": ["IKBKB", "RELA"], "inhibited_by": ["NFKBIA"]}, []),
     (("a: MDM2 binds TP53", "c: TP53{!MDM2} is degraded"), "k*members_0_0", "TP53 -> nothing",
      {"activated_by": ["MDM2"]}, []),
@@ -3730,7 +3735,7 @@ def test_a_chain_builds_as_round_forty_five_found_it_should(rows, law, reaction,
     """Round forty-five."""
     built, definitions = _folded(rows, law)
     end = _end(_build(built, *definitions, seeds=_seeds(*seeds)))
-    assert (said(end.reaction),
+    assert (said(end),
             _kinds(end)) == (reaction, implied)
 
 
@@ -3773,11 +3778,11 @@ def test_a_chain_is_refused_as_round_forty_five_found_it_should_be(rows, law, ma
     (("a: BTRC binds IKB{pS32}", "z: IKB{!BTRC, !NFKB} is degraded"), "k*members_0_0",
      "IKB{pS32, !NFKB} -> NFKB", {"activated_by": ["BTRC"]}, ["b: NFKB binds IKB"],
      ["IKB{pS32}"]),
-    (("p: RAF phosphorylates MEK at S218", "z: MEK{pS218, !KSR} phosphorylates ERK at T185"),
-     "k*enz_0*enz_1", None, {"activated_by": ["RAF", "MEK"]}, ["b: KSR binds MEK"], []),
+    (("p: RAF phosphorylates MEK{!KSR} at S218", "z: MEK{pS218, !KSR} phosphorylates ERK at T185"),
+     "k*enz_0*sub_0", None, {"activated_by": ["RAF", "MEK"]}, ["b: KSR binds MEK"], []),
     # A partner let go is read as the complex it left.
-    (("b: PSM decreases IKB{!NFKB}", "c: NFKB{~IKB} increases IL6"), "k*subj_0*subj_1", None,
-     {"activated_by": ["PSM", "NFKB"]}, [], ["IKB{!NFKB}"]),
+    (("b: PSM decreases IKB{!NFKB}", "c: NFKB{~IKB} increases IL6"), "k*subj_0*obj_0", None,
+     {"activated_by": ["PSM", "IKB"]}, [], ["IKB{!NFKB}"]),
     # A step's complex coming apart uses none of it up, joined so or not.
     (("a: ACT activates X", "b: KSR binds RAF", "c: KSR{!RAF} binds MEK",
       "z: X phosphorylates MEK{!KSR} at S218"), "k*subj",
@@ -3824,7 +3829,7 @@ def test_a_chain_builds_as_round_forty_six_found_it_should(rows, law, reaction, 
     """Round forty-six."""
     built, definitions = _folded(rows, law, apart=[(row, "indra_default") for row in apart])
     end = _end(_build(built, *definitions, seeds=_seeds(*seeds)))
-    assert (said(end.reaction),
+    assert (said(end),
             _kinds(end)) == (reaction, implied)
 
 
@@ -3865,12 +3870,36 @@ def test_a_chain_is_refused_as_round_forty_six_found_it_should_be(rows, law, mat
         _build(built, *definitions)
 
 
+def test_a_role_of_a_joint_scheme_is_what_its_row_writes():
+    """`obj_from` of `A{activity:on} -> B` is A{activity:on}, which X's row turned and the binding
+    folds away: A goes in as X's `obj`."""
+    def built(role: str) -> list:
+        return _build([(("x: X activates A", "c: A{activity:on} -> B"), "fold")], _scheme(
+            "Conversion", f"{role}() >> obj_to() @ k*amount(subj)", "k", policy="fold"))
+
+    assert _kinds(_end(built("obj"))) == {"activated_by": ["X"]}
+    with pytest.raises(ModelUpdateError, match=(
+            r"takes `A\{activity:on\}`, which its row 'x' makes, folded away: .* write A by that "
+            r"row's role, `obj`")):
+        built("obj_from")
+
+
+def test_what_a_row_makes_for_a_folded_row_to_take_stays_in_the_model():
+    """SOS makes the RAS{gtpbound:on} row b takes, no state of the RAS{gtpbound:on, !RAF} b makes
+    and the binding folds away that b turns."""
+    built, definitions = _folded(
+        ("b: RAS{gtpbound:on} binds RAF", "p: RAF{!RAS} phosphorylates MEK at S218"),
+        "k*members_0_0", apart=[(row, "indra_default") for row in (
+            "g: SOS is a GEF for RAS", "h: NF1 is a GAP for RAS")])
+    assert _kinds(_end(_build(built, *definitions))) == {"activated_by": ["RAS"]}
+
+
 def test_a_form_folded_away_is_told_in_every_state_its_row_writes():
     """Round forty-five: after two steps on ERK, the second's form is ERK{pT185, pY187}."""
     rows = ("a: MEK phosphorylates ERK at T185", "b: MEK phosphorylates ERK{pT185} at Y187",
             "c: ERK{pT185, pY187} moves from cytoplasm to nucleus")
     built, definitions = _folded(rows, "k")
-    with pytest.raises(MechanismError, match=r"folds `ERK\{pY187, pT185, @cytoplasm\}` away"):
+    with pytest.raises(MechanismError, match=r"folds `ERK\{pT185, pY187, @cytoplasm\}` away"):
         _build(built, *definitions, seeds=_seeds("ERK", "ERK{pT185, pY187, @cytoplasm}"))
 
 
@@ -4042,7 +4071,7 @@ def test_a_row_changing_what_another_takes_in_any_state_is_refused(rows, law, fo
 def test_a_scheme_is_its_rows_reactions_added_up(rows, law, reaction, implied):
     built, definitions = _folded(rows, law)
     end = _end(_build(built, *definitions))
-    assert (said(end.reaction), _kinds(end)) == (reaction, implied)
+    assert (said(end), _kinds(end)) == (reaction, implied)
 
 
 _TWO_MARKS = ("a: K phosphorylates B at S1", "z: J phosphorylates B at S2")
@@ -4290,7 +4319,7 @@ def test_a_chain_folds_away_its_complex_and_needs_its_steps_formed():
             _chain(held, "k/(1+members_0_0)", seeds=[(name, seed, 1.0)])
     step = statements("k: K phosphorylates M{pS5} at S1", "p: M{pS1} phosphorylates E at S1")
     with pytest.raises(MechanismError, match=r"row 'r1' needs `M\{pS5\}`"):
-        _chain(step, "k*enz_0*enz_1")
+        _chain(step, "k*enz_0*sub_0")
     seeded = Agent("M", mods=[ModCondition("phosphorylation", "S", "5")])
     assert _end(_chain(step, "k*enz_0*sub_0", seeds=[("M", seeded, 1.0)])).folded == ("r1",)
 
@@ -4312,9 +4341,9 @@ def test_a_chain_takes_its_seeds_as_its_rows_need_them():
     mutant = statements("k: K phosphorylates M{mut:V600E} at S1",
                         "p: M{mut:V600E, pS1} phosphorylates T at Y1")
     with pytest.raises(MechanismError, match=r"row 'r1' needs `M\{mut:V600E\}`"):
-        _chain(mutant, "k*enz_0*enz_1", seeds=[("M", Agent("M"), 1.0)])
+        _chain(mutant, "k*enz_0*sub_0", seeds=[("M", Agent("M"), 1.0)])
     v600e = Agent("M", mutations=[MutCondition("600", "V", "E")])
-    assert _end(_chain(mutant, "k*enz_0*enz_1", seeds=[("M", v600e, 1.0)])).folded == ("r1",)
+    assert _end(_chain(mutant, "k*enz_0*sub_0", seeds=[("M", v600e, 1.0)])).folded == ("r1",)
     docked = statements("a: GRB2 binds EGFR{pY1068}", "b: GRB2 binds EGFR{pY1173}",
                         "p: GRB2{!EGFR} phosphorylates SOS at S1")
     sites = [(f"E{y}", Agent("EGFR", mods=[ModCondition("phosphorylation", "Y", y)]), 1.0)
@@ -4324,15 +4353,15 @@ def test_a_chain_takes_its_seeds_as_its_rows_need_them():
     # mutant a folded catalyst is made from read, not wild type.
     bound = statements("k: K phosphorylates M{!X} at S1", "p: M{pS1} phosphorylates A at S1")
     for one, other in (("M", "X"), ("X", "M")):
-        assert _end(_chain(bound, "k*enz_0*enz_1", seeds=[seed("MX", one, other)])).folded == (
+        assert _end(_chain(bound, "k*enz_0*sub_0", seeds=[seed("MX", one, other)])).folded == (
             "r1",)
     loop = statements("b: Y{pS1} phosphorylates X at S1", "a: X{pS1} phosphorylates Y at S1",
                       "c: Y{pS1} phosphorylates Z at S1", "p: Z{pS1} phosphorylates T at S1")
     started = Agent("Y", mods=[ModCondition("phosphorylation", "S", "1")])
-    assert _kinds(_end(_chain(loop, "k*enz_1*enz_2", seeds=[("Y", started, 1.0)]))) == {
-        "activated_by": ["Y", "X"]}
+    assert _kinds(_end(_chain(loop, "k*sub_0*sub_1", seeds=[("Y", started, 1.0)]))) == {
+        "activated_by": ["X", "Y"]}
     read = statements("k: K phosphorylates M{mut:V600E} at S1", "p: M{pS1} phosphorylates E at S1")
-    text = _chain(read, "k*enz_0*enz_1", seeds=[("M", v600e, 1.0), ("W", Agent("M"), 1.0)],
+    text = _chain(read, "k*enz_0*sub_0", seeds=[("M", v600e, 1.0), ("W", Agent("M"), 1.0)],
                   text=True)
     wild = re.search(r"(\w+) is \"M\(V600='WT'", text).group(1)
     assert wild not in next(line for line in text.splitlines() if "_rate :=" in line)

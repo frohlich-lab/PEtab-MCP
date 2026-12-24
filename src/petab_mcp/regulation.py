@@ -41,7 +41,7 @@ from pysb.core import time
 from sympy.core.relational import Relational
 
 from .errors import MechanismError
-from .statements import JOIN, REGULATOR_NAME, REGULATORS
+from .statements import JOIN, REGULATOR_NAME, REGULATORS, Composed
 
 logger = logging.getLogger(__name__)
 
@@ -356,8 +356,8 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
     net rate, nothing is claimed, the reason kept. ``rows`` are :func:`mechanisms.assemble`'s,
     ``model`` the rows' rules as written, each binding's read on a model of its own
     (:func:`binding_model`), ``time`` over ``times`` (:func:`times`)."""
-    stmts, out = {row[2]: row[0] for row in rows}, []
-    for (stmt, policy, prefix, *_), emission in zip(rows, emissions):
+    out = []
+    for (_, policy, prefix, *_), emission in zip(rows, emissions):
         if not emission.joint or prefix != emission.joint[-1]:
             out.append(emission)
             continue
@@ -368,7 +368,7 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
             out.append(emission)
             continue
         try:
-            rate = net_rate(own, emission.rules, _reaction_of(stmt, emission, stmts),
+            rate = net_rate(own, emission.rules, Composed.from_json(emission.reaction),
                             {key: at for key, _, at in taken})
             data = stored(rate)
         except MechanismError as exc:
@@ -507,22 +507,6 @@ def against(reading: dict) -> str:
         f"{'falls' if reading['want'] > 0 else 'rises'} as {reading['agent']} rises"
         ", beside what mass action does: write it to move the way the chain says"
     )
-
-
-def _reaction_of(stmt, emission, stmts: dict):
-    """What the row's net rate is the rate of: the reaction its chain composes into
-    (:attr:`mechanisms.Emission.reaction`), else its statement as the chain builds it, without
-    the states its folded rows but ways back make (:func:`mechanisms._as_read`; ``stmts`` by
-    prefix)."""
-    from .influence import ways_back
-    from .mechanisms import _as_read
-    from .statements import Composed
-
-    if emission.reaction:
-        return Composed.from_json(emission.reaction)
-    back = ways_back(tuple(stmts[p] for p in emission.joint)) if emission.joint else {}
-    return _as_read(stmt, [stmts[p] for p in emission.folded
-                           if emission.joint.index(p) not in back])
 
 
 def _well_posed(value: sympy.Expr) -> bool:

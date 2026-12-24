@@ -73,8 +73,8 @@ RAF), not bare `MEK`; `F activates C` drives `C{activity:on} -> B`, not `C -> B`
 one `>>` rule, the reaction its rows add up to, the last among them (`A -> C` for `A -> B` and `B
 -> C`), else refused, naming the nearest; nothing else may need a form it folds away. A role both
 fill alike is bare (`enz`), else by its row's position (`subj_0`, `mod_1`; item first in a list
-role, `obj_from_0_1`). RAF, MEK, ERK above:
-`sub_1(mod_1='off') >> sub_1(mod_1='on') @ k*amount(enz_0)`.
+role, `obj_from_0_1`), its molecule just as that row writes it: C above goes in by the row turning
+it, `obj() >> obj_to()`. RAF, MEK, ERK: `sub_1(mod_1='off') >> sub_1(mod_1='on') @ k*amount(enz_0)`.
 
 ## The mechanism library
 

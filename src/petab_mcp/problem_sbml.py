@@ -76,7 +76,7 @@ import libsbml
 import pysb
 import sympy
 from indra.assemblers.pysb.assembler import _n, get_monomer_pattern
-from indra.statements import Agent
+from indra.statements import Agent, Statement
 from petab.v1.models.sbml_model import SbmlModel
 from pysb import ANY
 from pysb.bng import NoInitialConditionsError, generate_equations
@@ -88,6 +88,7 @@ from . import reduction, regulation
 from .errors import MechanismError, ModelUpdateError
 from .protocols import Input, hold
 from .reconcile import SEED_INITIAL_VALUE
+from .statements import JOIN, Composed
 
 
 def to_antimony(
@@ -305,6 +306,9 @@ def to_antimony(
             sites[1],
         ))
     }
+    claims = {row[2]: row[0] for row in rows}
+    misnamed |= {e.prefix: hint for e in emissions if e.prefix in stuck and e.folded
+                 and (hint := _takes_folded(e, [claims[p] for p in e.joint]))}
     if stuck:
         # Named with the form each needs, which nothing forms: "never fire" alone does not say
         # what to add (a translocation row whose cargo must first be modified).
@@ -367,7 +371,8 @@ def to_antimony(
                         f"row {e.prefix!r}: its rate reads "
                         + (f"`{regulation._said(s, stated)}`" if role else f"`amount({written})`")
                         + ", which its binding folds away as a step of its reaction, so no rule "
-                        "makes it: read what the reaction takes, or bind the row making it apart"
+                        "makes it: read what the reaction takes, by the role of the row taking "
+                        "it, or bind the row making it apart"
                     )
                 if present_:
                     continue
@@ -885,6 +890,25 @@ def _refuse_chains(model: pysb.Model, emissions: list[M.Emission]) -> None:
         "one site still free to bind on another. Require each partner to be free of its other "
         "partners where it binds: `A{~B} binds A{~B}`, `A{~A} binds B{~B}`, `B{~A} binds B{~A}`."
     )
+
+
+def _takes_folded(emission: M.Emission, over: list[Statement]) -> str | None:
+    """For a joint binding whose rule never fires: the form its scheme takes that a row before the
+    last makes, folded away, and the role taking the molecule before it."""
+    from .schemes import _agents
+
+    roles = _agents(tuple(over)).items()
+    for x in Composed.from_json(emission.reaction).takes:
+        for prefix, row in zip(emission.folded, over):
+            made = {k for k, v in M._states(x).items() if (x.name, k, v) in M._forming(row)}
+            for a in M.named_agents(row) if made else ():
+                if a.name == x.name and not made & M._states(a).keys() and (
+                        role := M._role_of(roles, a)):
+                    return (
+                        f"Binding {JOIN.join(emission.joint)!r} takes `{M._agent_said(x)}`, which "
+                        f"its row {prefix!r} makes, folded away: in its scheme write {x.name} by "
+                        f"that row's role, `{role}`, in the state that row takes it in.")
+    return None
 
 
 def _folded_away(model: pysb.Model, emission: M.Emission, observable: pysb.Observable,

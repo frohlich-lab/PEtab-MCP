@@ -44,37 +44,38 @@ Principles to hold onto when extending this package.
   is a row of its own, joined: one binding over rows that link up (`bindings={"s+r1": ...}`) folds
   them into one reaction, the agent's to write: a `scheme` of one `>>` rule (`enz_0() +
   sub_1(mod_1='off') >> enz_0() + sub_1(mod_1='on') @ k/(K + amount(enz_0))`), each role by its
-  row's position. The server writes and completes none of it. It checks that the reaction is its
-  rows' reactions added up, each run forwards, the last row's among them: BioNetGen expands the
-  rows and the scheme's rule into one network, and a linear program on the rows' columns of its
-  stoichiometric matrix answers for each reaction that rule runs (`influence.Reactions.add_up`; on a
-  molecule in another state or bond than it adds up for, one a row beside the sum turns, it need
-  not). The rows of a least such sum are the reaction's steps, folded into it; of several least
-  sums, all. So `A becomes B` and `B becomes C` are `A -> C`; two phosphorylations of one molecule,
-  the second row's `S{pS1}`, one step; ALDO's `F16BP -> DHAP + G3P` and TPI's `DHAP -> G3P` before
-  GAPDH's `G3P + NAD -> BPG + NADH` are `F16BP + 2 NAD -> 2 BPG + 2 NADH`; what goes round (E of `E
-  + S -> ES`, `ES -> E + P`) is left out and may drive it. A scheme that is no such sum is refused
-  with the nearest one there is, and so is one that is two run side by side (`X + S -> Y + P` of `X
-  -> Y`, `S -> P`), one writing a state or bond of a molecule on one side only, one that takes what
-  a row the last needs makes, or a row beside makes of what the reaction gives none of, that row no
-  step of it (`B -> C` after `A -> B by J`, which would build with J an activator and A never used
-  up), and one beside a row making some of what it makes another way (`S -> P by J` beside `S -> P +
-  Q by K`; `D -> C` beside `A -> C`, `C -> B`, a whole route of its own; not HK1's `GLC + ATP -> G6P
-  + ADP` beside HK2's `GLC -> G6P`, nor LYN's `ATP -> ADP` on FCER1G before SYK's on LAT). A row
-  beside is judged on the forms that are there or the rows make, its molecules as the scheme writes
-  them, a site it leaves out counting for nothing (K1's S1 beside `S -> S{pS2}`). A row that binds
-  may always drive the reaction instead of being its step, its partner an input (`EGFR ->
-  EGFR{pY1068}`, EGF read, as well as `EGF + EGFR -> EGFR{!EGF, pY1068}`). Several rules, or a `|`,
-  are rows bound apart. BioNetGen multiplies the rate by what the rule takes, an
-  enzyme written on both its sides among them, and by nothing else. A step turns with the reaction,
-  so drives it up. Every other row drives it, an input: a row that changes an activity (an
-  activation, an inhibition, a GEF, a GAP), its state left off, of the reaction's enzyme, or of what
-  the reaction takes where its row writes it (`C{activity:on} -> B`; `F inhibits C` changes nothing
-  for `C -> B`), activated as its activators write it: `X activates K{pS5}` leaves `K{pS5}`; a way
-  back, a row that with others of the binding leaves all it changes as it was, what it makes leading
-  round to what it takes, that the last row turns without and that no others close the loop without,
-  leaving no more behind (a phosphatase beside its kinase, in
-  one row or two; `C -> A` beside `A -> B`, `B -> C` before `C -> P`; PTEN beside PI3K, whatever
+  row's position, its molecule just as that row writes it (the A of `X activates A` before
+  `A{activity:on} -> B` goes in as `obj`, not `obj_from`). The server writes and completes none of
+  it. It checks that the reaction is its rows' reactions added up, each run forwards, the last
+  row's among them: BioNetGen expands the rows and the scheme's rule into one network, and a linear
+  program on the rows' columns of its stoichiometric matrix answers for each reaction that rule runs
+  (`influence.Reactions.add_up`; on a molecule in another state or bond than it adds up for, one a
+  row beside the sum turns, it need not). The rows of a least such sum are the reaction's steps,
+  folded into it; of several least sums, all. So `A becomes B` and `B becomes C` are `A -> C`; two
+  phosphorylations of one molecule, the second row's `S{pS1}`, one step; ALDO's `F16BP -> DHAP +
+  G3P` and TPI's `DHAP -> G3P` before GAPDH's `G3P + NAD -> BPG + NADH` are `F16BP + 2 NAD -> 2 BPG
+  + 2 NADH`; what goes round (E of `E + S -> ES`, `ES -> E + P`) is left out and may drive it. A
+  scheme that is no such sum is refused with the nearest one there is, and so is one that is two run
+  side by side (`X + S -> Y + P` of `X -> Y`, `S -> P`), one writing a state or bond of a molecule
+  on one side only, one that takes what a row the last needs makes, or a row beside makes of what
+  the reaction gives none of, that row no step of it (`B -> C` after `A -> B by J`, which would
+  build with J an activator and A never used up), and one beside a row making some of what it makes
+  another way (`S -> P by J` beside `S -> P + Q by K`; `D -> C` beside `A -> C`, `C -> B`, a whole
+  route of its own; not HK1's `GLC + ATP -> G6P + ADP` beside HK2's `GLC -> G6P`, nor LYN's `ATP ->
+  ADP` on FCER1G before SYK's on LAT). A row beside is judged on the forms that are there or the
+  rows make, its molecules as the scheme writes them, a site it leaves out counting for nothing
+  (K1's S1 beside `S -> S{pS2}`). A row that binds may always drive the reaction instead of being
+  its step, its partner an input (`EGFR -> EGFR{pY1068}`, EGF read, as well as `EGF + EGFR ->
+  EGFR{!EGF, pY1068}`). Several rules, or a `|`, are rows bound apart. BioNetGen multiplies the rate
+  by what the rule takes, an enzyme written on both its sides among them, and by nothing else. A
+  step turns with the reaction, so drives it up. Every other row drives it, an input: a row that
+  changes an activity (an activation, an inhibition, a GEF, a GAP), its state left off, of the
+  reaction's enzyme, or of what the reaction takes where its row writes it (`C{activity:on} -> B`;
+  `F inhibits C` changes nothing for `C -> B`), activated as its activators write it: `X activates
+  K{pS5}` leaves `K{pS5}`; a way back, a row that with others of the binding leaves all it changes
+  as it was, what it makes leading round to what it takes, that the last row turns without and that
+  no others close the loop without, leaving no more behind (a phosphatase beside its kinase, in one
+  row or two; `C -> A` beside `A -> B`, `B -> C` before `C -> P`; PTEN beside PI3K, whatever
   cofactors each spends; of rows the last needs none of, never the one joining molecules, which the
   rest take apart, so `S + X -> SX`, `SX -> S + X` beside `S -> P by K` read X), with no subject
   driven by what goes round it, as by a catalyst (F of `F + S{pS1} -> FS`, `FS -> F + S{-pS1}`), or
@@ -87,8 +88,10 @@ Principles to hold onto when extending this package.
   `OAA + NADH -> MAL + NAD`).
   What control rows of the binding turn off, no row turning it on nor a step
   making it off, starts on (C of `F inhibits C` before `C{activity:on} -> B`). A form a chain folds
-  away is formed nowhere, so nothing else in the model may make or need it, nor a seed bind the
-  members of a folded binding, from any side or in part; a control row folds no form away. No
+  away is formed nowhere, so nothing else in the model may make it or act on it by a state the
+  folded rows turn (SOS may make the `RAS{gtpbound:on}` a folded `RAS{gtpbound:on} binds RAF`
+  takes), nor a seed bind the members of a folded binding, from any side or in part; a control row
+  folds no form away. No
   enzyme stays in the rule, and read nowhere its amount is no longer followed, so no other rule may
   make, take away or read it as a species (another binding's folded rows are its own), nor a seed
   start it at what the conditions set or in no form its rows take, nor anything change the states

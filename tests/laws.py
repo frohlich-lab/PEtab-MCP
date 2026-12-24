@@ -36,10 +36,10 @@ def with_scheme(definition: dict, stmts) -> dict:
     return out | {"scheme": scheme_for(stmts, definition["rate"], definition.get("reaction", 0))}
 
 
-def said(reaction: dict) -> str | None:
-    """A built chain's composed ``reaction`` (:attr:`mechanisms.Emission.reaction`) as rows write
-    one, each molecule in the states it is in but its start; ``None`` where none is composed."""
-    if not reaction:
+def said(end) -> str | None:
+    """The reaction of a built chain, ``end`` its last row's emission, as rows write one, each
+    molecule in the states it is in but its start; ``None`` where no other row is a step of it."""
+    if not end.steps:
         return None
 
     def plainly(agent):
@@ -49,6 +49,6 @@ def said(reaction: dict) -> str | None:
         a.bound_conditions = [b for b in a.bound_conditions if b.is_bound]
         return M._agent_said(a)
 
-    composed = Composed.from_json(reaction)
+    composed = Composed.from_json(end.reaction)
     return " -> ".join(" + ".join(map(plainly, side)) or "nothing" for side in (
         composed.takes, [x for x, e in composed.makes if e > 0]))
