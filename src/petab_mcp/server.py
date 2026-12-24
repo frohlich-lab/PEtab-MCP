@@ -119,9 +119,8 @@ _SKILLS_INSTRUCTION = (
 #: Appended where the `statements` route is offered, with the skill only it registers.
 _STATEMENTS_SKILL_INSTRUCTION = (
     " Before your first `statements` call, read `get_skill('statements-grammar')`: a row and its "
-    "binding, a condition input, a chain of rows in one rate law, `scheme` and `rate`, "
-    "and `seeds` beside "
-    "`set_amount`, by example."
+    "binding, a condition input, a chain of rows in one rate law, a `scheme`, and `seeds` "
+    "beside `set_amount`, by example."
 )
 
 
@@ -275,28 +274,18 @@ class SeedRow(BaseModel):
 
 
 class MechanismDef(BaseModel):
-    """A mechanism you write when none in the library fits: for one row, its own reactions
-    (`scheme`); for the rows a joint binding joins, the rate of the one reaction they fold into
-    (`rate`)."""
+    """A mechanism you write when none in the library fits: its own reactions as a `scheme`, for one
+    row or for the rows a joint binding joins."""
 
     model_config = ConfigDict(extra="forbid")
 
     statement_type: str = Field(
         description="the statement type it expresses, e.g. 'Conversion'; or the types of the rows "
         "one binding joins (`bindings={'r1+r2': ...}`), in its order, joined by '+' "
-        "('Phosphorylation+Phosphorylation'): it reads a role they fill alike bare (`enz`), any "
-        "by its statement's position (`enz_0`), and each statement's own modification as "
-        "`mod_0`, `mod_1`. Such a `rate` re-rates the reaction of the row joined last, which the "
-        "others drive, its `based_on` an entry of that row's type."
+        "('Phosphorylation+Phosphorylation')."
     )
     policy: str = Field(description="its name, new; a row's binding then names it as its policy.")
-    based_on: str = Field(
-        default="indra_default",
-        description="for a joint `rate`, the existing mechanism, of the last row's type, whose "
-        "reaction (what is consumed, what is made) it re-rates.",
-    )
-    scheme: str | None = Field(
-        default=None,
+    scheme: str = Field(
         description="the mechanism's own reactions: one PySB rule per line, `reactants >> "
         "products @ rate` (`|` and two rates for both ways), molecules named by the statement "
         "type's ROLES (`enz`, `sub`, `subj`, `obj`, `members_0`...) and their sites `mod` (the "
@@ -309,34 +298,20 @@ class MechanismDef(BaseModel):
         "by the amount of everything left of `>>`, an enzyme written there too: `enz() + "
         "sub(mod='off') >> enz() + sub(mod='on') @ kcat/(Km + amount(sub))` is Michaelis-Menten. "
         "A molecule is a role, or by its name a partner the statement writes a role bound or not "
-        "bound to (`C` of `E{~C}`). A scheme writes one row; a joint binding (`statement_type` "
-        "`Inhibition+Phosphorylation`) takes a `rate`. A mechanism reads no agent its statements "
-        "do not name.",
-    )
-    rate: str | None = Field(
-        default=None,
-        description="for a joint binding, never for one row: the rate COEFFICIENT, over the "
-        "statement types' role names (each the amount of that agent: `enz`, `sub`, `subj`, "
-        "`source`, ...; `subj_0` by statement position), your `parameters`, `time`, exp/log/sqrt "
-        "and `piecewise`, as a scheme's rate takes it. BioNetGen multiplies it by the amount of "
-        "what the reaction takes, so a rate that stays non-negative cannot drive an amount "
-        "negative, and by nothing else: an enzyme is in it only where you write it "
-        "(`kcat*enz/(Km + sub)/(1 + subj/Ki)`). Each input it "
-        "implies is recorded as the kind the row's net rate shows for every value of its names "
-        "(sympy, within the parameters' bounds): inhibited where it never rises, activated where "
-        "it never falls, else modulated; one it does not change with is refused, and one moving "
-        "the way no path of the rows does too."
-    )
-    reaction: str | None = Field(
-        default=None,
-        description="for a joint `rate`, the reaction it re-rates, as a row writes one ('EGFR -> "
-        "EGFR{pY1068}'): one its rows admit, by default the one they compose into, every row "
-        "on its way a step; else with a binding feeding it driving it instead, its partner then "
-        "read. A reaction the rows do not admit is refused, naming those they do.",
+        "bound to (`C` of `E{~C}`); a mechanism reads no agent its statements do not name. Over "
+        "the rows a joint binding joins it is one `>>` rule, the one reaction they are, a role by "
+        "its row's position (`enz_0`, `sub_1`; bare where the rows fill it alike), a list role's "
+        "item first (`obj_from_0_1`), each row's modification `mod_0`, `mod_1`: `RAF "
+        "phosphorylates MEK at S218` and `MEK{pS218} phosphorylates ERK at T185` are "
+        "`sub_1(mod_1='off') >> sub_1(mod_1='on') @ k*amount(enz_0)`. A reaction the rows are not "
+        "is refused, naming those they are. Each amount is read by its role alone. Each input the "
+        "rate reads is recorded as the kind it shows for every value of its names (sympy, within "
+        "the parameters' bounds): inhibited where the rate never rises with it, activated where it "
+        "never falls, else modulated; one moving the way no path of the rows does is refused.",
     )
     parameters: list[str] = Field(
         default_factory=list,
-        description="every constant the `scheme` or `rate` names; each becomes "
+        description="every constant the `scheme` names; each becomes "
         "`<prefix>_<name>`, estimated unless the row's binding shares or fixes it (`kf=k_on`). A "
         "parameter the problem ships or a condition input is none of them: it enters through a "
         "row's binding.",
@@ -1512,17 +1487,16 @@ def _make_changes_statements_doc(bound: bool = True, held: dict[str, Any] | None
         "with other rows (`kf=k_on` on each), or with a parameter the problem ships, or fix it to "
         "a number (`kf=0.5`). One binding keyed by prefixes joined by `+` "
         "(`bindings={'r1+r2': 'cascade'}`) folds rows that link up into one rate law of the row "
-        "joined last: `r1: RAF phosphorylates MEK` and `r2: MEK{p} phosphorylates ERK` (a `rate`, "
-        "its `statement_type` `Phosphorylation+Phosphorylation`): ERK a reactant, MEK folded "
+        "joined last: `r1: RAF phosphorylates MEK` and `r2: MEK{p} phosphorylates ERK` (its "
+        "`statement_type` `Phosphorylation+Phosphorylation`): ERK a reactant, MEK folded "
         "away (read in the rate or not), RAF read in the rate, as is an input of each row that is "
         "no step of the reaction, or the binding is refused. An activation or "
         "inhibition is read as an input (`x: C inhibits E` joined to `r1: E phosphorylates S`: C "
-        "slows it); any other row feeding what the last takes composes into its reaction (`A -> "
-        "B` and `B -> C` into `A -> C`), and nothing else may need the form it folds away. Each "
+        "slows it). The scheme writes the one reaction the other rows add up to with the last (`A "
+        "-> C` for `A -> B` and `B -> C`), and nothing else may need a form it folds away. Each "
         "input is recorded as the kind the rate shows within its parameters' bounds, again "
         "whenever a row or a bound changes, and one moving the way no path of the rows does is "
-        "refused; "
-        "such a binding takes a `rate`, never a `scheme`, which writes one row. "
+        "refused. "
         + (
             "The species the observables read are bound by the problem's entity map: name agents "
             "as it does. " + _HELD_INPUTS + " "
@@ -1579,7 +1553,7 @@ def _mechanisms_text(session, statement_types: list[str] | None) -> str:
 
     library = dict(mechanisms.REGISTRY)
     for key, definition in session.mechanisms.items():
-        library[key] = mechanisms.written(definition, library)
+        library[key] = mechanisms.written(definition)
     known = sorted({t for t, _ in library} - schemes.ABSTRACT)
     if unknown := sorted(set(statement_types or ()) - set(known)):
         return f"no mechanism for {', '.join(unknown)}; the statement types are {known}"
@@ -1597,9 +1571,7 @@ def _mechanisms_text(session, statement_types: list[str] | None) -> str:
                 # A written one reading what only its own statement names (`amount(PTEN)` of a
                 # partner), absent from the placeholder, or a joint one: as written, with what it
                 # declares.
-                text = definition.get("scheme") or (
-                    f"rate {definition['rate']}" if definition.get("rate") else f"({exc})"
-                )
+                text = definition["scheme"]
                 names = sorted(definition.get("parameters") or ())
         written = " (written this run)" if definition is not None else ""
         if statement_types:
@@ -1666,15 +1638,8 @@ def _statements_text(session, version: int | None) -> str:
     for d in written.values():
         library[(d["statement_type"], d["policy"])] = None
         declared = f", parameters {', '.join(d['parameters'])}" if d.get("parameters") else ""
-        if d.get("scheme"):
-            lines.append(f"mechanism {d['policy']}: {d['statement_type']}, scheme{declared}")
-            lines += [f"  {line.strip()}" for line in d["scheme"].strip().splitlines() if line.strip()]
-            continue
-        lines.append(
-            f"mechanism {d['policy']}: {d['statement_type']} like "
-            f"{d.get('based_on', mechanisms.INDRA_DEFAULT)}, rate {d['rate']}{declared}"
-            + (f", reaction {d['reaction']}" if d.get("reaction") else "")
-        )
+        lines.append(f"mechanism {d['policy']}: {d['statement_type']}, scheme{declared}")
+        lines += [f"  {line.strip()}" for line in d["scheme"].strip().splitlines() if line.strip()]
     for row in {row["prefix"]: row for row in record["rows"]}.values():
         bare = {"prefix": row["prefix"], "statement": row["statement"]}
         lines.append(notation.render(bare) or json.dumps(bare))

@@ -3,8 +3,8 @@ name: statements-grammar
 route: statements
 description: >-
   Read before your first `statements` call: rows and bindings, verbs and tags, condition
-  inputs, joint bindings and regulators, the mechanism library, `scheme` and `rate`, bonds and
-  sites, edits.
+  inputs, joint bindings and regulators, the mechanism library, a `scheme` of your own, bonds
+  and sites, edits.
 ---
 
 # Writing rows and bindings
@@ -69,10 +69,12 @@ One binding over rows that link up folds them into one rate law of the row joine
 activation or inhibition is an input, read by its role; a rate moving with it as no path of the
 rows does is refused, as is a row, no step, that nothing read drives. Write the form a row
 takes or acts in: RAF turning MEK to `MEK{pS218}` drives `MEK{pS218} phosphorylates ERK` (`enz_0`
-RAF), not bare `MEK`; `F activates C` drives `C{activity:on} -> B`, not `C -> B`. Rows feeding
-it are its steps: `A -> B` and `B -> C` fold to `A -> C`; nothing else may need a folded form.
-A role both fill alike is bare (`enz`), else by position (`subj_0`). A joint binding takes a
-`rate`; a `scheme` writes one row.
+RAF), not bare `MEK`; `F activates C` drives `C{activity:on} -> B`, not `C -> B`. Its scheme is
+one `>>` rule, the reaction its rows add up to, the last among them (`A -> C` for `A -> B` and `B
+-> C`), else refused, naming the nearest; nothing else may need a form it folds away. A role both
+fill alike is bare (`enz`), else by its row's position (`subj_0`, `mod_1`; item first in a list
+role, `obj_from_0_1`). RAF, MEK, ERK above:
+`sub_1(mod_1='off') >> sub_1(mod_1='on') @ k*amount(enz_0)`.
 
 ## The mechanism library
 
@@ -82,25 +84,19 @@ A role both fill alike is bare (`enz`), else by position (`subj_0`). A joint bin
   `mm K=K1`.
 - A definition you change takes a new name, and none takes a built-in's (`basal`).
 
-## `scheme` for one row, `rate` for a joint binding
-
-| | `scheme` | `rate` |
-|---|---|---|
-| writes | one row | the rows of a joint binding |
-| reaction | the rules you write | the one the rows fold into |
-| an amount | `amount(sub)`, `amount(subj)` | bare: `sub`, `enz`, `subj_0` |
+## A mechanism you write is a `scheme`
 
 A Michaelis-Menten step for one row, and one inhibited for the two rows above:
 
     {"statement_type": "Phosphorylation", "policy": "mm", "parameters": ["kcat", "Km"],
      "scheme": "enz() + sub(mod='off') >> enz() + sub(mod='on') @ kcat/(Km + amount(sub))"}
-    {"statement_type": "Inhibition+Phosphorylation", "policy": "mm_i", "based_on": "indra_default",
-     "parameters": ["kcat", "Km", "Ki"], "rate": "kcat*enz/(Km + sub)/(1 + subj/Ki)"}
+    {"statement_type": "Inhibition+Phosphorylation", "policy": "mm_i",
+     "parameters": ["kcat", "Km", "Ki"], "scheme": "enz() + sub(mod_1='off') >> enz() +
+     sub(mod_1='on') @ kcat/(Km + amount(sub))/(1 + amount(subj)/Ki)"}
 
-BioNetGen MULTIPLIES each by what its reaction takes, no more. The scheme takes `enz()`, so
-`kcat*amount(enz)` counts it twice. A `rate`'s reaction takes no enzyme, so write it: the second
-gives `kcat·E·S/((Km + S)(1 + C/Ki))`. Its `based_on` names an entry of the last row's type
-building one irreversible reaction (not `indra_two_step`). Both take exp/log/sqrt and
+BioNetGen MULTIPLIES the rate by all left of `>>`, no more: with `enz()` there, `kcat*amount(enz)`
+counts it twice; without it, write it. What is bound to a molecule used up goes with it, unless
+the rule ends in `delete_molecules`, which frees it. Rates take exp/log/sqrt and
 `piecewise(k_0, time < t_1, k_1)`.
 
 In a scheme a bond number joins exactly two sites, `A(b=1) % B(a=1)`; a site it adds is written in

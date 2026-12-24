@@ -69,7 +69,7 @@ def _entries() -> list[dict]:
 def _library(definitions) -> dict:
     library = dict(M.REGISTRY)
     for definition in definitions:
-        library[(definition["statement_type"], definition["policy"])] = M.written(definition, library)
+        library[(definition["statement_type"], definition["policy"])] = M.written(definition)
     return library
 
 

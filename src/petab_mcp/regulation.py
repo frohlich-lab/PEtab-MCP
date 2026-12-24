@@ -514,12 +514,13 @@ def _reaction_of(stmt, emission, stmts: dict):
     (:attr:`mechanisms.Emission.reaction`), else its statement as the chain builds it, without
     the states its folded rows but ways back make (:func:`mechanisms._as_read`; ``stmts`` by
     prefix)."""
-    from .mechanisms import _as_read, _roles
+    from .influence import ways_back
+    from .mechanisms import _as_read
     from .statements import Composed
 
     if emission.reaction:
         return Composed.from_json(emission.reaction)
-    back = _roles(tuple(stmts[p] for p in emission.joint))[0] if emission.joint else {}
+    back = ways_back(tuple(stmts[p] for p in emission.joint)) if emission.joint else {}
     return _as_read(stmt, [stmts[p] for p in emission.folded
                            if emission.joint.index(p) not in back])
 

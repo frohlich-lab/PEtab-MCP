@@ -13,12 +13,11 @@
    {
     "statement_type": "Inhibition+PopulationTransition",
     "policy": "p",
-    "rate": "k*(subj_0-K)**2",
+    "scheme": "obj() >> target() @ k*(amount(subj_0)-K)**2",
     "parameters": [
      "K",
      "k"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ]
  },
@@ -36,12 +35,11 @@
    {
     "statement_type": "Inhibition+PopulationTransition",
     "policy": "p",
-    "rate": "k*(K-subj_0)**3",
+    "scheme": "obj() >> target() @ k*(K-amount(subj_0))**3",
     "parameters": [
      "K",
      "k"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ]
  },
@@ -59,12 +57,11 @@
    {
     "statement_type": "Inhibition+PopulationTransition",
     "policy": "p",
-    "rate": "k*log(K*subj_0)",
+    "scheme": "obj() >> target() @ k*log(K*amount(subj_0))",
     "parameters": [
      "K",
      "k"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ]
  },
@@ -82,12 +79,11 @@
    {
     "statement_type": "Inhibition+PopulationTransition",
     "policy": "p",
-    "rate": "k*sqrt(K-subj_0)",
+    "scheme": "obj() >> target() @ k*sqrt(K-amount(subj_0))",
     "parameters": [
      "K",
      "k"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ]
  },
@@ -105,12 +101,11 @@
    {
     "statement_type": "Activation+PopulationTransition",
     "policy": "p",
-    "rate": "piecewise(0, time < t1, k*subj_0)",
+    "scheme": "obj() >> target() @ piecewise(0, time < t1, k*amount(subj_0))",
     "parameters": [
      "k",
      "t1"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ]
  },
@@ -128,12 +123,11 @@
    {
     "statement_type": "Activation+PopulationTransition",
     "policy": "p",
-    "rate": "piecewise(0, subj_0 < T, k)",
+    "scheme": "obj() >> target() @ piecewise(0, amount(subj_0) < T, k)",
     "parameters": [
      "T",
      "k"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ]
  },
@@ -152,11 +146,10 @@
    {
     "statement_type": "Inhibition+Activation+PopulationTransition",
     "policy": "p",
-    "rate": "k*subj_1**subj_0",
+    "scheme": "obj() >> target() @ k*amount(subj_1)**amount(subj_0)",
     "parameters": [
      "k"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ]
  },
@@ -174,12 +167,11 @@
    {
     "statement_type": "Activation+PopulationTransition",
     "policy": "p",
-    "rate": "k*(1e20+subj_0 - 1e20)",
+    "scheme": "obj() >> target() @ k*(1e20+amount(subj_0) - 1e20)",
     "parameters": [
      "e20",
      "k"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ]
  },
@@ -197,12 +189,11 @@
    {
     "statement_type": "Activation+PopulationTransition",
     "policy": "p",
-    "rate": "k/(1/subj_0 + 1/K)",
+    "scheme": "obj() >> target() @ k/(1/amount(subj_0) + 1/K)",
     "parameters": [
      "K",
      "k"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ]
  },
@@ -220,12 +211,11 @@
    {
     "statement_type": "Activation+PopulationTransition",
     "policy": "p",
-    "rate": "k*(1 - 1/(1 + time/tau))*subj_0",
+    "scheme": "obj() >> target() @ k*(1 - 1/(1 + time/tau))*amount(subj_0)",
     "parameters": [
      "k",
      "tau"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ]
  },
@@ -243,11 +233,10 @@
    {
     "statement_type": "Inhibition+PopulationTransition",
     "policy": "zero",
-    "rate": "k*subj_0/subj_0",
+    "scheme": "obj() >> target() @ k*amount(subj_0)/amount(subj_0)",
     "parameters": [
      "k"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ]
  },
@@ -268,21 +257,19 @@
    {
     "statement_type": "Inhibition+PopulationTransition",
     "policy": "inh",
-    "rate": "k*Ki/(Ki + subj_0)",
+    "scheme": "obj() >> target() @ k*Ki/(Ki + amount(subj_0))",
     "parameters": [
      "k",
      "Ki"
-    ],
-    "based_on": "mass_action"
+    ]
    },
    {
     "statement_type": "Activation+PopulationTransition",
     "policy": "act",
-    "rate": "k*subj_0",
+    "scheme": "obj() >> target() @ k*amount(subj_0)",
     "parameters": [
      "k"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ]
  },
@@ -300,12 +287,11 @@
    {
     "statement_type": "Activation+PopulationTransition",
     "policy": "lin",
-    "rate": "k*(1 + a*subj_0)",
+    "scheme": "obj() >> target() @ k*(1 + a*amount(subj_0))",
     "parameters": [
      "k",
      "a"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ]
  },
@@ -335,12 +321,11 @@
    {
     "statement_type": "Inhibition+Inhibition+Phosphorylation",
     "policy": "w1",
-    "rate": "kf/(1 + inhibited_by/K)",
+    "scheme": "obj(mod_2='off') >> obj(mod_2='on') @ kf/(1 + inhibited_by/K)",
     "parameters": [
      "kf",
      "K"
-    ],
-    "based_on": "indra_default"
+    ]
    }
   ]
  },
@@ -405,7 +390,7 @@
    {
     "statement_type": "Activation+Conversion",
     "policy": "w",
-    "rate": "k/(1 + subj_0/K)",
+    "scheme": "obj() >> obj_to_0_1() @ k/(1 + amount(subj_0)/K)",
     "parameters": [
      "k",
      "K"
@@ -429,7 +414,7 @@
    {
     "statement_type": "Inhibition+DecreaseAmount",
     "policy": "w",
-    "rate": "k/(1 + subj_0/K)",
+    "scheme": "obj() >> None @ k/(1 + amount(subj_0)/K) delete_molecules",
     "parameters": [
      "k",
      "K"
@@ -455,7 +440,7 @@
    {
     "statement_type": "Inhibition+Dephosphorylation",
     "policy": "w",
-    "rate": "k/(1 + subj_0/K)",
+    "scheme": "obj(mod_1='on') >> obj(mod_1='off') @ k/(1 + amount(subj_0)/K)",
     "parameters": [
      "k",
      "K"
@@ -477,12 +462,11 @@
    {
     "statement_type": "Activation+PopulationTransition",
     "policy": "written",
-    "rate": "k*subj_0*time/(tau + time)",
+    "scheme": "obj() >> target() @ k*amount(subj_0)*time/(tau + time)",
     "parameters": [
      "k",
      "tau"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ],
   "times": [
@@ -504,12 +488,11 @@
    {
     "statement_type": "Activation+PopulationTransition",
     "policy": "written",
-    "rate": "k*subj_0*time/(tau + time)",
+    "scheme": "obj() >> target() @ k*amount(subj_0)*time/(tau + time)",
     "parameters": [
      "k",
      "tau"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ],
   "times": [
@@ -531,11 +514,10 @@
    {
     "statement_type": "Activation+Phosphorylation",
     "policy": "w",
-    "rate": "k*subj_0",
+    "scheme": "obj(mod_1='off') >> obj(mod_1='on') @ k*amount(subj_0)",
     "parameters": [
      "k"
-    ],
-    "based_on": "indra_default"
+    ]
    }
   ]
  },
@@ -553,11 +535,10 @@
    {
     "statement_type": "Activation+Autophosphorylation",
     "policy": "w",
-    "rate": "k*subj_0",
+    "scheme": "obj(Y1068='u') >> obj(Y1068='p') @ k*amount(subj_0)",
     "parameters": [
      "k"
-    ],
-    "based_on": "indra_default"
+    ]
    }
   ]
  },
@@ -575,11 +556,10 @@
    {
     "statement_type": "Inhibition+Activation",
     "policy": "w",
-    "rate": "subj_1*(k*subj_0)",
+    "scheme": "obj_1(gtpbound='inactive') >> obj_1(gtpbound='active') @ amount(subj_1)*(k*amount(subj_0))",
     "parameters": [
      "k"
-    ],
-    "based_on": "indra_default"
+    ]
    }
   ]
  },
@@ -597,11 +577,10 @@
    {
     "statement_type": "Inhibition+Translocation",
     "policy": "w",
-    "rate": "k*subj_0",
+    "scheme": "obj(loc='cytoplasm') >> obj(loc='nucleus') @ k*amount(subj_0)",
     "parameters": [
      "k"
-    ],
-    "based_on": "indra_default"
+    ]
    }
   ]
  },
@@ -619,12 +598,11 @@
    {
     "statement_type": "Activation+PopulationTransition",
     "policy": "written",
-    "rate": "k*(1 + a*subj_0)",
+    "scheme": "obj() >> target() @ k*(1 + a*amount(subj_0))",
     "parameters": [
      "k",
      "a"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ],
   "problem": {
@@ -670,12 +648,11 @@
    {
     "statement_type": "Activation+PopulationTransition",
     "policy": "written",
-    "rate": "k*exp(a*subj_0)",
+    "scheme": "obj() >> target() @ k*exp(a*amount(subj_0))",
     "parameters": [
      "k",
      "a"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ],
   "problem": {
@@ -716,12 +693,11 @@
    {
     "statement_type": "Activation+PopulationTransition",
     "policy": "written",
-    "rate": "k*exp(a*subj_0)",
+    "scheme": "obj() >> target() @ k*exp(a*amount(subj_0))",
     "parameters": [
      "k",
      "a"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ],
   "problem": {
@@ -767,8 +743,7 @@
    {
     "statement_type": "Activation+Phosphorylation",
     "policy": "written",
-    "based_on": "indra_default",
-    "rate": "k*(1 - 2*exp(-subj_0/K))",
+    "scheme": "obj(mod_1='off') >> obj(mod_1='on') @ k*(1 - 2*exp(-amount(subj_0)/K))",
     "parameters": [
      "k",
      "K"
@@ -790,12 +765,11 @@
    {
     "statement_type": "Activation+PopulationTransition",
     "policy": "written",
-    "rate": "k*(1 - exp(a*subj_0))",
+    "scheme": "obj() >> target() @ k*(1 - exp(a*amount(subj_0)))",
     "parameters": [
      "k",
      "a"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ],
   "problem": {
@@ -833,12 +807,11 @@
    {
     "statement_type": "Activation+PopulationTransition",
     "policy": "written",
-    "rate": "k*(1 + g*subj_0)",
+    "scheme": "obj() >> target() @ k*(1 + g*amount(subj_0))",
     "parameters": [
      "k",
      "g"
-    ],
-    "based_on": "mass_action"
+    ]
    }
   ],
   "problem": {

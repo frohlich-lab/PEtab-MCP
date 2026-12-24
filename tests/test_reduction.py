@@ -314,10 +314,10 @@ def test_a_written_rate_keeps_its_regulator_and_its_catalyst():
         {
             "statement_type": "Inhibition+Phosphorylation",
             "policy": "inhibited",
-            "rate": "kc * enz / (1 + subj / Ki)",
+            "scheme": "enz() + sub(mod_1='off') >> enz() + sub(mod_1='on') @ "
+                      "kc / (1 + amount(subj) / Ki)",
             "parameters": ["kc", "Ki"],
         },
-        library,
     )
     rows = [
         (Inhibition(Agent("I"), Agent("S")), "inhibited", "i", None, "i+s2"),

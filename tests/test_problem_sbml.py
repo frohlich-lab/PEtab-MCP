@@ -175,7 +175,6 @@ def test_a_rate_may_read_time():
             "scheme": "source() >> target() @ k*exp(-time)",
             "parameters": ["k"],
         },
-        library,
     )
     antimony, _ = PS.to_antimony([(_TRANSITION, "waning", "r1")], {}, library)
     assert "r1_rate0_0 := r1_k/exp(time);" in antimony
@@ -196,17 +195,14 @@ def test_a_rate_may_switch_with_piecewise():
             "scheme": "source() >> target() @ piecewise(k_0, time < t_1, k_1)",
             "parameters": ["k_0", "k_1", "t_1"],
         },
-        library,
     )
     library[("Activation+PopulationTransition", "while_dosed")] = M.written(
         {
             "statement_type": "Activation+PopulationTransition",
             "policy": "while_dosed",
-            "based_on": "mass_action",
-            "rate": "k*piecewise(1, subj > 0, 0)",
+            "scheme": "source() >> target() @ k*piecewise(1, amount(subj) > 0, 0)",
             "parameters": ["k"],
         },
-        library,
     )
     rows = [
         (_TRANSITION, "stepped", "r1"),
@@ -225,17 +221,16 @@ def test_a_rate_may_switch_with_piecewise():
 def test_a_piecewise_condition_must_compare():
     """A condition that is no comparison, or a comparison outside `piecewise`, is refused with how
     to write one, rather than read as sympy's truth value of a symbol."""
-    for rate in ("k*piecewise(1, subj, 0)", "k*(time < t_1)"):
-        with pytest.raises(M.MechanismError, match="compare only in a piecewise condition"):
+    for rate in ("k*piecewise(1, amount(subj), 0)", "k*(time < t_1)"):
+        with pytest.raises(M.MechanismError, match="condition one comparison|"
+                           "compare only in a piecewise|is not allowed"):
             M.written(
                 {
                     "statement_type": "Activation+PopulationTransition",
                     "policy": "bad",
-                    "based_on": "mass_action",
-                    "rate": rate,
+                    "scheme": f"source() >> target() @ {rate}",
                     "parameters": ["k", "t_1"] if "t_1" in rate else ["k"],
                 },
-                dict(M.REGISTRY),
             )
 
 
@@ -309,7 +304,6 @@ def _read_at(rate: str, *rows, seeds=None, reduce=True):
     library[("Phosphorylation", "s")] = M.written(
         {"statement_type": "Phosphorylation", "policy": "s", "parameters": ["kc"],
          "scheme": f"enz() + sub(mod='off') >> enz() + sub(mod='on') @ {rate}"},
-        library,
     )
     erk = Phosphorylation(Agent("MEK"), Agent("ERK"), "T", "202")
     return PS.to_antimony([(erk, "s", "p"), *rows], {}, library, seeds=seeds, reduce=reduce)
@@ -936,10 +930,10 @@ def test_an_inhibitor_joined_to_its_row_builds_the_modifier_odes():
         {
             "statement_type": "Inhibition+Phosphorylation",
             "policy": "divisive_inhibition",
-            "rate": "k*enz*Ki/(Ki + subj)",
+            "scheme": "enz() + sub(mod_1='off') >> enz() + sub(mod_1='on') @ "
+                      "k*Ki/(Ki + amount(subj))",
             "parameters": ["k", "Ki"],
         },
-        library,
     )
     raf = Agent("RAF", mods=[ModCondition("phosphorylation", "S", "338")])
     rows = [
@@ -971,8 +965,8 @@ def test_an_inhibitor_joined_to_its_row_builds_the_modifier_odes():
 @pytest.mark.parametrize(
     "rate",
     [
-        "k*Ki/(Ki + subj)",  # inhibited, so reversed from activated
-        "(k + Ki*subj)/(1 + subj)",  # signed neither way
+        "k*Ki/(Ki + amount(subj))",  # inhibited, so reversed from activated
+        "(k + Ki*amount(subj))/(1 + amount(subj))",  # signed neither way
     ],
 )
 def test_the_kind_a_rate_records_leaves_the_odes_as_they_are(rate):
@@ -982,9 +976,8 @@ def test_the_kind_a_rate_records_leaves_the_odes_as_they_are(rate):
     for cls in (Inhibition, Activation):
         stype = f"{cls.__name__}+PopulationTransition"
         library[(stype, "fold")] = M.written(
-            {"statement_type": stype, "policy": "fold", "based_on": "mass_action", "rate": rate,
-             "parameters": ["k", "Ki"]},
-            library,
+            {"statement_type": stype, "policy": "fold", "parameters": ["k", "Ki"],
+             "scheme": f"source() >> target() @ {rate}"},
         )
     active = PopulationTransition(
         Agent("naive", activity=ActivityCondition("activity", True)), Agent("effector"))
@@ -1009,7 +1002,6 @@ def test_a_written_rate_leaves_no_unread_rules():
             "scheme": "source() >> target() @ vmax / (K + amount(source))",
             "parameters": ["vmax", "K"],
         },
-        library,
     )
     antimony, _ = PS.to_antimony([(_TRANSITION, "sat", "r1")], {"naive": Agent("naive")}, library)
     assert "__obs" not in antimony

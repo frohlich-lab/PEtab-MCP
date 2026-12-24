@@ -17,7 +17,7 @@ type::
   there. No other molecule: a mechanism reads only its statements' agents
   (:func:`statements.named_agents`), and a row naming another is refused
   (:func:`mechanisms.refuse_unnamed`); what else drives a reaction is a row of its own, joined to
-  it under a joint rate (:func:`mechanisms.written`), as a scheme writes one row.
+  it in one binding, whose scheme is one ``>>`` rule over both (:func:`joint_scheme`).
 - A site is ``mod``, the statement's own modification (``'off'``, ``'on'``); ``act``, the role's
   activity (``'inactive'``, ``'active'``): the statement's ``obj_activity`` on its object, the
   activity the modification implies on an enzyme (``kinase`` for a phosphorylation); a role's
@@ -36,7 +36,7 @@ type::
   those molecules matches), ``time``, exp/log/sqrt and ``piecewise(value, condition, ...,
   otherwise)``; BioNetGen multiplies it by every reactant's amount, an enzyme's written on the left
   too. A name a rate does not declare is refused: a parameter the
-  problem ships or a condition input enters through a row's binding, as for a joint ``rate``.
+  problem ships or a condition input enters through a row's binding.
   ``delete_molecules`` after the rates removes only the molecules that vanish, not their complex.
 
 :func:`describe` writes any library entry this way, from a statement of placeholder agents named
@@ -49,11 +49,12 @@ from __future__ import annotations
 
 import ast
 import re
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, replace
 
 import pysb
 import sympy
-from indra.assemblers.pysb.assembler import _n, get_site_pattern, mod_acttype_map
+from indra.assemblers.pysb.assembler import _n, mod_acttype_map
 from indra.assemblers.pysb.sites import get_binding_site_name, get_mod_site_name, states
 from indra.statements import (
     Agent,
@@ -75,7 +76,7 @@ MOD, ACT = "mod", "act"
 _OFF_ON = ("off", "on")
 _ACTIVITY = ("inactive", "active")
 _FUNCTIONS = {"exp": sympy.exp, "log": sympy.log, "sqrt": sympy.sqrt}
-#: The operators a rate takes (``^`` is a power, as in a joint ``rate``).
+#: The operators a rate takes (``^`` is a power).
 _ARITHMETIC = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.BitXor)
 _SITE_VALUE_NAMES = {"None": None, "ANY": ANY, "WILD": WILD}
 
@@ -94,6 +95,7 @@ class Line:
     reversible: bool
     rates: tuple[str, ...]
     delete_molecules: bool
+    text: str  # its rule as written
 
 
 def parse(text: str) -> list[Line]:
@@ -132,7 +134,7 @@ def _line(raw: str) -> Line:
         )
     lhs, rhs = _side(tree.left), _side(tree.right)
     _refuse_open_bonds(lhs), _refuse_open_bonds(rhs)
-    return Line(lhs, rhs, reversible, tuple(rate_list), delete)
+    return Line(lhs, rhs, reversible, tuple(rate_list), delete, rule.strip())
 
 
 def _split_top(text: str, sep: str) -> list[str]:
@@ -275,14 +277,33 @@ def _which(over: tuple[Statement, ...], name: str) -> tuple[Statement, str]:
 
 
 def _mod_of(over: tuple[Statement, ...], site: str) -> Statement | None:
-    """The statement whose own modification ``site`` names (``mod``); ``None`` for any other
-    site."""
-    return over[0] if site == MOD else None
+    """The statement whose own modification ``site`` names: ``mod`` one statement's, ``mod_1`` the
+    joined statement's at that position; ``None`` for any other site."""
+    if len(over) == 1:
+        return over[0] if site == MOD else None
+    if site == MOD:
+        raise MechanismError(
+            f"`{MOD}` in a scheme over {len(over)} rows: name each row's own modification by its "
+            f"position, {', '.join(f'`{MOD}_{i}`' for i in range(len(over)))}")
+    if not (m := re.fullmatch(rf"{MOD}_(\d+)", site)):
+        return None
+    if int(m[1]) >= len(over):
+        raise MechanismError(f"`{site}`: the binding joins {len(over)} rows")
+    return over[int(m[1])]
 
 
 def _activity(over: tuple[Statement, ...], role: str) -> str | None:
-    """The site ``act`` names on ``role`` (:func:`_activity_site`)."""
-    return _activity_site(*_which(over, role))
+    """The site ``act`` names on ``role`` (:func:`_activity_site`), one across the statements
+    filling a bare role."""
+    stmt, base = _which(over, role)
+    if len(over) == 1 or base != role:
+        return _activity_site(stmt, base)
+    found = {_activity_site(s, role) for s in over} - {None}
+    if len(found) > 1:
+        raise MechanismError(
+            f"`{ACT}` on {role} names {sorted(found)} in the joined rows: write {role} by its "
+            f"row's position (`{role}_0`)")
+    return next(iter(found), None)
 
 
 #: How a row names a role its statement type may leave empty, said where a mechanism reads it.
@@ -413,7 +434,7 @@ def _rate(text: str) -> _Rate:
     written = text
     text, agents = _notation_amounts(text)
     try:
-        tree = ast.parse(text, mode="eval").body
+        tree = ast.parse(text.replace("^", "**"), mode="eval").body
     except SyntaxError:
         raise MechanismError(
             f"rate {written!r} does not read: an expression over the rate's parameters, `time`, "
@@ -448,11 +469,8 @@ def _rate(text: str) -> _Rate:
                     visit(arg)
                 return
             if fn not in _FUNCTIONS:
-                from .mechanisms import IN_SCHEME
-
                 raise MechanismError(
-                    f"rate {text!r}: no function {fn!r}; amount, exp, log, sqrt, piecewise. "
-                    f"{IN_SCHEME}"
+                    f"rate {text!r}: no function {fn!r}; amount, exp, log, sqrt, piecewise"
                 )
             if node.keywords or not 1 <= len(node.args) <= (2 if fn == "log" else 1):
                 takes = "one argument, or a base too" if fn == "log" else "one argument"
@@ -470,7 +488,91 @@ def _rate(text: str) -> _Rate:
             raise MechanismError(f"rate {text!r}: {ast.unparse(node)!r} is not allowed")
 
     visit(tree)
-    return _Rate(tuple(sorted(set(names))), tuple(amounts), text, agents)
+    return _Rate(tuple(sorted(set(names))), tuple(amounts), ast.unparse(tree), agents)
+
+
+def _scheme(definition: dict, known_roles: list[str], problem_ids: dict[str, str] | None
+            ) -> tuple[list[Line], list[list[_Rate]]]:
+    """A definition's scheme, its rules and their rates, each name a rate reads declared."""
+    from .mechanisms import refuse_rate_names, refuse_unread
+
+    policy, declared = definition["policy"], list(definition.get("parameters") or [])
+    lines = parse(definition["scheme"])
+    rates = [[_rate(r) for r in line.rates] for line in lines]
+    for line, line_rates in zip(lines, rates):
+        for text, rate in zip(line.rates, line_rates):
+            if unknown := sorted(set(rate.names) - set(declared)):
+                refuse_rate_names(text, policy, unknown, [*declared, "time"], known_roles,
+                                  problem_ids)
+    refuse_unread(policy, declared, {n for rs in rates for r in rs for n in r.names})
+    return lines, rates
+
+
+@dataclass(frozen=True)
+class Joint:
+    """A joint binding's scheme, one rule: the reaction, without what it takes and gives back; and
+    its rate as BioNetGen runs it, each amount by the role it is read by, what the rule gives back
+    among them."""
+
+    line: Line
+    rate: str
+    reads: tuple[str, ...]
+
+
+def joint_scheme(definition: dict, known_roles: list[str],
+                 problem_ids: dict[str, str] | None = None) -> Joint:
+    """The scheme of a definition over the rows a joint binding joins, ``known_roles`` theirs,
+    bare and by position."""
+    policy = definition["policy"]
+    lines, rates = _scheme(definition, known_roles, problem_ids)
+    if len(lines) > 1 or lines[0].reversible:
+        raise MechanismError(
+            f"{policy!r}: rows joined in one binding are one reaction, so their scheme is one "
+            "`>>` rule. Bind rows apart to give each its own rules")
+    (line,), ((rate,),) = lines, rates
+
+    def role(mols: tuple[Molecule, ...], said: str) -> str:
+        if len(mols) > 1 or mols[0].sites:
+            raise MechanismError(
+                f"{policy!r}: {said} is read as its row writes it: write the role alone "
+                f"(`{mols[0].name}`), its states and partners in the row")
+        if re.sub(r"(_\d+){1,2}$", "", mols[0].name) not in known_roles:
+            raise MechanismError(
+                f"{policy!r}: {said} is no role: a scheme over joined rows reads an amount, and "
+                f"gives a molecule back, by its role ({', '.join(known_roles)})")
+        return mols[0].name
+
+    if rate.agents:
+        raise MechanismError(
+            f"{policy!r}: `amount({rate.agents[0]})` is no role: a scheme over joined rows reads "
+            f"an amount by its role ({', '.join(known_roles)})")
+    text, reads = rate.text, []
+    for pattern in rate.amounts:
+        reads.append(name := role(tuple(_molecule(n) for n in _complex_nodes(pattern)),
+                                  f"`amount({pattern})`"))
+        text = text.replace(f"amount({pattern})", name, 1)
+    lhs, rhs = list(line.lhs), list(line.rhs)
+    for mols in line.lhs:
+        if mols in rhs:
+            reads.append(name := role(mols, "a molecule its rule gives back"))
+            lhs.remove(mols), rhs.remove(mols)
+            text = f"{name}*({text})"
+    return Joint(replace(line, lhs=tuple(lhs), rhs=tuple(rhs)), text, tuple(reads))
+
+
+def joint_sides(over: tuple[Statement, ...], model, joint: Joint) -> tuple[list, list]:
+    """The two sides of ``joint``'s reaction over the rows ``over``, each complex as the model
+    writes it."""
+    from .mechanisms import let_go
+
+    agents = _agents(over)
+    lhs = _pattern_side(over, model, joint.line.lhs, agents, None, True)
+    carried: dict[str, int] = {}
+    for mp in (mp for cp in lhs for mp in cp.monomer_patterns):
+        carried[mp.monomer.name] = carried.get(mp.monomer.name, 0) + 1
+    rhs = _pattern_side(over, model, joint.line.rhs, agents, carried, True)
+    let_go(lhs, rhs)
+    return lhs, rhs
 
 
 def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
@@ -478,20 +580,9 @@ def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
     built for each row from its own agents (see the module docstring). A rate naming anything but
     the declared ``parameters`` is refused as :func:`mechanisms.written` refuses one, with
     ``problem_ids``."""
-    from .mechanisms import refuse_rate_names, refuse_unread
-
     stmt_type, policy = definition["statement_type"], definition["policy"]
-    lines = parse(definition["scheme"])
     known_roles = roles(stmt_type)
-    rates = [[_rate(r) for r in line.rates] for line in lines]
-    declared = list(definition.get("parameters") or [])
-    for line, line_rates in zip(lines, rates):
-        for text, rate in zip(line.rates, line_rates):
-            if unknown := sorted(set(rate.names) - set(declared)):
-                also = ", `amount(<pattern>)` and exp/log/sqrt/piecewise"
-                refuse_rate_names(text, policy, unknown, [*declared, "time"], also,
-                                  "`amount(<pattern>)`", problem_ids, known_roles)
-    refuse_unread(policy, declared, {n for rs in rates for r in rs for n in r.names})
+    lines, rates = _scheme(definition, known_roles, problem_ids)
     patterns = [m for line in lines for side in (line.lhs, line.rhs) for c in side for m in c]
     patterns += [_molecule(n) for rs in rates for r in rs for a in r.amounts
                  for n in _complex_nodes(a)]
@@ -710,10 +801,10 @@ def _complex_nodes(text: str):
 def _pattern_side(over, model, side, agents, fresh, whole=False):
     """One side's ComplexPatterns. ``fresh`` (a side the rule makes: the right, and the left of a
     ``|``) counts the molecules of each monomer the other side carries; one beyond them is new,
-    and written in full (:func:`mechanisms.default_state`). ``whole``, a role written bare is the
-    complex its row writes, its partners in the states written there
-    (:func:`mechanisms.agent_pattern`)."""
-    from .mechanisms import _plain, agent_pattern, default_state
+    and written in full (:func:`mechanisms.agent_pattern`), free of all but what the scheme bonds
+    it to. ``whole``, a role is the complex its row writes, its partners in the states written
+    there, but where the scheme writes that bond."""
+    from .mechanisms import agent_pattern
 
     left = dict(fresh or {})
 
@@ -723,25 +814,27 @@ def _pattern_side(over, model, side, agents, fresh, whole=False):
 
     out = []
     for complex_ in side:
-        if whole and len(complex_) == 1 and not complex_[0].sites:
-            agent = _molecule_agent(over, complex_[0].name, agents)
-            out.append(pysb.ComplexPattern(agent_pattern(model, agent, new), None))
-            continue
-        mps = []
+        mps, used = [], max((bond for mol in complex_ for _, v in mol.sites if isinstance(
+            bond := v[1] if isinstance(v, tuple) else v, int)), default=0)
         names = [_molecule_agent(over, mol.name, agents).name for mol in complex_]
         for at, mol in enumerate(complex_):
-            agent = _molecule_agent(over, mol.name, agents)
+            agent = deepcopy(_molecule_agent(over, mol.name, agents))
             monomer = model.monomers[_n(agent.name)]
-            # Its bonds held as written (`ANY`), but to a partner in this complex, whose bond the
-            # scheme writes; a molecule made new is free of all but those it writes.
-            others = names[:at] + names[at + 1:]
-            stated = {site: value for site, value in _plain(get_site_pattern(agent)).items()
-                      if value is not ANY or not any(
-                          get_binding_site_name(bc.agent) == site and bc.agent.name in others
-                          for bc in agent.bound_conditions)}
             given = {
                 _site_name(over, mol.name, s, agents): _site_value(over, s, v) for s, v in mol.sites
             }
+            others = names[:at] + names[at + 1:]
+            agent.bound_conditions = [
+                bc for bc in agent.bound_conditions if not bc.is_bound or not (
+                    bc.agent.name in others or get_binding_site_name(bc.agent) in given)]
+            made = fresh is not None and left.get(monomer.name, 0) <= 0
+            mine = agent_pattern(model, agent, new, whole)
+            for mp in mine:
+                mp.site_conditions = {s: v + used if isinstance(v, int) else v
+                                      for s, v in mp.site_conditions.items()}
+            used += len(mine) - 1
+            stated = {s: None if made and v is ANY else v
+                      for s, v in mine[0].site_conditions.items()}
             if fresh is None and (other := next((site for site, value in given.items()
                                                  if isinstance(value, str) and isinstance(
                                                      stated.get(site), str)
@@ -751,16 +844,9 @@ def _pattern_side(over, model, side, agents, fresh, whole=False):
                     f"{agent.name} with {other} {stated[other]!r}: a molecule of a scheme is its "
                     "row's agent, in the states the row writes it in"
                 )
-            state = {**stated, **given}
-            if fresh is not None:
-                if new(monomer.name):
-                    state = {k: v for k, v in state.items() if k in given or v is not ANY}
-                    for site, value in default_state(monomer).items():
-                        state.setdefault(site, value)
-            unknown = sorted(set(state) - set(monomer.sites))
-            if unknown:
+            if unknown := sorted(set(given) - set(monomer.sites)):
                 raise MechanismError(f"{agent.name} has no site(s) {unknown}")
-            mps.append(monomer(**state))
+            mps += [monomer(**(stated | given)), *mine[1:]]
         out.append(pysb.ComplexPattern(mps, None))
     return out
 

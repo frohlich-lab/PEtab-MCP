@@ -472,9 +472,9 @@ def test_make_changes_refuses_a_model_that_breaks_a_constraint(tmp_path):
     "verb, rate, claim, ok",
     [
         # Read in the rate as the regulator it implies, signed as the chain signs it.
-        ("inhibits", "k/(1 + K*subj_0)", "decreases", True),
-        ("activates", "k*subj_0", "increases", True),
-        ("activates", "k*subj_0", "decreases", False),
+        ("inhibits", "k/(1 + K*amount(subj_0))", "decreases", True),
+        ("activates", "k*amount(subj_0)", "increases", True),
+        ("activates", "k*amount(subj_0)", "decreases", False),
     ],
 )
 def test_a_chain_folded_into_a_rate_is_traced_through_it(tmp_path, verb, rate, claim, ok):
@@ -486,7 +486,8 @@ def test_a_chain_folded_into_a_rate_is_traced_through_it(tmp_path, verb, rate, c
         "statements": [f"r1: S {verb} E", "r2: A -> B by E"],
         "bindings": {"r1+r2": "fold"},
         "mechanisms": [{"statement_type": f"{'Inhibition' if verb == 'inhibits' else 'Activation'}"
-                        "+Conversion", "policy": "fold", "rate": rate,
+                        "+Conversion", "policy": "fold",
+                        "scheme": f"obj_from() >> obj_to() @ {rate}",
                         "parameters": ["k", "K"] if "K" in rate else ["k"]}],
     })
     assert out["applied"] is ok, out
