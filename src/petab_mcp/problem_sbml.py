@@ -504,7 +504,15 @@ def _parse(formula: str):
             f"{formula!r}: `log` takes one argument here; write the log of x to base b as "
             "`log(x)/log(b)`"
         )
-    return parse_formula(formula)
+    math = parse_formula(formula)
+    nodes = [] if math is None else _ast_nodes(math)
+    if unknown := sorted({n.getName() for n in nodes if n.getType() == libsbml.AST_FUNCTION}):
+        raise ModelUpdateError(
+            f"{formula!r} calls {unknown}, no function SBML has. Its functions are written in lower "
+            "case, such as `exp(x)`, `sqrt(x)`, `log10(x)` and `piecewise(value, condition, "
+            "otherwise)`"
+        )
+    return math
 
 
 def _initial_expression(sbml_model, placeholder: str, species: str, formula: str) -> None:

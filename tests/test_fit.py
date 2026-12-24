@@ -614,17 +614,20 @@ def test_a_version_keeps_its_fitted_values_in_its_parameter_table_only(fit_sessi
 
 
 @pytest.mark.parametrize(
-    ("obs_b", "obs_a", "inner"),
+    ("obs_b", "obs_a", "noise_a", "inner"),
     [
-        ("{} * B", "scale_B * A", {"sigma_B": "sigma"}),
+        ("{} * B", "scale_B * A", "0.1", {"sigma_B": "sigma"}),
         # pyPESTO refuses a scale beside an outer offset
-        ("{} * B + offset_B", "A", {"sigma_B": "sigma"}),
-        ("{} * B", "A", {"scale_B": "scaling", "sigma_B": "sigma"}),
+        ("{} * B + offset_B", "A", "0.1", {"sigma_B": "sigma"}),
+        ("{} * B", "scale_B * A", "sigma_B", {}),
+        ("{} * B", "A", "sigma_B", {}),
+        ("{} * B", "A", "0.1", {"scale_B": "scaling", "sigma_B": "sigma"}),
     ],
 )
-def test_a_scale_or_offset_a_formula_names_stays_outer(session, obs_b, obs_a, inner):
-    """``scale_B`` fills ``obs_B``'s placeholder. Where ``obs_A``'s formula names it too, pyPESTO
-    solved it over ``obs_B`` alone and reported success: nll 16879, optimum 8651."""
+def test_a_parameter_a_formula_names_stays_outer(session, obs_b, obs_a, noise_a, inner):
+    """``scale_B`` and ``sigma_B`` fill ``obs_B``'s placeholders. Where ``obs_A``'s formulas name
+    one too, pyPESTO solved it over ``obs_B`` alone and reported success: nll 16879, optimum 8651
+    for the scale, and -4.75 for the sigma where the true nll was 2140."""
     import pandas as pd
 
     from petab_mcp import fitting
@@ -638,7 +641,10 @@ def test_a_scale_or_offset_a_formula_names_stays_outer(session, obs_b, obs_a, in
         noisePlaceholders=sigma,
     )
     a = b.assign(
-        observableFormula=obs_a, noiseFormula="0.1", observablePlaceholders="", noisePlaceholders=""
+        observableFormula=obs_a,
+        noiseFormula=noise_a,
+        observablePlaceholders="",
+        noisePlaceholders="",
     ).rename(index={"obs_B": "obs_A"})
     m = p.measurement_df.assign(observableParameters="scale_B", noiseParameters="sigma_B")
     m_a = m.assign(observableId="obs_A", observableParameters="", noiseParameters="")

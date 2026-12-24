@@ -12,6 +12,8 @@ from petab_mcp.operations import OperationError
 from petab_mcp.references import StubReferenceResolver
 from petab_mcp.session import PetabSession
 
+from conftest import solve_sigma
+
 # The shipped toy model (tests/data/toy_v2/model.ant), used as the base for every re-author.
 # Structural edits are made by authoring this base with the change applied via ``set_model`` —
 # ``{extra}`` is where extra reaction lines are spliced in.
@@ -390,7 +392,7 @@ def test_a_bound_on_an_inner_solved_sigma_is_refused(session):
     says, so a bound on one was stored and ignored: fontaine 8 v29 bounded one at 9.0 and got 11.96
     back, reported "at upper bound". Refused, and the batch with it; a FIXED sigma, which the fit
     never solves, still takes bounds (test_the_seed_survives_a_parameters_only_edit)."""
-    session.problem.parameter_df.loc["sigma_B", "estimate"] = True
+    solve_sigma(session)
     with pytest.raises(OperationError, match="'sigma_B'.*solves this noise sigma") as exc:
         O.change_parameters(
             session,
@@ -411,8 +413,7 @@ def test_no_pin_where_the_bound_cannot_be_widened(session):
     upper bound are still listed, and without the problem the sigma is too."""
     from petab_mcp import fitting
 
-    df = session.problem.parameter_df
-    df.loc["sigma_B", "estimate"] = True
+    df = solve_sigma(session).parameter_df
     fitted = {"A_init": 0.9, "B_init": 100.0, "sigma_B": 1e-4, "k1": 1e-4}
     pins = fitting.parameters_at_bound(fitted, df, problem=session.problem)
     assert [(p["parameter_id"], p["side"]) for p in pins] == [("B_init", "upper"), ("k1", "lower")]

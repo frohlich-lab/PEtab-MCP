@@ -110,6 +110,18 @@ def session(yaml_path, tmp_path):
     )
 
 
+def solve_sigma(session):
+    """Estimate the toy's ``sigma_B`` and hand it to each measurement as a noise override, the one
+    way the fit solves it analytically: ``toy_v2`` names it in the noise formula. The problem."""
+    p, name = session.problem, "noiseParameter1_obs_B"
+    p = session.problem = p.replace(
+        observable_df=p.observable_df.assign(noiseFormula=name, noisePlaceholders=name),
+        measurement_df=p.measurement_df.assign(noiseParameters="sigma_B"),
+    )
+    p.parameter_df.loc["sigma_B", "estimate"] = True
+    return p
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _private_tempdir_per_worker(tmp_path_factory):
     """Give each xdist worker its own ``tempfile.gettempdir()``.

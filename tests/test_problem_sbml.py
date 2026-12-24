@@ -656,6 +656,18 @@ def test_a_log_to_a_base_is_refused(log):
             )
 
 
+@pytest.mark.parametrize(
+    "call", ["Exp(naive)", "1 + LOG10(naive)", "Piecewise(naive, naive > 1, 0)", "log2(naive)"]
+)
+def test_a_function_sbml_lacks_is_refused(call):
+    """The model was written with the call, and reading it back raised libSBML's bare error."""
+    for given in ({"formulas": {"readout_x": call}}, {"seeds": [("naive", Agent("naive"), call)]}):
+        with pytest.raises(ModelUpdateError, match=r"no function SBML has\. .* lower case"):
+            PS.to_antimony(
+                [(_TRANSITION, "mass_action", "r1")], {"naive": Agent("naive")}, **given
+            )
+
+
 def test_a_readout_formula_reads_an_agent_only_through_amounts():
     """Naming an agent in a formula without declaring it in `amounts` made a parameter of that
     name, so the readout measured a fitted constant instead of the species (`readout_x := X`,

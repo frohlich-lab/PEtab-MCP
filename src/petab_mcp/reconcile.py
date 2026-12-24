@@ -1148,15 +1148,16 @@ def separable_parameters(problem) -> dict[str, str]:
 
 def classify_inner_parameters(problem) -> dict[str, str]:
     """The :func:`separable_parameters` the fit solves analytically, in a hierarchical (inner)
-    problem: only the sigmas if an observable formula names a scaling or offset itself. pyPESTO
+    problem. If an observable or noise formula names one itself, only the sigmas none names: pyPESTO
     finds an inner parameter's measurements only through their overrides. It raises on one named
     directly, and solves one that is both over its override rows alone, silently (nll 16879 where
     the optimum is 8651 on a two-observable toy); nor does it solve a scaling beside an offset the
     outer search holds."""
     out = separable_parameters(problem)
-    named = set().union(*map(formula_symbols, problem.observable_df[OBSERVABLE_FORMULA]))
+    formulas = problem.observable_df[[OBSERVABLE_FORMULA, NOISE_FORMULA]].to_numpy().flat
+    named = set().union(*map(formula_symbols, formulas))
     if named & out.keys():
-        return {pid: kind for pid, kind in out.items() if kind == INNER_TYPE_SIGMA}
+        return {p: kind for p, kind in out.items() if kind == INNER_TYPE_SIGMA and p not in named}
     return out
 
 
