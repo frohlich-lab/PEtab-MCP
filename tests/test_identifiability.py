@@ -814,7 +814,6 @@ def test_a_hierarchical_fits_rank_is_read_against_its_own_dimension(session):
     assert out["n_estimated"] == 2 and out["fim"]["n_estimated"] == 2
     assert out["fim"]["rank"] == 2 and out["fim"]["rank_deficient"] is False
     assert [p["id"] for p in out["parameters"]] == ["k1", "k2"]
-    # the omission is stated, so it does not read as a bug
 
 
 def test_the_omission_note_names_what_the_fit_solved_and_nothing_else(session):

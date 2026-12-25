@@ -17,6 +17,8 @@ import pytest
 from petab_mcp import fitting
 from petab_mcp.identifiability import effective_parameter_count
 
+from conftest import scale_offset_problem
+
 
 class _Model:
     def __init__(self):
@@ -266,18 +268,8 @@ def test_solved_scales_are_profiled_out_of_the_joint_rows(fit_session, scale_ub)
 
     from petab_mcp.identifiability import _fim_from_rows
 
-    s, o = "observableParameter1_obs_B", "observableParameter2_obs_B"
-    p = fit_session.problem
-    p = fit_session.problem = p.replace(
-        observable_df=p.observable_df.assign(
-            observableFormula=f"{s}*B + {o}", observablePlaceholders=f"{s};{o}"
-        ),
-        measurement_df=p.measurement_df.assign(observableParameters="scale_B;offset_B"),
-    )
-    for pid, lb, ub in (("scale_B", 0.01, scale_ub), ("offset_B", -10.0, 10.0)):
-        p.parameter_df.loc[pid] = p.parameter_df.loc["k1"]
-        p.parameter_df.loc[pid, ["parameterScale", "lowerBound", "upperBound"]] = ["lin", lb, ub]
-        p.parameter_df.loc[pid, "nominalValue"] = ub
+    p = scale_offset_problem(fit_session)
+    p.parameter_df.loc["scale_B", ["lowerBound", "upperBound"]] = [0.01, scale_ub]
     p.parameter_df.loc["sigma_B", "estimate"] = True
 
     solved, inner = fitting.estimation_problem(fit_session, fit_session.engine)

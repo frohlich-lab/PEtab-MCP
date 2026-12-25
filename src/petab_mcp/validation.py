@@ -34,7 +34,6 @@ from .reconcile import (
     _ast_names,
     _declared_initial,
     _event_targets,
-    _observable_and_measurement_symbols,
     assignment_rule_targets,
     condition_target_symbols,
     condition_value_symbols,
@@ -435,7 +434,7 @@ def _first_period_only_issues(problem) -> list[dict[str, Any]]:
     at_start = set()
     for assignment in sm.getListOfInitialAssignments():
         at_start |= _ast_names(assignment.getMath())
-    read = _model_math_names(sm, initial=False) | _observable_and_measurement_symbols(problem)
+    read = _model_math_names(sm, initial=False) | observation_model_symbols(problem)
     stale = sorted(t for t in later if t in at_start and t not in read)
     if not stale:
         return []
@@ -472,7 +471,7 @@ def _live_reads(problem, sm=None) -> tuple[set[str], dict[str, set[str]]]:
     read = (
         _model_math_names(sm, assignments=False)
         | _reaction_species(sm)
-        | _observable_and_measurement_symbols(problem)
+        | observation_model_symbols(problem)
     )
     while reached := read & rules.keys():
         for target in reached:
@@ -1221,7 +1220,7 @@ def estimated_assignment_issues(problem) -> list[str]:
     (PEtab-MCP#286). A parameter the observable and measurement tables name cannot be tied by any
     edit; any other is computed by an assignment rule, which takes no row."""
     sm = problem.model.sbml_model
-    tables = _observable_and_measurement_symbols(problem)
+    tables = observation_model_symbols(problem)
     df = problem.parameter_df
     out = []
     for ia in sm.getListOfInitialAssignments():

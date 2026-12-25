@@ -116,12 +116,11 @@ def _identifiability_stats(
     if fim is not None and m >= 1:
         H = np.asarray(fim, dtype=float)
         cov = np.linalg.pinv(H, rcond=_FIM_RCOND)
-        var = np.clip(np.diag(cov), 0.0, None)
-        se = np.sqrt(var)
         # A parameter with less information than that has no error or correlation to report: the
         # inversion gives it 0, and what is left of its row is round-off.
         seen = np.diag(H) > _FIM_RCOND * np.linalg.norm(H, 2)
-        both_seen = np.outer(seen, seen)
+        var = np.where(seen, np.clip(np.diag(cov), 0.0, None), 0.0)
+        se = np.sqrt(var)
         for i, pid in enumerate(names):
             if not seen[i]:
                 continue
@@ -139,11 +138,12 @@ def _identifiability_stats(
         # marginal correlations from the covariance
         dvar = np.sqrt(np.outer(var, var))
         with np.errstate(divide="ignore", invalid="ignore"):
-            marg = np.where(both_seen & (dvar > 0), cov / dvar, 0.0)
+            marg = np.where(dvar > 0, cov / dvar, 0.0)
         # partial correlations from the FIM (precision matrix) itself
-        dh = np.sqrt(np.outer(np.abs(np.diag(H)), np.abs(np.diag(H))))
+        info = np.where(seen, np.diag(H), 0.0)
+        dh = np.sqrt(np.outer(info, info))
         with np.errstate(divide="ignore", invalid="ignore"):
-            pcorr = np.where(both_seen & (dh > 0), -H / dh, 0.0)
+            pcorr = np.where(dh > 0, -H / dh, 0.0)
         for i in range(m):
             for j in range(i + 1, m):
                 if abs(marg[i, j]) >= corr_threshold:
@@ -331,16 +331,16 @@ def _compute_fim(record):
         return None
 
 
-def _solved_scales(problem, inner_values) -> dict[str, tuple[int, float, bool]]:
-    """``{id: (position, value, at_bound)}`` of the scalings and offsets a hierarchical ``problem``
-    solved, ``inner_values`` being all it solved, in the calculator's order; empty for a joint one."""
+def _solved_scales(problem, inner_values) -> dict[str, tuple[float, bool]]:
+    """``{id: (value, at_bound)}`` of the scalings and offsets a hierarchical ``problem`` solved,
+    ``inner_values`` being all it solved, in the calculator's order; empty for a joint one."""
     from pypesto.C import InnerParameterType
 
     calculators = getattr(getattr(problem.objective, "calculator", None), "inner_calculators", [])
     solved = [p for c in calculators for p in c.inner_problem.xs.values()]
     return {
-        p.inner_parameter_id: (i, float(v), not p.lb < v < p.ub)
-        for i, (p, v) in enumerate(zip(solved, inner_values))
+        p.inner_parameter_id: (float(v), not p.lb < v < p.ub)
+        for p, v in zip(solved, inner_values)
         if p.inner_parameter_type != InnerParameterType.SIGMA
     }
 
@@ -391,11 +391,11 @@ def _residual_rows(problem, x):
             fim_for_hess=obj.fim_for_hess,
         )
         sres = np.asarray(ret[SRES], dtype=float)
-        scales = _solved_scales(problem, inner_values).values()
-        moving = sres[:, [len(outer_ids) + i for i, _, at_bound in scales if not at_bound]]
+        scales = _solved_scales(problem, inner_values)
+        follow = [inner_ids.index(pid) for pid, (_, at_bound) in scales.items() if not at_bound]
+        moving = sres[:, [len(outer_ids) + i for i in follow]]
         sres = sres[:, list(problem.x_free_indices)]
-        if moving.size:
-            sres = sres - moving @ np.linalg.lstsq(moving, sres, rcond=None)[0]
+        sres = sres - moving @ np.linalg.lstsq(moving, sres, rcond=None)[0]
     else:
         ret = obj(x, sensi_orders=(0, 1), mode=MODE_RES, return_dict=True)
         sres = np.asarray(ret[SRES], dtype=float)
@@ -1052,30 +1052,32 @@ def pin_image(session, pid: str, value: float) -> dict[str, float] | str:
             "then pin."
         )
     problem = record.pypesto_problem
-    off, solved = [math.inf], []
+
+    def at(point):
+        ret = problem.objective(point, sensi_orders=(0,), return_dict=True)
+        return float(ret[FVAL]), _solved_scales(problem, ret.get(INNER_PARAMETERS, ()))
+
+    unchanged, held = False, []
     try:
-        base, *at = (
-            problem.objective(p, sensi_orders=(0,), return_dict=True) for p in (x, target, probe)
-        )
-        solved = [_solved_scales(problem, r.get(INNER_PARAMETERS, ())) for r in (base, *at)]
-        off = [abs(float(r[FVAL]) - float(base[FVAL])) for r in at]
+        (nll, fitted), *there = map(at, (x, target, probe))
+        unchanged = all(abs(f - nll) <= PIN_NLL_TOLERANCE for f, _ in there)
+        held = sorted({q for _, s in there for q in s if s[q][1] and not fitted[q][1]})
     except Exception:  # noqa: BLE001 - an unsimulable point is not one the fit is invariant at
         pass
-    if not all(d <= PIN_NLL_TOLERANCE for d in off):
-        fitted = solved[0] if solved else {}
-        if held := sorted({q for s in solved for q in s if s[q][2] and not fitted[q][2]}):
-            return (
-                f"moving `{pid}` along its flat direction changes the fit once {held}, which the "
-                "fit solves, reach their bounds: widen them first, then pin."
-            )
+    if held and not unchanged:
+        return (
+            f"moving `{pid}` along its flat direction changes the fit once {held}, which the fit "
+            "solves, reach their bounds: widen them first, then pin."
+        )
+    if not unchanged:
         return (
             f"moving `{pid}` along its flat direction changes the fit: it is flat only near the "
             f"optimum, so the data do set `{pid}` there. Merge or remove the term instead."
         )
     image_of = {names[j]: float(unscale(target[j], meta[j]["scale"])) for j in moved}
-    fitted, there = solved[:2]
+    (_, pinned), _ = there
     return image_of | {
-        q: v for q, (_, v, _) in there.items() if not math.isclose(v, fitted[q][1], rel_tol=1e-6)
+        q: v for q, (v, _) in pinned.items() if not math.isclose(v, fitted[q][0], rel_tol=1e-6)
     }
 
 
