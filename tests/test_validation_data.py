@@ -833,24 +833,8 @@ def test_the_extraneous_prune_is_petabs_lint_not_ours():
     from petab.v2.lint import CheckAllParametersPresentInParameterTable
 
     lint = CheckAllParametersPresentInParameterTable()
-    view = _scaled_problem().replace(
-        measurement_df=_rows("e_test").assign(observableParameters="s_blot")
-    )
-    view.parameter_df = pd.concat(
-        [
-            view.parameter_df,
-            pd.DataFrame(
-                {
-                    "parameterScale": ["lin"],
-                    "lowerBound": [0.0],
-                    "upperBound": [1e12],
-                    "nominalValue": [1.0],
-                    "estimate": [True],
-                },
-                index=pd.Index(["s_blot"], name="parameterId"),
-            ),
-        ]
-    )
+    held = _rows("e_test").assign(observableParameters="s_blot")
+    view = V._with_scaling_rows(_scaled_problem().replace(measurement_df=held), {"s_blot"})
 
     issue = lint.run(view.to_petab())
     assert issue is not None and "Extraneous" in issue.message and "s_train" in issue.message

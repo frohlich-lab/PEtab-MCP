@@ -1026,9 +1026,9 @@ def _formula_roles(formula, candidates: set[str]) -> dict[str, str | None]:
 def _observation_rows(problem) -> list[tuple[str, dict[str, set[str | None]]]]:
     """Per distinct measurement, its observable and the roles of each parameter its formulas read,
     named there or filling a placeholder: in the observable formula the one :func:`_formula_roles`
-    gives where the noise is normal, and in the noise formula ``"sigma"`` if it is the whole of it.
-    ``None`` is any other reading, a noise formula's of an observable by its id included, and a
-    placeholder no formula reads."""
+    gives, and in the noise formula ``"sigma"`` if it is the whole of it. ``None`` is any other
+    reading, a noise formula's of an observable by its id included, every reading by an observable
+    whose noise is not normal, and a placeholder no formula reads."""
     odf = problem.observable_df
     if odf is None or problem.measurement_df is None:
         return []
@@ -1042,12 +1042,12 @@ def _observation_rows(problem) -> list[tuple[str, dict[str, set[str | None]]]]:
     for obs_id, formula, noise, distribution in formulas.itertuples():
         held = [placeholders(odf, obs_id, kind) for kind in ("observable", "noise")]
         known = params.union(*held)
+        normal = distribution == NORMAL
         # a noise formula that reads the observable reads every parameter of it
-        separate = distribution == NORMAL and obs_id not in in_noise
-        roles = _formula_roles(formula, known) if separate else {}
+        roles = _formula_roles(formula, known) if normal and obs_id not in in_noise else {}
         read = {name: {roles.get(name)} for name in formula_symbols(formula) & known}
         for name in formula_symbols(noise) & known:
-            whole = name == str(noise_exprs[obs_id])
+            whole = normal and name == str(noise_exprs[obs_id])
             read.setdefault(name, set()).add(INNER_TYPE_SIGMA if whole else None)
         for _, *cells in overrides[overrides[OBSERVABLE_ID] == obs_id].itertuples(index=False):
             filled: dict[str, float | str] = {}
@@ -1066,8 +1066,7 @@ def separable_parameters(problem) -> dict[str, str]:
     ``{parameter_id: "sigma" | "scaling" | "offset"}``. Each is in that one role
     (:func:`_observation_rows`) for every measurement that reads it, and neither the model's own
     math nor a condition's value reads it. A gain in both the observable and its noise is in neither
-    role, nor is a gain or offset of an observable whose noise is not normal: no closed form of its
-    residuals gives it."""
+    role."""
     seen: dict[str, set[str | None]] = {}
     for _, row in _observation_rows(problem):
         for pid, roles in row.items():
@@ -1182,9 +1181,9 @@ def _measurement_rows_for_sigma(problem, pid: str, frame=None):
     odf, named = problem.observable_df, []
     if odf is not None and NOISE_FORMULA in odf.columns:
         named = [oid for oid, noise in odf[NOISE_FORMULA].items() if pid in formula_symbols(noise)]
-    blank = [None] * len(mdf)
-    cells = zip(mdf.get(OBSERVABLE_ID, blank), mdf.get(NOISE_PARAMETERS, blank))
-    rows = mdf[[oid in named or pid in formula_symbols(cell) for oid, cell in cells]]
+    read = mdf.reindex(columns=[OBSERVABLE_ID, NOISE_PARAMETERS])
+    filled = [cell for cell in read[NOISE_PARAMETERS].unique() if pid in formula_symbols(cell)]
+    rows = mdf[read[OBSERVABLE_ID].isin(named) | read[NOISE_PARAMETERS].isin(filled)]
     return None if rows.empty else rows
 
 
@@ -1234,7 +1233,7 @@ def sigma_noise_coordinate(problem, pid: str, rows=None) -> str | None:
     ``None`` when the covered observables mix transformations (no single comparable coordinate)."""
     if rows is None:
         rows = _measurement_rows_for_sigma(problem, pid)
-    if rows is None or rows.empty:
+    if rows is None:
         return None
     transformations = _observable_transformations(problem, rows)
     if len(transformations) != 1:
@@ -1287,7 +1286,7 @@ def sigma_data_std(problem, pid: str, fitted_values=None) -> float | None:
     keeps the invariance — the normaliser is a fitted quantity by construction.
     """
     rows = _measurement_rows_for_sigma(problem, pid)
-    if rows is None or rows.empty:
+    if rows is None:
         return None
     coordinate = sigma_noise_coordinate(problem, pid, rows)
     if coordinate is None:
@@ -1399,7 +1398,7 @@ def sigma_difference_noise_estimate(problem, pid: str, fitted_values=None) -> fl
     directions).
     """
     rows = _measurement_rows_for_sigma(problem, pid)
-    if rows is None or rows.empty or MEASUREMENT not in rows.columns:
+    if rows is None:
         return None
     coordinate = sigma_noise_coordinate(problem, pid, rows)
     if coordinate is None:
@@ -1490,7 +1489,7 @@ def replicate_pure_error_points(problem, pid: str, fitted_values=None, simulatio
     "unknown", not "no replicates", and every caller must fail open on it.
     """
     rows = _measurement_rows_for_sigma(problem, pid)
-    if rows is None or rows.empty or MEASUREMENT not in rows.columns or "time" not in rows.columns:
+    if rows is None or "time" not in rows.columns:
         return None
     coordinate = sigma_noise_coordinate(problem, pid, rows)
     if coordinate is None:
@@ -1988,7 +1987,7 @@ def sigma_noise_form(problem, pid: str, rows=None) -> str | None:
     """
     if rows is None:
         rows = _measurement_rows_for_sigma(problem, pid)
-    if rows is None or rows.empty:
+    if rows is None:
         return None
 
     def _form(sub_rows):
@@ -2043,7 +2042,7 @@ def sigma_scale_coupled(problem, pid: str) -> bool:
     called them 179x inflated. Of 21 problems measured, that one is the ONLY one with this shape.
     """
     rows = _measurement_rows_for_sigma(problem, pid)
-    if rows is None or rows.empty:
+    if rows is None:
         return False
     names = _column_symbols(rows, NOISE_PARAMETERS)
     odf = getattr(problem, "observable_df", None)
@@ -2080,7 +2079,7 @@ def sigma_effective_value(
     there the value is the sd in measurement units.
     """
     rows = _measurement_rows_for_sigma(problem, pid)
-    if rows is None or rows.empty:
+    if rows is None:
         return None
     form = sigma_noise_form(problem, pid, rows)
     if form is None:

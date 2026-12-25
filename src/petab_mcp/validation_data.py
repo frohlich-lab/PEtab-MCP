@@ -47,12 +47,18 @@ from petab.v2.C import (
 )
 
 from .problem import (
+    LIN,
     PARAMETER_SCALE,
     V1_SIMULATION_CONDITION_ID,
     as_bool,
     split_overrides,
 )
-from .reconcile import INNER_TYPE_SCALING, formula_identifiers, solvable_parameters
+from .reconcile import (
+    INNER_TYPE_SCALING,
+    formula_identifiers,
+    observation_model_symbols,
+    solvable_parameters,
+)
 
 
 #: ``status`` values a score can come back with — named rather than folded into ``nll: None``,
@@ -161,7 +167,7 @@ def _v1_reason(measurement_df) -> str | None:
 def _unsupported_reason(problem, view) -> str | None:
     """Why this pair of problems cannot be scored against each other, or ``None``.
 
-    The one structural limit is FLATTENING: a training and a held-out table that both need
+    The limit is FLATTENING: a training and a held-out table that both need
     ``petab.flatten_timepoint_specific_output_overrides`` generally flatten to different observable
     sets, so the compiled module does not describe both and the two likelihoods are expressed over
     different vocabularies. Refused loudly rather than rebuilt, because the comparability problem
@@ -288,8 +294,12 @@ def held_out_scalings(problem, measurement_df) -> "set[str]":
         return set()
     known = {str(i) for i in getattr(problem.parameter_df, "index", ())}
     model = getattr(problem, "model", None)
-    overrides = [v for cell in measurement_df[OBSERVABLE_PARAMETERS] for v in split_overrides(cell)]
-    names = set().union(*(formula_identifiers(v) for v in overrides if isinstance(v, str)))
+    names = {
+        name
+        for cell in measurement_df[OBSERVABLE_PARAMETERS].unique()
+        for override in split_overrides(cell)
+        for name in formula_identifiers(override)
+    }
     return {n for n in names - known if model is None or not model.has_entity_with_id(n)}
 
 
@@ -370,10 +380,7 @@ def _with_scaling_rows(view, scalings):
     the parameter table as estimated ``parameterType: scaling`` rows, and everything the model
     already has at the value :func:`_fix_at_point` fixed it at."""
     import pandas as pd
-    from petab.v2.C import PARAMETER_ID
-    from pypesto.C import PARAMETER_TYPE, InnerParameterType
-
-    from .problem import LIN
+    from pypesto.C import PARAMETER_TYPE
 
     rows = pd.DataFrame(
         {
@@ -382,9 +389,9 @@ def _with_scaling_rows(view, scalings):
             UPPER_BOUND: HELD_OUT_SCALING_UPPER_BOUND,
             NOMINAL_VALUE: 1.0,
             ESTIMATE: True,
-            PARAMETER_TYPE: InnerParameterType.SCALING,
+            PARAMETER_TYPE: INNER_TYPE_SCALING,
         },
-        index=pd.Index(sorted(scalings), name=PARAMETER_ID),
+        index=sorted(scalings),
     )
     mine = view.parameter_df.assign(**{PARAMETER_TYPE: None})
     return view.replace(parameter_df=pd.concat([mine, rows]))
@@ -671,9 +678,7 @@ def _reject_untransferable_table(
     shipped subset, which omits kinetics, or the candidate, whose rates may have different
     names. Candidate refits retain their own estimated values instead.
     """
-    from . import reconcile as _reconcile
-
-    manageable = {str(sym) for sym in _reconcile.observation_model_symbols(view)}
+    manageable = {str(sym) for sym in observation_model_symbols(view)}
     model = getattr(view, "model", None)
     unmanageable = sorted(
         str(pid)
