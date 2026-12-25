@@ -78,13 +78,12 @@ def _inverse_factor(H, x, held=None):
     """
     import numpy as np
 
-    free = np.flatnonzero(~np.asarray(np.zeros(len(H)) if held is None else held, dtype=bool))
+    free = [i for i in range(len(H)) if held is None or not held[i]]
     H = H[np.ix_(free, free)]
     prior = 1.0 / (FREE_RANGE * np.maximum(1.0, np.abs(np.asarray(x, dtype=float)[free])))
     d = np.sqrt(np.abs(np.diag(H)) + prior**2)
     evals, evecs = np.linalg.eigh(H / np.outer(d, d))
-    tol = len(d) * float(np.finfo(float).eps) * float(np.abs(evals).max(initial=1.0))
-    flat = evals <= tol
+    flat = evals <= len(d) * np.finfo(float).eps * np.abs(evals).max(initial=1.0)
     members = evecs[:, flat]
     members[np.linalg.norm(members, axis=1) < _MEMBER_NOISE] = 0.0
     data = np.sqrt(evals[~flat])[:, None] * evecs[:, ~flat].T
@@ -120,6 +119,8 @@ def _identifiability_stats(
     from .problem import unscale
 
     names = [p["id"] for p in params_meta]
+    theta = [p.get("estimate_scaled") for p in params_meta]
+    held = [bool(p.get("at_bound")) for p in params_meta]
     m = len(names)
     per = {
         p["id"]: {
@@ -150,10 +151,11 @@ def _identifiability_stats(
     if fim is not None and m >= 1:
         H = np.asarray(fim, dtype=float)
         # A parameter at its bound is held by it, not by the data: it has no standard error, and the
-        # others have theirs with it in place.
-        held = [bool(p.get("at_bound")) for p in params_meta]
-        inside = np.flatnonzero(np.logical_not(held))
-        factor, _ = _inverse_factor(H, [p.get("estimate_scaled") or 0.0 for p in params_meta], held)
+        # others' statistics are those with it in place. The flat axis through it is no combination
+        # to remove: naming it sent agents hours into remapping it, and the rank it dropped refused
+        # true models (issue #338).
+        inside = [i for i in range(m) if not held[i]]
+        factor, _ = _inverse_factor(H, [t or 0.0 for t in theta], held)
         cov = factor @ factor.T
         se = np.sqrt(np.diag(cov))
         for i in inside:
@@ -168,13 +170,10 @@ def _identifiability_stats(
                     fold = float(unscale(se[i], sc))
                 if math.isfinite(fold):
                     per[pid]["fold_uncertainty"] = round(fold, 3)
-        # marginal correlations from the covariance
-        with np.errstate(invalid="ignore"):
-            marg = cov / np.outer(se, se)
-        # partial correlations from the FIM (precision matrix) itself
         dh = np.sqrt(np.outer(np.abs(np.diag(H)), np.abs(np.diag(H))))
         with np.errstate(divide="ignore", invalid="ignore"):
-            pcorr = np.where(dh > 0, -H / dh, 0.0)
+            marg = cov / np.outer(se, se)  # marginal correlations, from the covariance
+            pcorr = np.where(dh > 0, -H / dh, 0.0)  # partial, from the FIM (precision matrix)
         for i in range(m):
             for j in range(i + 1, m):
                 if abs(marg[i, j]) >= corr_threshold:
@@ -189,11 +188,7 @@ def _identifiability_stats(
         partials.sort(key=lambda d: -abs(d["pr"]))
         correlations = correlations[:top_n]
         partials = partials[:top_n]
-        # The rank, the conditioning and the flat directions (eigenvectors with near-zero
-        # eigenvalue = non-identifiable combinations) are those of the parameters inside their
-        # bounds. A pinned one is held by its bound, not the data, so the flat axis through it is
-        # no combination to remove: `at_bound` names it, and naming it here sent agents hours into
-        # remapping it, and the rank it dropped refused true models (issue #338).
+        # flat directions: eigenvectors with near-zero eigenvalue = non-identifiable combinations
         block = H[np.ix_(inside, inside)]
         evals, evecs = np.linalg.eigh(block)
         emax = float(evals.max()) if evals.size else 0.0
@@ -211,7 +206,7 @@ def _identifiability_stats(
                 flat_directions.append(
                     {"eigenvalue": round(ev, 6), "rel": round(rel, 6), "participants": participants}
                 )
-        rank = int(np.linalg.matrix_rank(block)) if inside.size else 0
+        rank = int(np.linalg.matrix_rank(block)) if inside else 0
         cond = float(
             emax / max(float(evals[evals > 0].min()) if (evals > 0).any() else emax, 1e-300)
         )
@@ -253,14 +248,13 @@ def _identifiability_stats(
     # simulation. scale and at_bound go with it: both decide whether a pair can be priced honestly.
     merges = None
     if fim is not None:
-        theta = [p.get("estimate_scaled") for p in params_meta]
         if all(t is not None for t in theta):
             merges = merge_candidates(
                 fim,
                 names,
                 theta,
                 scales=[p.get("scale") for p in params_meta],
-                at_bound=[per[n]["at_bound"] for n in names],
+                at_bound=held,
                 roles=roles,
                 fixed_tables=fixed_tables,
                 n_data=n_data,
@@ -268,17 +262,8 @@ def _identifiability_stats(
                 criterion=criterion,
             )
 
-    method = (
-        "fim+multistart"
-        if fim is not None and spread
-        else "fim"
-        if fim is not None
-        else "multistart"
-        if spread
-        else "bounds"
-        if candidates
-        else "none"
-    )
+    signals = [name for name, on in (("fim", fim is not None), ("multistart", spread)) if on]
+    method = "+".join(signals) or ("bounds" if candidates else "none")
     return {
         "available": method != "none",
         "method": method,
@@ -623,15 +608,15 @@ def merge_candidates(
 
     and the shared-value merge is ``c = e_i - e_j``.
 
-    ``inv(H)`` is that of :func:`_inverse_factor`: where H is flat along ``c``,
-    ``c @ inv(H) @ c`` diverges and the tie is FREE, and the price is continuous in the pair's
-    overlap with the flat direction, so no threshold on an eigenvector component decides a verdict.
-    A parameter at its bound stays there while the others make room for the tie.
+    ``inv(H)`` is that of :func:`_inverse_factor`, whose prior is not charged: the price is what the
+    move to the constrained optimum, ``-(c @ theta) inv(H) c / (c @ inv(H) @ c)``, costs in ``H``
+    alone. So a tie along a flat direction is FREE, and the price is continuous in the pair's
+    overlap with it: no threshold on an eigenvector component decides a verdict. A parameter at its
+    bound stays there while the others make room for the tie.
 
-    ``move_scaled`` is how far the furthest parameter has to travel, on the estimation scale, to
-    reach that constrained optimum. Read it against the gap the tie closes: a near-free price bought
-    with a move of many decades is the quadratic running off down a flat direction rather than an
-    edit that will survive a refit.
+    ``move_scaled`` is the largest component of that move, on the estimation scale. Read it against
+    the gap the tie closes: a near-free price bought with a move of many decades is the quadratic
+    running off down a flat direction rather than an edit that will survive a refit.
 
     A pair is offered only when the merge is an edit someone could write and this quadratic can
     price it honestly — an edit can tie them (``fixed_tables``, from
@@ -716,9 +701,6 @@ def merge_candidates(
                 continue
             merged = factor[i] - factor[j]  # c @ factor
             with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
-                # the constrained optimum is -(c@theta) inv(H) c / (c@inv(H)@c); report its
-                # largest component, the move an agent would have to believe, and its cost in the
-                # data alone, which is 0 where only the prior in inv(H) resists it.
                 shift = gap[i, j] * (factor @ merged) / (merged @ merged)
                 exact = float(shift @ H @ shift / 2.0)
                 move = float(np.abs(shift).max())
@@ -1026,13 +1008,13 @@ def pin_image(session, pid: str, value: float) -> dict[str, float] | str:
         up, down = min(at + step, ub[i]), max(at - step, lb[i])
         beyond = up if up - at >= at - down else down
     target, probe = (x + (to - x[i]) * profile for to in (at, beyond))
-    target[i], probe[i] = at, beyond  # exactly: a rounding error can leave the box
     # A move is made where leaving it out would cost nll. The rest is the sensitivities' noise, and
     # together costs less than a tenth of the tolerance.
     moves = np.diag(H) * (target - x) ** 2 / 2 > PIN_NLL_TOLERANCE / 10 / len(x) ** 2
-    moves[i] = True
+    moves[i] = False
     target = np.where(moves, target, x)
-    moved = [j for j in np.flatnonzero(moves) if j != i]
+    target[i], probe[i] = at, beyond  # exactly: a rounding error can leave the box
+    moved = np.flatnonzero(moves)
     try:
         base, *fits = (record.pypesto_problem.objective(p) for p in (x, target, probe))
         change = float(np.abs(np.subtract(fits, base)).max())

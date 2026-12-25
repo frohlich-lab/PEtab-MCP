@@ -15,6 +15,7 @@ from petab_mcp.identifiability import (
     _identifiability_stats,
     _multistart_spread,
     identifiability,
+    merge_candidates,
     pin_image,
 )
 
@@ -136,28 +137,27 @@ def test_a_parameter_the_data_cannot_determine_has_no_small_standard_error(noise
     assert out["correlations"] == [{"a": "k1", "b": "kx", "r": -1.0}]
 
 
-class _QuadraticObjective:
-    """``|rows @ x|² / 2``: a fit whose nll is exactly the quadratic its Hessian says."""
+def _fit(session, names, nll, hess, *, x=0.0, scale="log10", lb=-4.0, ub=4.0):
+    """A fit of the objective ``nll``, with the Hessian ``hess`` at its optimum ``x``."""
 
-    def __init__(self, rows):
-        self.rows = np.asarray(rows, float)
+    def objective(point, sensi_orders=(0,), return_dict=False):
+        fval = float(nll(np.asarray(point)))
+        return {"fval": fval, "hess": hess} if return_dict else fval
 
-    def __call__(self, x, sensi_orders=(0,), return_dict=False):
-        fval = float(((self.rows @ np.asarray(x)) ** 2).sum() / 2)
-        return {"fval": fval, "hess": self.rows.T @ self.rows} if return_dict else fval
+    n = len(names)
+    at = {"x": (x,) * n, "scales": (scale,) * n, "lb": (lb,) * n, "ub": (ub,) * n}
+    session.fit_record = _record(session, names=names, objective=objective, **at)
 
 
 def _fit_quadratic(session, names, rows):
-    n = len(names)
-    session.fit_record = _record(
-        session,
-        names=names,
-        x=(0.0,) * n,
-        scales=("log10",) * n,
-        lb=(-4.0,) * n,
-        ub=(4.0,) * n,
-        objective=_QuadraticObjective(rows),
-    )
+    """``|rows @ x|² / 2``, which simulates within 30 decades of the optimum."""
+    rows = np.asarray(rows, float)
+
+    def nll(x):
+        assert np.abs(x).max() < 30, "not simulable"
+        return ((rows @ x) ** 2).sum() / 2
+
+    _fit(session, names, nll, rows.T @ rows)
 
 
 def test_a_pin_moves_only_the_members_of_its_own_symmetry(session):
@@ -201,13 +201,10 @@ def test_a_pin_at_a_linear_0_is_tried_away_from_the_optimum(session, quartic, pi
     """REGRESSION: the point beyond the pin was ten times its value, which at 0 is the optimum
     again, so a parameter whose unit step costs 0.5 nll was pinned."""
 
-    def objective(x, sensi_orders=(0,), return_dict=False):
-        fval = float(quartic * x[0] ** 4 + 1e-4 * x[0] ** 2) / 2
-        return {"fval": fval, "hess": np.array([[1e-4]])} if return_dict else fval
+    def nll(x):
+        return (quartic * x[0] ** 4 + 1e-4 * x[0] ** 2) / 2
 
-    session.fit_record = _record(
-        session, names=("a",), x=(0.0,), scales=("lin",), lb=(-4.0,), ub=(4.0,), objective=objective
-    )
+    _fit(session, ("a",), nll, np.array([[1e-4]]), scale="lin")
     image = pin_image(session, "a", 0.0)
     assert image == {} if pinned else "no flat direction" in image
 
@@ -215,8 +212,6 @@ def test_a_pin_at_a_linear_0_is_tried_away_from_the_optimum(session, quartic, pi
 def test_a_stiff_parameter_leaves_the_others_their_own_uncertainty():
     """REGRESSION: one numerical floor for the whole FIM, set by its most sensitive parameter, was
     read as curvature: the undetermined a and b had an SE of 0.02, and c a quarter of its own."""
-    from petab_mcp.identifiability import merge_candidates
-
     rows = np.array([[1e9, 1e9, 0.0, 0.0], [0.0, 0.0, 10.0, -10.0], [0.0, 0.0, 10.0, 10.0]])
     out = _identifiability_stats(_meta("a", "b", "c", "d"), rows.T @ rows, {})
     se = {p["id"]: p["se_scaled"] for p in out["parameters"]}
@@ -231,8 +226,6 @@ def test_a_nearly_inert_parameter_changes_nothing_for_the_others():
     """REGRESSION: sensitivities of 1e-9, all solver noise, were scaled up to count as data. They
     absorbed the fit, so that the others' standard errors were too wide and their merges too
     cheap."""
-    from petab_mcp.identifiability import merge_candidates
-
     rows = np.random.default_rng(3).normal(size=(4, 4)) * [10.0, 10.0, 10.0, 1e-9]
     H = rows.T @ rows
 
@@ -249,29 +242,18 @@ def test_a_nearly_inert_parameter_changes_nothing_for_the_others():
 def test_a_pin_leaves_a_nearly_inert_parameter_near_its_estimate(session):
     """REGRESSION: a parameter whose sensitivities are solver noise went along with the pin by up to
     thousands of decades, where nothing simulates, and the pin was refused."""
-
-    class Bounded(_QuadraticObjective):
-        def __call__(self, x, **kwargs):
-            assert np.abs(x).max() < 30, "not simulable"
-            return super().__call__(x, **kwargs)
-
     rows = np.random.default_rng(3).normal(size=(4, 4)) * [10.0, 10.0, 10.0, 1e-9]
     rows[:, 1] = rows[:, 0] * (1 + 1e-9 * rows[:, 2])
     _fit_quadratic(session, tuple("abcz"), rows)
-    session.fit_record.pypesto_problem.objective = Bounded(rows)
     assert pin_image(session, "a", 10.0) == {"b": pytest.approx(0.1, rel=1e-5)}
 
 
 def test_a_bound_holds_its_parameter_for_the_uncertainty_of_the_others():
     """REGRESSION: with only k1*kx identifiable and k1 at its bound, the data determine kx; it was
     reported undetermined, and its merges free, beside a rank that left k1 out."""
-    from petab_mcp.identifiability import merge_candidates
-
     rows = np.array([[90.0, 90.0, 1.0], [10.0, 10.0, 50.0]])
     H, names, theta = rows.T @ rows, ["k1", "kx", "k2"], [1.0, 0.5, 0.0]
-    meta = _meta(*names)
-    meta[0]["at_bound"] = True
-    out = _identifiability_stats(meta, H, {})
+    out = _identifiability_stats(_meta("k1", at_bound=True) + _meta("kx", "k2"), H, {})
     k1, kx, _ = out["parameters"]
     assert k1["se_scaled"] is None and kx["se_scaled"] == pytest.approx(0.011, abs=1e-3)
     assert out["correlations"] == [] and [c["id"] for c in out["candidates"]] == ["k1"]
@@ -315,13 +297,10 @@ def test_a_linear_pin_is_tried_inside_the_box(session):
     """REGRESSION: `at + (ub - at)` can round to just above `ub`, and the check then stepped the
     other way, to -0.606 here."""
 
-    def objective(x, sensi_orders=(0,), return_dict=False):
-        fval = 0.0 if 0.0 <= x[0] <= 1.7 else float("nan")
-        return {"fval": fval, "hess": np.zeros((1, 1))} if return_dict else fval
+    def nll(x):
+        return 0.0 if 0.0 <= x[0] <= 1.7 else np.nan
 
-    session.fit_record = _record(
-        session, names=("a",), x=(0.6,), scales=("lin",), lb=(0.0,), ub=(1.7,), objective=objective
-    )
+    _fit(session, ("a",), nll, np.zeros((1, 1)), x=0.6, scale="lin", lb=0.0, ub=1.7)
     assert pin_image(session, "a", 0.547) == {}
 
 
@@ -540,8 +519,6 @@ def test_merge_cost_is_exact_for_a_quadratic():
     the prediction is not an approximation and can be asserted exactly."""
     import numpy as np
 
-    from petab_mcp.identifiability import merge_candidates
-
     # H = I, theta = (1, 0): c@theta = 1, c@inv(H)@c = 2 -> cost 1/4
     rep = merge_candidates(np.eye(2), ["a", "b"], [1.0, 0.0])
     assert rep["ties"][0]["dnll"] == 0.25
@@ -561,8 +538,6 @@ def test_merge_candidates_rank_the_cheap_tie_first_and_price_it():
 
     import numpy as np
 
-    from petab_mcp.identifiability import merge_candidates
-
     H = np.array([[100.0, 99.0, 0.0], [99.0, 100.0, 0.0], [0.0, 0.0, 100.0]])
     theta = [1.0, 1.02, 3.0]  # a,b nearly equal and collinear; c far away
     rep = merge_candidates(H, ["a", "b", "c"], theta, n_data=252)
@@ -580,8 +555,6 @@ def test_merge_flag_and_dscore_agree_with_each_other():
     import math
 
     import numpy as np
-
-    from petab_mcp.identifiability import merge_candidates
 
     # H = I so c@inv(H)@c = 2 and the cost is (theta_a - theta_b)^2 / 4: pick the gap for each side.
     expensive = merge_candidates(np.eye(2), ["a", "b"], [math.sqrt(40.0), 0.0], n_data=252)["ties"][
@@ -603,8 +576,6 @@ def test_a_singular_fim_prices_its_free_merge_at_zero_and_first():
     A pseudo-inverse inverts that limit (1/lambda -> 0 for the truncated eigenvalue), collapsing the
     denominator to a rounding artifact and pricing the one free merge at ~1e17, ranked LAST."""
     import numpy as np
-
-    from petab_mcp.identifiability import merge_candidates
 
     # a,b exactly collinear (the rank_deficient state fim_info already reports); c determined. Listed
     # c FIRST so the free merge is the LAST pair enumerated: "ranked first" must be the cost talking,
@@ -639,7 +610,6 @@ def test_the_merge_price_is_continuous_as_a_direction_goes_flat():
     (a pinv) prices the free merge at ~1e17; truncating the pair's COMPONENT in it instead — testing
     it against any floor — moves the same cliff rather than removing it, so a merge whose honest
     cost is 0 still lands last in the list, flagged do-not-merge, one rounding step away from free."""
-    from petab_mcp.identifiability import merge_candidates
 
     def price(w):
         rep = merge_candidates(_flat_along(w), list("abcd"), [1.0, 3.0, 2.0, 2.5], n_data=252)
@@ -665,8 +635,6 @@ def test_merge_candidates_only_offers_ties_within_a_role():
     parameters missing from the table must not match each other."""
     import numpy as np
 
-    from petab_mcp.identifiability import merge_candidates
-
     names = ["k1", "k2", "sigma"]
     roles = {"k1": "kinetic", "k2": "kinetic", "sigma": "noise_sigma"}
     rep = merge_candidates(np.eye(3), names, [1.0, 1.0, 1.0], roles=roles)
@@ -691,8 +659,6 @@ def test_merge_candidates_refuse_pairs_they_cannot_price_honestly():
     gone, so the cost would be UNDERSTATED and the pair offered as near-free."""
     import numpy as np
 
-    from petab_mcp.identifiability import merge_candidates
-
     names, roles = ["k_a", "k_b"], {"k_a": "kinetic", "k_b": "kinetic"}
     mixed = merge_candidates(np.eye(2), names, [1.0, 1.0], scales=["log10", "lin"], roles=roles)
     assert mixed["ties"] == [] and mixed["n_ties_skipped"] == {"scale_mismatch": 1}
@@ -714,8 +680,6 @@ def test_merge_candidates_rank_free_ties_by_cost_not_enumeration_order():
     when it was 4e-4 — so a positive cost keeps a digit instead of collapsing."""
     import numpy as np
 
-    from petab_mcp.identifiability import merge_candidates
-
     # H = I: cost is (theta_i - theta_j)^2 / 4, so d=c is the cheapest pair and a=b the dearest,
     # and enumeration order (a,b) first is exactly backwards.
     theta = [0.0, 0.04, 0.0283, 0.02]
@@ -731,8 +695,6 @@ def test_merge_candidates_is_bounded_and_degrades_quietly():
     import json
 
     import numpy as np
-
-    from petab_mcp.identifiability import merge_candidates
 
     rep = merge_candidates(np.eye(8), [f"p{i}" for i in range(8)], list(range(8)), top_n=3)
     assert len(rep["ties"]) == 3 and rep["n_ties_priced"] == 28
@@ -1034,8 +996,6 @@ def test_merge_candidates_offer_only_ties_an_edit_can_make():
     analytically) and ties of shipped offsets the model never reads; agents spent calls on them and
     argued about them at the finish. A pair with a member only the fixed tables name is skipped,
     counted by why, and an absent table says the filter is off."""
-    from petab_mcp.identifiability import merge_candidates
-
     names = ["k1", "k2", "sd_a", "sd_b", "off_a", "off_b"]
     fixed = {
         "sd_a": "solved_analytically",
