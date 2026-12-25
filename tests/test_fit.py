@@ -630,15 +630,12 @@ def test_a_parameter_a_formula_names_stays_outer(session, obs_b, obs_a, noise_a,
     for the scale, and -4.75 for the sigma where the true nll was 2140."""
     import pandas as pd
 
+    from conftest import solve_sigma
     from petab_mcp import fitting
 
-    p = session.problem
-    scale, sigma = "observableParameter1_obs_B", "noiseParameter1_obs_B"
+    p, scale = solve_sigma(session), "observableParameter1_obs_B"
     b = p.observable_df.assign(
-        observableFormula=obs_b.format(scale),
-        observablePlaceholders=scale,
-        noiseFormula=sigma,
-        noisePlaceholders=sigma,
+        observableFormula=obs_b.format(scale), observablePlaceholders=scale
     )
     a = b.assign(
         observableFormula=obs_a,
@@ -646,10 +643,10 @@ def test_a_parameter_a_formula_names_stays_outer(session, obs_b, obs_a, noise_a,
         observablePlaceholders="",
         noisePlaceholders="",
     ).rename(index={"obs_B": "obs_A"})
-    m = p.measurement_df.assign(observableParameters="scale_B", noiseParameters="sigma_B")
+    m = p.measurement_df.assign(observableParameters="scale_B")
     m_a = m.assign(observableId="obs_A", observableParameters="", noiseParameters="")
     p = p.replace(observable_df=pd.concat([b, a]), measurement_df=pd.concat([m, m_a]))
-    for pid in ("scale_B", "offset_B", "sigma_B"):
+    for pid in ("scale_B", "offset_B"):
         p.parameter_df.loc[pid] = p.parameter_df.loc["k1"]
     assert fitting._reconcile.classify_inner_parameters(p) == inner
 

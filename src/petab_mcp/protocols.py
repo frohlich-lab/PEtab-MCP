@@ -101,7 +101,7 @@ def read(directory: str | Path) -> tuple[Input, ...]:
                 f"{where}: {row.formula!r} is no PEtab math; write the protocol as "
                 "dose*piecewise(0, time < t_on, 1)"
             ) from None
-        if takes_log_base(row.formula):
+        if takes_log_base(parse_formula(row.formula)):
             raise ProtocolError(
                 f"{where}: write the log of x to base b as `log(x)/log(b)`; Antimony and SBML read "
                 "the base of `log(x, b)` first"

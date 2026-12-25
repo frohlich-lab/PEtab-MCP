@@ -471,6 +471,7 @@ def bind(
     return replace(emission, parameters=tuple(parameters), bound=dict(binding))
 
 
+#: A name a rate or a binding reads, or a mechanism declares: ASCII, as SBML ids are.
 _IDENTIFIER = re.compile(r"[A-Za-z_]\w*", re.ASCII)
 
 
@@ -726,8 +727,6 @@ def refuse_rate_names(
     raise MechanismError(" ".join(s for s in sentences if s))
 
 
-#: A name a written mechanism's own parameter may take: ASCII, as SBML ids are.
-_PARAMETER_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 #: Names a written mechanism's parameter may not take: what a rate reads otherwise, and the
 #: components the mechanism builds beside its parameters (``<prefix>_rate``, the base entry's
 #: ``<prefix>_base_<kind>``; a scheme's rules ``<prefix>_r<i>`` and rates ``<prefix>_rate<i>_<j>``).
@@ -740,7 +739,7 @@ def refuse_declared(policy: str, declared, roles) -> None:
     """Refuse ``declared`` parameters that cannot be new constants: a name no SBML id takes, or
     one the rate reads otherwise (a role, a list role by position) or a component the mechanism
     builds takes."""
-    bad = sorted(n for n in declared if not _PARAMETER_NAME.fullmatch(n) or keyword.iskeyword(n))
+    bad = sorted(n for n in declared if not _IDENTIFIER.fullmatch(n) or keyword.iskeyword(n))
     if bad:
         raise MechanismError(
             f"{policy!r} declares {bad} in `parameters`: a parameter is named by ASCII letters, "

@@ -43,6 +43,7 @@ from petab.v2.C import (
     TARGET_VALUE,
     UPPER_BOUND,
 )
+from petab.v2.math import sympify_petab
 
 from .constants import (
     EXPONENT_LOWER_BOUND,
@@ -93,8 +94,8 @@ ZERO_SHOT_MODEL_ID = "zero_shot_problem"
 #
 # It covers the grammar ONLY. The other family of unusable ids — MathML's reserved constants
 # (`time`, `pi`, `avogadro`, `exponentiale`, `true`/`false`, `inf`/`nan`) — is NOT listed here
-# because :func:`_declarable_id` asks libSBML about those instead of keeping a second list that
-# could drift out of step with the first.
+# because :func:`_declarable_id` asks libSBML about those (Antimony's other spellings of them are
+# :data:`_CONSTANT_SPELLINGS`) instead of keeping a second list that could drift out of step.
 _ANTIMONY_RESERVED = frozenset(
     {
         "DNA",
@@ -141,12 +142,12 @@ def parse_formula(formula: str):
     return libsbml.parseL3FormulaWithSettings(text, _FORMULA_MATH)
 
 
-def takes_log_base(formula: str) -> bool:
-    """Whether ``formula`` calls ``log(x, b)``, whose base libSBML reads first and PEtab math and
-    sympy last. ``log10(x)`` is a MathML ``<log/>`` too, so those are counted out."""
-    math = parse_formula(formula)
-    logs = 0 if math is None else libsbml.writeMathMLToString(math).count("<log/>")
-    return logs > len(re.findall(r"\blog10\s*\(", formula))
+def takes_log_base(math) -> bool:
+    """Whether ``math`` calls ``log(x, b)``, whose base libSBML reads first and PEtab math and
+    sympy last. ``log10(x)`` is a node of the same type, by its own name."""
+    return any(
+        n.getType() == libsbml.AST_FUNCTION_LOG and n.getName() == "log" for n in _ast_nodes(math)
+    )
 
 
 def _declarable_id(sid: str) -> bool:
@@ -174,20 +175,17 @@ def _declarable_id(sid: str) -> bool:
 
 
 # -- symbol helpers --------------------------------------------------------
-def _ast_names(math) -> set[str]:
-    names: set[str] = set()
-    if math is None:
-        return names
+def _ast_nodes(math):
+    """Every node of ``math``, each before its children; none of ``None``."""
     stack = [math]
     while stack:
-        node = stack.pop()
-        if node is None:
-            continue
-        if node.getType() == libsbml.AST_NAME:
-            names.add(node.getName())
-        for i in range(node.getNumChildren()):
-            stack.append(node.getChild(i))
-    return names
+        if (node := stack.pop()) is not None:
+            yield node
+            stack.extend(node.getChild(i) for i in reversed(range(node.getNumChildren())))
+
+
+def _ast_names(math) -> set[str]:
+    return {n.getName() for n in _ast_nodes(math) if n.getType() == libsbml.AST_NAME}
 
 
 def _exponent_symbols(sm) -> set[str]:
@@ -1045,7 +1043,6 @@ def _formula_roles(formula, candidates: set[str]) -> dict[str, str | None]:
     constant beside the scaled term, which pyPESTO would fold into the scaling) is ``None``. Every
     candidate is ``None`` if the formula does not parse."""
     import sympy as sp
-    from petab.v2.math import sympify_petab
 
     try:
         expr = sympify_petab(formula)
@@ -1056,7 +1053,7 @@ def _formula_roles(formula, candidates: set[str]) -> dict[str, str | None]:
     offsets = []
     for name, s in symbols.items():
         d = sp.diff(expr, s)
-        if s not in d.free_symbols and sp.simplify(d - 1) == 0:
+        if d - 1 == 0:
             roles[name] = INNER_TYPE_OFFSET
             offsets.append(s)
     for name, s in symbols.items():
@@ -1108,11 +1105,11 @@ def observable_parameter_roles(problem) -> dict[str, str | None]:
 
 
 def separable_parameters(problem) -> dict[str, str]:
-    """Which ESTIMATED parameters belong purely to the fixed OBSERVATION model, and as what type —
-    ``{parameter_id: "sigma" | "scaling" | "offset"}``:
-    a noise sigma (via ``noiseFormula`` / measurement ``noiseParameters``) → ``"sigma"``, or an
-    observable parameter (via ``observableFormula`` / ``observableParameters``) in the role
-    :func:`observable_parameter_roles` gives it → ``"scaling"`` or ``"offset"``. A parameter that
+    """Which ESTIMATED parameters belong purely to the fixed OBSERVATION model, and as what type,
+    ``{parameter_id: "sigma" | "scaling" | "offset"}``. A noise sigma (via ``noiseFormula`` /
+    measurement ``noiseParameters``) is a ``"sigma"``, and an observable parameter (via
+    ``observableFormula`` / ``observableParameters``) what :func:`observable_parameter_roles`
+    makes of it, a ``"scaling"`` or an ``"offset"``. A parameter that
     is BOTH (or that also appears in the model's own math — a reused observation-model parameter,
     which ``validation`` already rejects), or an observable parameter in no clean role, is left
     OUT: it is not cleanly separable, so it stays an ordinary outer parameter. Only
@@ -1803,7 +1800,6 @@ def _observable_amplitude(problem, observable_id: str, noise_expr):
         return None
     try:
         import sympy as sp
-        from petab.v2.math import sympify_petab
 
         scaling = observable_scaling_ids(problem)
         candidates = sorted((s for s in noise_expr.free_symbols if str(s) in scaling), key=str)
@@ -1824,11 +1820,8 @@ def _observable_amplitude(problem, observable_id: str, noise_expr):
         # truth fails.
         # The per-candidate tests below are exactly the ones this function already applied to a
         # lone candidate, so nothing that was not a pure dual-role gain becomes one.
-        # petab's reader, whose symbols are real as the noise expression's are. A bare `sympify`
-        # yields assumption-free symbols, and `Symbol(x) != Symbol(x, real=True)`, so
-        # `simplify(obs_expr / candidate)` would not cancel and `_is_pure_gain` would reject a
-        # gain the formula names DIRECTLY — a readout `s_A * (...)` with noise `s_A * rho_A` is
-        # exactly that case.
+        # petab's reader, not a bare `sympify`: its symbols are real, as the noise expression's
+        # are, so a gain the formula names directly (`s_A*(...)`, noise `s_A*rho_A`) cancels.
         obs_expr = sympify_petab(odf.loc[observable_id, OBSERVABLE_FORMULA])
         obs_expr = _resolve_observable_parameters(problem, observable_id, obs_expr)
         gains = [c for c in candidates if _is_pure_gain(c, noise_expr, obs_expr)]
@@ -1873,16 +1866,11 @@ def _resolve_observable_parameters(problem, observable_id: str, obs_expr):
         )
         if len(cells) != 1:
             return obs_expr
-        # Symbols are matched BY NAME: petab builds its formulas with `real=True` assumptions while
-        # a plain `sympify` does not, and `Symbol(x) != Symbol(x, real=True)`, so identity matching
-        # silently no-ops the substitution and reports "no amplitude" for every observable with one.
-        by_name = {str(s): s for s in obs_expr.free_symbols}
         names = placeholders(problem.observable_df, observable_id, "observable")
         return obs_expr.subs(
             {
-                by_name[key]: (sp.Symbol(str(v), real=True) if isinstance(v, str) else v)
-                for key, v in zip(names, split_overrides(next(iter(cells))))
-                if key in by_name
+                sp.Symbol(name, real=True): sp.Symbol(v, real=True) if isinstance(v, str) else v
+                for name, v in zip(names, split_overrides(next(iter(cells))))
             }
         )
     except Exception:  # noqa: BLE001 - advisory scale only
@@ -1914,8 +1902,7 @@ def _is_pure_gain(candidate, noise_expr, obs_expr) -> bool:
         # `noiseFormula = noiseParameter1_o*x` is proportional noise, where `expr / y` already
         # removes it and there is no separate assay gain to normalise the DATA by. Accepting it
         # returns a SPECIES as the amplitude, which `_amplitude_value` cannot reduce to a number,
-        # so `sigma_data_std` goes None and the sigma becomes unassessable. Before the real=True
-        # fix above this was masked by the symbol-assumption mismatch rather than excluded.
+        # so `sigma_data_std` goes None and the sigma becomes unassessable.
         return bool(quotient.free_symbols)
     except Exception:  # noqa: BLE001 - advisory scale only
         return False
@@ -2196,7 +2183,6 @@ def _evaluate(formula, values: dict[str, Any]) -> float | None:
     """``formula`` (PEtab math, parsed or not, or a number) at ``values``; ``None`` when a name in
     it has none."""
     import sympy as sp
-    from petab.v2.math import sympify_petab
 
     try:
         expr = formula if isinstance(formula, sp.Basic) else sympify_petab(formula)
@@ -2238,8 +2224,6 @@ def initial_conditions_report(problem, added: set[str] | None = None) -> list[di
       (``True`` only for a FIXED IC whose ``t0`` is the declared value), or is it overridden;
     * ``newly_added`` — whether this op introduced the IC parameter (from the reconcile diff).
     """
-    from petab.v2.math import sympify_petab
-
     sm = problem.model.sbml_model
     cond_targets = condition_target_symbols(problem)
     added = added or set()

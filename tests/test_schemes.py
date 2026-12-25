@@ -377,25 +377,17 @@ def _assemble_written(scheme, entities=None):
     return M.assemble([(_PHOSPHO(), "w", "r1")], entities or {}, library)
 
 
-@pytest.mark.parametrize("amount", ["amount( sub )", "amount(sub(mod = \"off\"))"])
-def test_an_amount_reads_however_it_is_spaced_and_quoted(amount):
-    """Only the spelling `ast.unparse` gives was found again in the rate, so any other raised
-    TypeError out of make_changes. A power keeps its parentheses."""
-    model, _ = _assemble_written(
-        f"enz() + sub(mod='off') >> enz() + sub(mod='on') @ kf^(2*{amount})"
-    )
-    (rate,) = model.expressions
-    assert rate.expr.is_Pow and str(rate.expr.exp).startswith("2*")
-
-
 @pytest.mark.parametrize(
     ("rate", "read"),
     [
+        # in any spelling but `ast.unparse`'s an amount was not found again, and raised TypeError
+        ("kf^(2*amount( sub ))", "r1_kf**(2*r1_rate0_0_amount0)"),
+        ('kf^(2*amount(sub(mod = "off")))', "r1_kf**(2*r1_rate0_0_amount0)"),
         ("(time)", "time"),  # raised KeyError, as a parameter's bare name
         ("kf*sqrt(1e-400)", "1.0e-200*r1_kf"),  # 0 as a Python float
     ],
 )
-def test_a_rate_keeps_its_time_and_its_numbers(rate, read):
+def test_a_rate_reads_as_written_however_it_is_spelt(rate, read):
     model, _ = _assemble_written(
         f"sub(mod='off') >> sub(mod='on') @ {rate}\nsub(mod='on') >> sub(mod='off') @ kf"
     )

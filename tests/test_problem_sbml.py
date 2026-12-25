@@ -646,26 +646,39 @@ def test_a_constant_antimony_reserves_makes_no_parameter():
         assert R._ast_names(rule.getMath()) == {"naive"}, c
 
 
-@pytest.mark.parametrize("log", ["log(naive, 2)", "log(10, naive)", "log10(naive) + log(naive, 2)"])
-def test_a_log_to_a_base_is_refused(log):
-    """libSBML reads `log(x, 2)` as the log of 2 to base x, a rate as the log of x to base 2."""
-    for given in ({"formulas": {"readout_x": log}}, {"seeds": [("naive", Agent("naive"), log)]}):
-        with pytest.raises(ModelUpdateError, match=r"write the log of x to base b as `log\(x\)/"):
-            PS.to_antimony(
-                [(_TRANSITION, "mass_action", "r1")], {"naive": Agent("naive")}, **given
-            )
+_LOG_BASE = r"write the log of x to base b as `log\(x\)/"
+_NO_FUNCTION = r"no function SBML has\. .* lower case"
 
 
 @pytest.mark.parametrize(
-    "call", ["Exp(naive)", "1 + LOG10(naive)", "Piecewise(naive, naive > 1, 0)", "log2(naive)"]
+    ("formula", "refusal"),
+    [
+        ("log(naive, 2)", _LOG_BASE),
+        ("log(10, naive)", _LOG_BASE),
+        ("log10(naive) + log(naive, 2)", _LOG_BASE),
+        ("Exp(naive)", _NO_FUNCTION),
+        ("1 + LOG10(naive)", _NO_FUNCTION),
+        ("Piecewise(naive, naive > 1, 0)", _NO_FUNCTION),
+        ("log2(naive)", _NO_FUNCTION),
+        ("k*(naive", "seed 'naive' is no formula"),
+    ],
 )
-def test_a_function_sbml_lacks_is_refused(call):
-    """The model was written with the call, and reading it back raised libSBML's bare error."""
-    for given in ({"formulas": {"readout_x": call}}, {"seeds": [("naive", Agent("naive"), call)]}):
-        with pytest.raises(ModelUpdateError, match=r"no function SBML has\. .* lower case"):
-            PS.to_antimony(
-                [(_TRANSITION, "mass_action", "r1")], {"naive": Agent("naive")}, **given
-            )
+def test_a_formula_sbml_reads_otherwise_or_lacks_is_refused(formula, refusal):
+    """libSBML reads `log(x, 2)` as the log of 2 to base x, a rate as the log of x to base 2. A
+    call SBML lacks was written into the model, whose reading back raised libSBML's bare error."""
+    with pytest.raises(ModelUpdateError, match=refusal):
+        PS._parse("seed 'naive'", formula)
+
+
+@pytest.mark.parametrize(
+    "given",
+    [{"formulas": {"readout_x": "log2(k)"}}, {"seeds": [("naive", Agent("naive"), "log2(k)")]},
+     # the notes read a seed before the model does
+     {"seeds": [("naive", Agent("naive"), "log2(k")], "notes": [], "targets": frozenset({"k"})}],
+)
+def test_a_readout_and_a_seed_are_refused_by_name(given):
+    with pytest.raises(ModelUpdateError, match="^(readout 'readout_x'|seed 'naive') "):
+        PS.to_antimony([(_TRANSITION, "mass_action", "r1")], {"naive": Agent("naive")}, **given)
 
 
 def test_a_readout_formula_reads_an_agent_only_through_amounts():

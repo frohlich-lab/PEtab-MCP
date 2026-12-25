@@ -1015,24 +1015,10 @@ def test_a_gain_is_found_whatever_else_its_formula_reads(formula):
     """A formula sympy did not read (a function it lacks, a model id it holds a function or a
     keyword by) had no roles and no amplitude: its scaling was fitted instead of solved, and its
     sigma judged in the un-normalised coordinate."""
-    import pandas as pd
     import sympy as sp
 
-    from petab_mcp import reconcile as R
-
+    p, R = _form_case("g*rho", [1.0], observable_formula=formula)
     assert R._formula_roles(formula, {"g"}) == {"g": R.INNER_TYPE_SCALING}
-    obs = pd.DataFrame(
-        {"observableId": ["o"], "observableFormula": [formula], "noiseFormula": ["g*rho"]}
-    ).set_index("observableId")
-    meas = pd.DataFrame(
-        {"observableId": ["o"], "simulationConditionId": ["c"], "time": [0.0], "measurement": [1.0]}
-    )
-    pdf = pd.DataFrame(
-        {"parameterScale": "lin", "lowerBound": 0.0, "upperBound": 9.0, "nominalValue": 1.0,
-         "estimate": 1},
-        index=pd.Index(["g", "rho"], name="parameterId"),
-    )
-    p = _upgraded(observable_df=obs, measurement_df=meas, parameter_df=pdf)
     g, rho = sp.symbols("g rho", real=True)
     assert R._observable_amplitude(p, "o", g * rho) == g
 

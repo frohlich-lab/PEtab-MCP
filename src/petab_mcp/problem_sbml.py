@@ -86,7 +86,13 @@ from . import mechanisms as M
 from . import reduction, regulation
 from .errors import MechanismError, ModelUpdateError
 from .protocols import Input, hold
-from .reconcile import SEED_INITIAL_VALUE, parse_formula, takes_log_base
+from .reconcile import (
+    SEED_INITIAL_VALUE,
+    _ast_nodes,
+    formula_identifiers,
+    parse_formula,
+    takes_log_base,
+)
 
 
 def to_antimony(
@@ -497,20 +503,22 @@ def _declare(
     return named
 
 
-def _parse(formula: str):
-    """An agent's ``formula`` as libSBML math, ``None`` if it does not read."""
-    if takes_log_base(formula):
-        raise ModelUpdateError(
-            f"{formula!r}: `log` takes one argument here; write the log of x to base b as "
-            "`log(x)/log(b)`"
-        )
+def _parse(what: str, formula: str):
+    """The ``formula`` an agent gives ``what`` as libSBML math, refused if SBML cannot hold it."""
     math = parse_formula(formula)
-    nodes = [] if math is None else _ast_nodes(math)
-    if unknown := sorted({n.getName() for n in nodes if n.getType() == libsbml.AST_FUNCTION}):
+    if math is None:
+        raise ModelUpdateError(f"{what} is no formula: {formula!r}")
+    if takes_log_base(math):
         raise ModelUpdateError(
-            f"{formula!r} calls {unknown}, no function SBML has. Its functions are written in lower "
-            "case, such as `exp(x)`, `sqrt(x)`, `log10(x)` and `piecewise(value, condition, "
-            "otherwise)`"
+            f"{what} = {formula!r}: `log` takes one argument here; write the log of x to base b "
+            "as `log(x)/log(b)`"
+        )
+    calls = {n.getName() for n in _ast_nodes(math) if n.getType() == libsbml.AST_FUNCTION}
+    if calls:
+        raise ModelUpdateError(
+            f"{what} = {formula!r} calls {sorted(calls)}, no function SBML has. Its functions are "
+            "written in lower case, such as `exp(x)`, `sqrt(x)`, `log10(x)` and "
+            "`piecewise(value, condition, otherwise)`"
         )
     return math
 
@@ -519,9 +527,7 @@ def _initial_expression(sbml_model, placeholder: str, species: str, formula: str
     """Replace the declared species' ``<key>_init`` with the expression its entry gives. A name
     the model does not hold becomes a parameter: a shipped row or a condition-table column fills
     it, and anything else is estimated from reconcile's seed."""
-    math = _parse(formula)
-    if math is None:
-        raise ModelUpdateError(f"seed {species!r} is no formula: {formula!r}")
+    math = _parse(f"seed {species!r}", formula)
     _parameters_for_unknown_names(sbml_model, math)
     for assignment in sbml_model.getListOfInitialAssignments():
         if assignment.getMath().isName() and assignment.getMath().getName() == placeholder:
@@ -549,9 +555,7 @@ def _readout_formula(
         raise ModelUpdateError(
             f"readout {readout!r} is a formula and also names something else in the model"
         )
-    math = _parse(formula)
-    if math is None:
-        raise ModelUpdateError(f"readout {readout!r} is no formula: {formula!r}")
+    math = _parse(f"readout {readout!r}", formula)
     if any(node.isName() and node.getName() == readout for node in _ast_nodes(math)):
         raise ModelUpdateError(
             f"readout {readout!r} = {formula!r} reads itself. A readout is not a parameter to "
@@ -712,12 +716,6 @@ def _drop_unreferenced_parameters(sbml_model) -> None:
     for parameter in list(sbml_model.getListOfParameters()):
         if parameter.getId() not in used:
             parameter.removeFromParentAndDelete()
-
-
-def _ast_nodes(node):
-    yield node
-    for i in range(node.getNumChildren()):
-        yield from _ast_nodes(node.getChild(i))
 
 
 def _refuse_chains(model: pysb.Model, emissions: list[M.Emission]) -> None:
@@ -997,7 +995,7 @@ def _input_free_readouts(
     if not (set_ or targets):
         return []
     declared = {
-        f"{name}_init": {n.getName() for n in _ast_nodes(_parse(amount)) if n.isName()}
+        f"{name}_init": formula_identifiers(amount)
         for name, _, amount in seeds
         if isinstance(amount, str)
     }
