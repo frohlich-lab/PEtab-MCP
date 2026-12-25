@@ -991,12 +991,15 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
             _form(a): f"{kind}_{i}" for kind, given in stated.items() for i, a in enumerate(given)
         }
         at = {form: p for form, p in position.items() if form in read_by}
+        # What the rule only gives back turns it once a species, as BioNetGen runs it.
+        once = {_form(agents[n]) for n in joint.given} - {_form(agents[n]) for n in scheme.reads}
         observables: dict[str, pysb.Observable] = {}
         amounts = {
             name: observables.setdefault(
                 at.get(_form(agents[name]), name),
                 pysb.Observable(f"{mint}_{at.get(_form(agents[name]), name)}",
                                 pysb.ComplexPattern(agent_pattern(model, agents[name]), None),
+                                match="species" if _form(agents[name]) in once else "molecules",
                                 _export=False),
             )
             for name in sorted(tokens)
@@ -1023,8 +1026,8 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
             steps=tuple(rows[i] for i in sorted(steps)),
             reaction=composed.to_json(),
             folded=tuple(sorted(folded)),
-            feedback=tuple(o.name for name, o in amounts.items() if net.forms(agents[name]) <= {
-                i for m, e in composed.makes if e > 0 for i in net.forms(m)}),
+            feedback=tuple(o.name for name, o in amounts.items() if (
+                net.forms(agents[name]) & net.there <= formed)),
         )
 
     policy_fn.indra_policy = "default"
@@ -1452,9 +1455,11 @@ def _coarse_grained(
             x.name not in has or _binds(s, x))]
         alike = {j for j, s in beside if any(_form(a) == form for a in named_agents(s))}
         any_ = {j for j, s in beside if any(_one(a, x) for a in named_agents(s))}
+        back_ = {j for j in aside if x.name not in has and any(
+            _form(a) == form for a in taken_and_made(over[j])[0])}
         # By the rows writing it alike, else by those taking it in any form (I{-pT14} read as I);
         # one the reaction takes, only as those rows see more of it.
-        if ways := next((got for by_ in (as_ | alike, any_) if (
+        if ways := next((got for by_ in (as_ | alike, any_, back_) if (
                 got := net.stands_for(x).keys() & by_)), None):
             drivers.append((x, [rows[j] for j in sorted(ways)],
                             net.sign(x, set(ways) if x.name in taken else None)))
@@ -1540,9 +1545,9 @@ def _own(over: tuple[Statement, ...], net: Network, back: dict[int, set[int]], s
 
 def _form(agent: Agent) -> tuple:
     """``agent`` as one input of a chain: its name and the states and partners it is written with,
-    so ``D{pS10}`` and ``D`` are two."""
-    return (agent.name, tuple(sorted(_facets(agent).items(), key=repr)),
-            tuple(sorted((b.agent.name, b.is_bound) for b in agent.bound_conditions)))
+    these in their own, so ``D{pS10}`` and ``D`` are two."""
+    return (agent.name, tuple(sorted(_facets(agent).items(), key=repr)), tuple(sorted(
+        ((*_form(b.agent), b.is_bound) for b in agent.bound_conditions), key=repr)))
 
 
 def _bare(agent: Agent) -> Agent:

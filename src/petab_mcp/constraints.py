@@ -381,7 +381,7 @@ def _subject(stmt):
 
 
 def _subjects(stmt) -> list:
-    """What drives ``stmt``: its catalyst, or the enzyme of a self-modification, or all that a
+    """What drives ``stmt``: its catalyst, or the enzyme of a self-modification, and all that a
     conversion gives back as it took it (K of ``S + K -> P + K``, A of ``S + A -> A + A``)."""
     from indra.statements import Conversion, SelfModification
 
@@ -389,11 +389,12 @@ def _subjects(stmt) -> list:
 
     if isinstance(stmt, SelfModification):
         return [stmt.enz]
-    if (subject := _catalyst(stmt)[0]) is None and isinstance(stmt, Conversion):
+    subjects = [] if (subject := _catalyst(stmt)[0]) is None else [subject]
+    if isinstance(stmt, Conversion):
         taken, made = ([name_key(x) for x in side] for side in (stmt.obj_from, stmt.obj_to))
-        return [x for x, key in zip(stmt.obj_from, taken)
-                if taken.count(key) <= made.count(key)]
-    return [] if subject is None else [subject]
+        subjects += [x for x, key in zip(stmt.obj_from, taken)
+                     if taken.count(key) <= made.count(key)]
+    return subjects
 
 
 # ------------------------------------------------------------------------------------- changes

@@ -282,12 +282,19 @@ def own_role(over: tuple[Statement, ...], i: int, agent: Agent) -> str | None:
 
 
 def taken_roles(over: tuple[Statement, ...], i: int) -> list[tuple[Agent, str]]:
-    """What row ``i`` of ``over`` takes, each with its role there (:func:`own_role`)."""
-    from .mechanisms import _bound_both, _states
+    """What row ``i`` of ``over`` takes, each as a scheme writes it: its role there
+    (:func:`own_role`), in the states the row turns."""
+    from .mechanisms import _bound_both, _plain, _states
+
+    def written(t: Agent, a: Agent) -> str:
+        was = _plain(get_site_pattern(a))
+        return ", ".join(f"{site}={(at[0] if isinstance(at, tuple) else at)!r}" for site, at in
+                         sorted(_plain(get_site_pattern(t)).items()) if site not in was)
 
     return [(t, role) for t in _bound_both(over[i])[0] if (role := next((
-        own_role(over, i, a) for a in role_agents(over[i]).values()
-        if a.name == t.name and _states(a).items() <= _states(t).items()), None))]
+        f"{name}({written(t, a)})" for a in role_agents(over[i]).values()
+        if a.name == t.name and _states(a).items() <= _states(t).items()
+        and (name := own_role(over, i, a))), None))]
 
 
 def _which(over: tuple[Statement, ...], name: str) -> tuple[Statement, str]:
@@ -546,6 +553,8 @@ class Joint:
     line: Line
     rate: str
     reads: tuple[str, ...]
+    #: Of these, what its rule takes and gives back (:meth:`over`).
+    given: tuple[str, ...] = ()
 
     def over(self, over: tuple[Statement, ...], prefix: str) -> Joint:
         """This scheme of the rows ``over`` of binding ``prefix``, its rate as BioNetGen runs it:
@@ -553,7 +562,7 @@ class Joint:
         the reaction."""
         from .mechanisms import _plain
 
-        agents, text, reads = _agents(over), self.rate, [*self.reads]
+        agents, text, given = _agents(over), self.rate, []
         lhs, rhs = list(self.line.lhs), list(self.line.rhs)
 
         def key(mols: tuple[Molecule, ...]) -> Counter:
@@ -583,10 +592,11 @@ class Joint:
                     f"binding {prefix!r}: its rule gives {mols[0].name} back, so its rate reads "
                     "it, as its row writes it: write one of its roles alone on both sides "
                     f"({', '.join(sorted(agents))})")
-            reads.append(name)
+            given.append(name)
             lhs.remove(mols), rhs.remove(same)
             text = f"{name}*({text})"
-        return Joint(replace(self.line, lhs=tuple(lhs), rhs=tuple(rhs)), text, tuple(reads))
+        return Joint(replace(self.line, lhs=tuple(lhs), rhs=tuple(rhs)), text,
+                     (*self.reads, *given), tuple(given))
 
 
 def joint_scheme(definition: dict, known_roles: list[str],
@@ -931,6 +941,12 @@ def _pattern_side(over, model, side, agents, fresh, whole=False):
                 raise MechanismError(f"{agent.name} has no site(s) {unknown}")
             for site, value in given.items():
                 state = value[0] if isinstance(value, tuple) else value
+                if made and (value is ANY or value is WILD or site in monomer.site_states
+                             and not isinstance(state, str)):
+                    raise MechanismError(
+                        f"`{mol.name}` makes {agent.name} new with its {site} left open: write it "
+                        "as it is made, "
+                        + _sites_text(agent.name, monomer.sites, monomer.site_states))
                 if isinstance(state, str) and state not in monomer.site_states.get(site, ()):
                     raise MechanismError(
                         f"`{mol.name}` names a state {state!r} {agent.name}'s site {site!r} does "

@@ -370,8 +370,8 @@ def to_antimony(
     # An amount a rate reads that nothing forms is 0 throughout: a scheme's `amount(...)`, a role a
     # written rate reads, or an input a chain implies, whether or not its net rate can be read. What
     # a joint binding's rows make is folded away: its own rule forms only what its reaction makes.
-    whole_of = {part: amount for amount, split in reduced.amounts.items()
-                for part in split.factors.values()}  # of a molecule split by its sites
+    whole_of = {part: amount for amount, of in reduced.amounts.items()  # of a molecule split by
+                for part in {*of.factors.values()} - {*of.split.totals}}  # its sites
     for e in emissions:
         if e.joint and e.prefix != e.joint[-1]:  # its binding's rules, read once
             continue
@@ -380,7 +380,7 @@ def to_antimony(
                                      | regulation._observables(rule.rate_reverse),
                                      key=lambda o: o.name):
                 amount = whole_of.get(observable, observable)
-                form = reduced.amounts.get(observable, observable)
+                form = reduced.amounts.get(amount, amount)
                 if reduction.reads(form, present) and (
                         not e.joint or amount.name in e.feedback
                         or reduction.formed_beside(model, reduced, form, present, e.rules)):
@@ -908,7 +908,7 @@ def _takes_folded(emission: M.Emission, over: list[Statement],
     """For a joint binding whose rule never fires: a form its scheme takes, none that is
     ``formed``, and what those of its rows making the form take, by role; made by none, how another
     writes the molecule."""
-    from .schemes import own_role, taken_roles
+    from .schemes import taken_roles
 
     over, given = tuple(over), [M._given(*M._bound_both(row)) for row in over]
     for x in M._molecules(Composed.from_json(emission.reaction).takes):
@@ -916,19 +916,18 @@ def _takes_folded(emission: M.Emission, over: list[Statement],
             continue
         head = f"Binding {JOIN.join(emission.joint)!r} takes `{M._agent_said(x)}`, which "
         if by := [i for i, of in enumerate(given) if M._feeds(of, x)]:
-            roles = dict.fromkeys(f"`{role}()`" for i in by for t, role in taken_roles(over, i)
+            roles = dict.fromkeys(f"`{role}`" for i in by for t, role in taken_roles(over, i)
                                   if not any(M._feeds(given[j], t) for j in by if j != i))
             names, one = " and ".join(repr(emission.joint[i]) for i in by), len(by) == 1
             return (head + f"its row{'s' * (not one)} {names} make{'s' * one}, folded away: in its "
                     f"scheme write what {'that row takes' if one else 'those take'}"
                     + f", {' and '.join(roles)}" * bool(roles) + ".")
-        if as_ := next(((emission.joint[i], role) for i, row in enumerate(over)
-                        for mine in [[a for a in M.named_agents(row) if a.name == x.name]]
-                        if not any(M._states(x).items() <= M._states(a).items() for a in mine)
-                        for a in mine if M._compatible(a, x, set())
-                        and (role := own_role(over, i, a))), None):
-            return (head + f"nothing forms: seed it, or in its scheme write {x.name} as row "
-                    f"{as_[0]!r} takes it, by its role alone, `{as_[1]}()`.")
+        as_ = next((f", or in its scheme write {x.name} as row {emission.joint[i]!r} takes it, "
+                    f"`{role}`" for i in range(len(over))
+                    for mine in [[(t, r) for t, r in taken_roles(over, i) if t.name == x.name]]
+                    if not any(M._states(x).items() <= M._states(t).items() for t, _ in mine)
+                    for t, role in mine if M._compatible(t, x, set())), "")
+        return f"{head}nothing forms: seed it{as_}."
     return None
 
 
