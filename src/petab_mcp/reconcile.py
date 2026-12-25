@@ -1027,8 +1027,9 @@ def _observation_rows(problem) -> list[tuple[str, dict[str, set[str | None]]]]:
     """Per distinct measurement, its observable and the roles of each parameter its formulas read,
     named there or filling a placeholder: in the observable formula the one :func:`_formula_roles`
     gives, and in the noise formula ``"sigma"`` if it is the whole of it. ``None`` is any other
-    reading, a noise formula's of an observable by its id included, every reading by an observable
-    whose noise is not normal, and a placeholder no formula reads."""
+    reading: a noise formula's of an observable by its id, an override's that is an expression of
+    it (``2*scale``), any by an observable whose noise is not normal, and a placeholder no formula
+    reads."""
     odf = problem.observable_df
     if odf is None or problem.measurement_df is None:
         return []
@@ -1055,8 +1056,10 @@ def _observation_rows(problem) -> list[tuple[str, dict[str, set[str | None]]]]:
                 filled.update(zip(names, split_overrides(cell)))
             row: dict[str, set[str | None]] = {}
             for name in read.keys() | filled.keys():
-                if (pid := filled.get(name, name)) in params:
-                    row.setdefault(pid, set()).update(read.get(name, {None}))
+                value = filled.get(name, name)
+                for pid in formula_symbols(value) & params:
+                    read_as = read.get(name, {None}) if pid == value else {None}
+                    row.setdefault(pid, set()).update(read_as)
             out.append((obs_id, row))
     return out
 

@@ -717,18 +717,20 @@ def test_held_out_scalings_are_the_overrides_the_problem_does_not_define():
 
 
 @pytest.mark.parametrize(
-    ("formula", "noise", "distribution", "cell"),
+    ("formula", "noise", "distribution", "cells"),
     [
         # accepted by pyPESTO 0.8.0, which solved it as if the noise did not read it
-        ("observableParameter1_obs_A * x", "0.1*obs_A + 0.05", "normal", "s_blot"),
+        ("observableParameter1_obs_A * x", "0.1*obs_A + 0.05", "normal", ["s_blot"]),
         # refused by pyPESTO, which raised out of the scorer
-        ("observableParameter1_obs_A * x", "1", "log-normal", "s_blot"),
-        ("observableParameter1_obs_A + x", "1", "normal", "s_blot"),
-        ("observableParameter1_obs_A * x", "1", "normal", "2*s_blot"),
+        ("observableParameter1_obs_A * x", "1", "log-normal", ["s_blot"]),
+        ("observableParameter1_obs_A + x", "1", "normal", ["s_blot"]),
+        ("observableParameter1_obs_A * x", "1", "normal", ["2*s_blot"]),
+        # one cell per experiment: AMICI, which takes no expression, raised after the build
+        ("observableParameter1_obs_A * x", "1", "normal", ["s_blot", "2*s_blot"]),
     ],
 )
 def test_a_held_out_scaling_with_no_closed_form_is_unsupported(
-    monkeypatch, formula, noise, distribution, cell
+    monkeypatch, formula, noise, distribution, cells
 ):
     """Said before anything is built, naming the scaling."""
     _never_build(monkeypatch)
@@ -738,7 +740,9 @@ def test_a_held_out_scaling_with_no_closed_form_is_unsupported(
             noiseFormula=noise, noiseDistribution=distribution
         )
     )
-    held = _rows("e_test").assign(observableParameters=cell)
+    held = pd.concat(
+        [_rows(e).assign(observableParameters=c) for e, c in zip(("e_test", "e_train"), cells)]
+    )
     out = V.score_problem(problem, held, build_dir="/tmp/x", model_name="m")
     assert out["status"] == V.STATUS_FLATTENING_REQUIRED and "['s_blot']" in out["reason"]
 

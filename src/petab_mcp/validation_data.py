@@ -406,9 +406,9 @@ def _unsolvable_reason(hier, scalings) -> str | None:
     solvable = solvable_parameters(hier)
     refused = sorted(s for s in scalings if solvable.get(s) != INNER_TYPE_SCALING)
     return (
-        f"the held-out scaling(s) {refused} cannot be solved analytically: each must be the one "
-        "factor of `scaling * expression + number`, the formula of an observable whose noise is "
-        "normal and does not read it"
+        f"the held-out scaling(s) {refused} cannot be solved analytically: each must be an "
+        "override by itself and the one factor of `scaling * expression + number`, the formula of "
+        "an observable whose noise is normal and does not read it"
         if refused
         else None
     )
