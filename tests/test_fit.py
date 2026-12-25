@@ -807,7 +807,7 @@ def test_a_sigma_is_still_solved_beside_a_scale_that_is_not(
     [
         (_observed, (f"{_O}*B + 0.5", _N, [("scale_B", "sigma_B")]), ["scale_B", "sigma_B"]),
         (
-            _scale_offset_problem,
+            scale_offset_problem,
             ("observableScale_obs_B * B + observableOffset_obs_B + 0.5",),
             ["offset_B", "scale_B"],
         ),
