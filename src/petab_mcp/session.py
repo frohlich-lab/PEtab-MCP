@@ -895,11 +895,7 @@ class PetabSession:
                     exc_info=True,
                 )
 
-        obs = {
-            str(x)
-            for x in (R.noise_sigma_ids(self.problem) | R.observable_scaling_ids(self.problem))
-        }
-        return fixed - ic - obs
+        return fixed - ic - R.observation_model_symbols(self.problem)
 
     def describe(self) -> dict[str, Any]:
         """A summary of the problem — model size, tables, free parameters, current fit metrics.

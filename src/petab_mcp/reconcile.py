@@ -831,18 +831,10 @@ def _column_symbols(df, *columns) -> set[str]:
     return set().union(*map(formula_symbols, cells))
 
 
-def _observable_and_measurement_symbols(problem) -> set[str]:
-    """Symbols referenced by the observable/noise formulas AND their measurement-level
-    ``observableParameters``/``noiseParameters`` overrides — shared by
-    :func:`table_referenced_symbols` (which also folds in condition-table symbols) and
-    :func:`observation_model_symbols` (which deliberately does NOT)."""
-    return noise_sigma_ids(problem) | observable_scaling_ids(problem)
-
-
 def table_referenced_symbols(problem) -> set[str]:
     """Symbols the *fixed* tables (observables, conditions) depend on."""
     return (
-        _observable_and_measurement_symbols(problem)
+        observation_model_symbols(problem)
         | condition_target_symbols(problem)
         | condition_value_symbols(problem)
     )
@@ -885,7 +877,7 @@ def observation_model_symbols(problem) -> set[str]:
     uses, and by letting its noise sigmas float to 20-60x their nominal scale — both
     let a fundamentally under-mechanistic model pass its own goodness-of-fit check.
     """
-    return _observable_and_measurement_symbols(problem)
+    return noise_sigma_ids(problem) | observable_scaling_ids(problem)
 
 
 def noise_sigma_ids(problem) -> set[str]:
@@ -908,9 +900,6 @@ def plausibility_sigma_ids(problem) -> set[str]:
     ``noiseParameters`` and ``observableParameters``). Scoring each as if it WERE the sd flagged
     them 900x "inflated" while the real sigmas read "collapsed", on a scale-degenerate manifold
     where which coordinate looks large is arbitrary.
-
-    Deliberately a SEPARATE function rather than a narrowing of ``noise_sigma_ids`` itself: that
-    primitive has other consumers with different needs.
     """
     return noise_sigma_ids(problem) - observable_scaling_ids(problem)
 

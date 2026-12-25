@@ -254,11 +254,7 @@ def _observed_symbol_ids(problem) -> set[str]:
     """
     from petab.v2.C import OBSERVABLE_FORMULA
 
-    ids: set[str] = set()
-    obs_df = getattr(problem, "observable_df", None)
-    if obs_df is not None and OBSERVABLE_FORMULA in obs_df.columns:
-        for formula in obs_df[OBSERVABLE_FORMULA]:
-            ids |= R.formula_symbols(formula)
+    ids = R._column_symbols(problem.observable_df, OBSERVABLE_FORMULA)
     sm = problem.model.sbml_model
     rules = {
         rule.getVariable(): R._ast_names(rule.getMath())
