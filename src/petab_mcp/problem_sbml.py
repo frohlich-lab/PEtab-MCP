@@ -307,10 +307,15 @@ def to_antimony(
         """The row making one of ``agents`` that a binding folds away, and that binding."""
         need = {(x.name, k, v) for x in agents for k, v in M._states(x).items()}
         names = {a.name for a in agents}
-        return next(((repr(p), repr(JOIN.join(j.joint))) for j in emissions for p in j.joint
-                     for taken, given in [taken_and_made(claims[p])]
-                     if need & M._forming(claims[p]) or names & (
-                         {a.name for a, k in given if k > 0} - {a.name for a in taken})), None)
+        for j in (j for j in emissions if j.joint and j.reaction):
+            makes = [x for x, k in Composed.from_json(j.reaction).makes if k > 0]
+            folded = need - {(x.name, k, v) for x in makes for k, v in M._states(x).items()}
+            for p in j.joint:
+                taken, given = taken_and_made(claims[p])
+                if folded & M._forming(claims[p]) or (names - {x.name for x in makes}) & (
+                        {a.name for a, k in given if k > 0} - {a.name for a in taken}):
+                    return repr(p), repr(JOIN.join(j.joint))
+        return None
 
     for e in (e for e in emissions if e.prefix in stuck and not e.joint):
         if by := folded_by(M._driving(claims[e.prefix])):
@@ -365,23 +370,27 @@ def to_antimony(
     # An amount a rate reads that nothing forms is 0 throughout: a scheme's `amount(...)`, a role a
     # written rate reads, or an input a chain implies, whether or not its net rate can be read. What
     # a joint binding's rows make is folded away: its own rule forms only what its reaction makes.
+    whole_of = {part: amount for amount, split in reduced.amounts.items()
+                for part in split.factors.values()}  # of a molecule split by its sites
     for e in emissions:
         if e.joint and e.prefix != e.joint[-1]:  # its binding's rules, read once
             continue
-        there = reduction.reached(model, reduced, e.rules) if e.joint else present
         for rule in (model.rules[r] for r in e.rules if r in model.rules.keys()):
             for observable in sorted(regulation._observables(rule.rate_forward)
                                      | regulation._observables(rule.rate_reverse),
                                      key=lambda o: o.name):
-                if reduction.reads(reduced.amounts.get(observable, observable), (
-                        present if observable.name in e.feedback else there)):
+                amount = whole_of.get(observable, observable)
+                form = reduced.amounts.get(observable, observable)
+                if reduction.reads(form, present) and (
+                        not e.joint or amount.name in e.feedback
+                        or reduction.formed_beside(model, reduced, form, present, e.rules)):
                     continue
                 if not e.joint:
                     raise MechanismError(_unformed(e, observable, e.amounts.get(
                         observable.name, str(observable.reaction_pattern))))
                 read = " and ".join(map(M._agent_said, M._as_agents(
                     tuple(claims[p] for p in e.joint),
-                    observable.reaction_pattern.complex_patterns)))
+                    amount.reaction_pattern.complex_patterns)))
                 raise MechanismError(
                     f"binding {JOIN.join(e.joint)!r}: its rate reads `{read}`, which nothing "
                     "outside the binding forms: read what the reaction takes, by the role of the "
@@ -897,27 +906,29 @@ def _refuse_chains(model: pysb.Model, emissions: list[M.Emission]) -> None:
 def _takes_folded(emission: M.Emission, over: list[Statement],
                   formed: Callable[[Agent], list[set[int]]]) -> str | None:
     """For a joint binding whose rule never fires: a form its scheme takes, none that is
-    ``formed``, that another of its rows writes the molecule otherwise than, best one making the
-    form, and that row's role for it."""
-    from .schemes import own_role
+    ``formed``, and what those of its rows making the form take, by role; made by none, how another
+    writes the molecule."""
+    from .schemes import own_role, taken_roles
 
+    over, given = tuple(over), [M._given(*M._bound_both(row)) for row in over]
     for x in M._molecules(Composed.from_json(emission.reaction).takes):
         if all(formed(x)):
             continue
-        states = {(x.name, k, v) for k, v in M._states(x).items()}
-        found = sorted(((states.isdisjoint(M._forming(row)), i, role)
-                        for i, row in enumerate(over)
+        head = f"Binding {JOIN.join(emission.joint)!r} takes `{M._agent_said(x)}`, which "
+        if by := [i for i, of in enumerate(given) if M._feeds(of, x)]:
+            roles = dict.fromkeys(f"`{role}()`" for i in by for t, role in taken_roles(over, i)
+                                  if not any(M._feeds(given[j], t) for j in by if j != i))
+            names, one = " and ".join(repr(emission.joint[i]) for i in by), len(by) == 1
+            return (head + f"its row{'s' * (not one)} {names} make{'s' * one}, folded away: in its "
+                    f"scheme write what {'that row takes' if one else 'those take'}"
+                    + f", {' and '.join(roles)}" * bool(roles) + ".")
+        if as_ := next(((emission.joint[i], role) for i, row in enumerate(over)
                         for mine in [[a for a in M.named_agents(row) if a.name == x.name]]
                         if not any(M._states(x).items() <= M._states(a).items() for a in mine)
                         for a in mine if M._compatible(a, x, set())
-                        and (role := own_role(tuple(over), i, a))), key=lambda f: f[:2])
-        if found:
-            other, i, role = found[0]
-            row = emission.joint[i]
-            return (f"Binding {JOIN.join(emission.joint)!r} takes `{M._agent_said(x)}`, which "
-                    + (f"nothing forms: seed it, or in its scheme write {x.name} as row {row!r} "
-                       if other else f"its row {row!r} makes, folded away: in its scheme write "
-                       f"{x.name} as that row ") + f"takes it, by its role alone, `{role}()`.")
+                        and (role := own_role(over, i, a))), None):
+            return (head + f"nothing forms: seed it, or in its scheme write {x.name} as row "
+                    f"{as_[0]!r} takes it, by its role alone, `{as_[1]}()`.")
     return None
 
 

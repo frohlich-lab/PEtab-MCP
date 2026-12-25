@@ -392,13 +392,15 @@ def amount(model: pysb.Model, reduction: Reduction, pattern, name: str):
 def reads(amount, present: set[int]) -> bool:
     """Whether ``amount`` (an observable, an expression over observables, an :class:`Amount`)
     reads a ``present`` species: every observable it multiplies does."""
+    return all(not present.isdisjoint(o.species) for o in _multiplied(amount))
+
+
+def _multiplied(amount) -> Iterable[pysb.Observable]:
     if isinstance(amount, Amount):
-        observables = amount.factors.values()
-    elif isinstance(amount, pysb.Expression):
-        observables = amount.expr.atoms(pysb.Observable)
-    else:
-        observables = [amount]
-    return all(not present.isdisjoint(o.species) for o in observables)
+        return amount.factors.values()
+    if isinstance(amount, pysb.Expression):
+        return amount.expr.atoms(pysb.Observable)
+    return [amount]
 
 
 def formed(model: pysb.Model, reduction: Reduction, pattern: pysb.MonomerPattern,
@@ -417,14 +419,13 @@ def formed(model: pysb.Model, reduction: Reduction, pattern: pysb.MonomerPattern
             for part in parts or [blocks[0]()]]
 
 
-def reached(model: pysb.Model, reduction: Reduction, but: Iterable[str] = ()) -> set[int]:
+def reached(model: pysb.Model, reduction: Reduction) -> set[int]:
     """The species (indices into ``model.species``) the start reaches when a rewritten rule's
-    reaction counts only once a species of its catalyst is reached, as the original rule's would;
-    without the rules ``but``."""
+    reaction counts only once a species of its catalyst is reached, as the original rule's would."""
     # A start the expansion holds no species for (none, when nothing fires from the first starts
     # and the made ones are seeded after) reaches nothing.
     present = {model.get_species_index(initial.pattern) for initial in model.initials} - {None}
-    waiting = {i for i, rx in enumerate(model.reactions) if not {*rx["rule"]} <= {*but}}
+    waiting = {*range(len(model.reactions))}
     while True:
         fire = {i for i in waiting if _enabled(model.reactions[i], reduction, present)}
         if not fire:
@@ -432,6 +433,18 @@ def reached(model: pysb.Model, reduction: Reduction, but: Iterable[str] = ()) ->
         for i in fire:
             present.update(model.reactions[i]["products"])
         waiting -= fire
+
+
+def formed_beside(model: pysb.Model, reduction: Reduction, amount, present: set[int],
+                  rules: Iterable[str]) -> bool:
+    """Whether ``amount`` (:func:`reads`) is there at the start, or another rule than ``rules``
+    makes it of the ``present`` species, more of it than it takes."""
+    start = present & {model.get_species_index(initial.pattern) for initial in model.initials}
+    beside = [rx for rx in model.reactions
+              if not {*rx["rule"]} <= {*rules} and _enabled(rx, reduction, present)]
+    return all(not start.isdisjoint(o.species) or any(
+        sum(i in o.species for i in rx["products"]) > sum(i in o.species for i in rx["reactants"])
+        for rx in beside) for o in _multiplied(amount))
 
 
 def fired(model: pysb.Model, reduction: Reduction, present: set[int]) -> set[str]:

@@ -376,19 +376,24 @@ def _reaction(stmt) -> tuple[list, list]:
 
 
 def _subject(stmt):
-    """What drives ``stmt``: its catalyst, or the enzyme of a self-modification, or what a
-    conversion gives back as it took it (K of ``S + K -> P + K``); ``None``."""
+    """What first drives ``stmt`` (:func:`_subjects`); ``None``."""
+    return next(iter(_subjects(stmt)), None)
+
+
+def _subjects(stmt) -> list:
+    """What drives ``stmt``: its catalyst, or the enzyme of a self-modification, or all that a
+    conversion gives back as it took it (K of ``S + K -> P + K``, A of ``S + A -> A + A``)."""
     from indra.statements import Conversion, SelfModification
 
     from .statements import _catalyst, name_key
 
     if isinstance(stmt, SelfModification):
-        return stmt.enz
+        return [stmt.enz]
     if (subject := _catalyst(stmt)[0]) is None and isinstance(stmt, Conversion):
         taken, made = ([name_key(x) for x in side] for side in (stmt.obj_from, stmt.obj_to))
-        return next((x for x, key in zip(stmt.obj_from, taken)
-                     if taken.count(key) == made.count(key)), None)
-    return subject
+        return [x for x, key in zip(stmt.obj_from, taken)
+                if taken.count(key) <= made.count(key)]
+    return [] if subject is None else [subject]
 
 
 # ------------------------------------------------------------------------------------- changes

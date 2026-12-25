@@ -281,6 +281,15 @@ def own_role(over: tuple[Statement, ...], i: int, agent: Agent) -> str | None:
                 f"{mine[-1]}_{i}" if mine else None)
 
 
+def taken_roles(over: tuple[Statement, ...], i: int) -> list[tuple[Agent, str]]:
+    """What row ``i`` of ``over`` takes, each with its role there (:func:`own_role`)."""
+    from .mechanisms import _bound_both, _states
+
+    return [(t, role) for t in _bound_both(over[i])[0] if (role := next((
+        own_role(over, i, a) for a in role_agents(over[i]).values()
+        if a.name == t.name and _states(a).items() <= _states(t).items()), None))]
+
+
 def _which(over: tuple[Statement, ...], name: str) -> tuple[Statement, str]:
     """The statement and role a molecule ``name`` reads: a joined statement's by its position
     (``sub_1``), else the first statement's."""
@@ -395,7 +404,9 @@ def _site_name(over: tuple[Statement, ...], role: str, site: str, agents: dict[s
         if name is None:
             raise MechanismError(f"`{ACT}` names no activity on {role}")
         return name
-    if site in agents:
+    # A molecule by its name, `TP53(enz=None)`, may write one the rows call ENZ, not the role.
+    if site in agents and (role in agents or all(
+            get_binding_site_name(a) != site for s in over for a in named_agents(s))):
         return get_binding_site_name(agents[site])
     return site
 

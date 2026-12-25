@@ -41,7 +41,6 @@ from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
 from functools import lru_cache, partial
 from itertools import count, permutations
-from itertools import product as _product
 
 import pysb
 import sympy
@@ -958,8 +957,9 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                             and not any(_one(t, y) for t in _reactants(acting[k]))]
                     led |= {i for i in paths[_form(own)].get(k, ()) if i in by or not any(
                         _feeds(_given(*_bound_both(chain[i])), y) for y in acts)}
-            while grew := {k for k, of in own_of.items() if not of
-                           and feeders(chain, k, steps, takes).keys() & led} - led:
+            while grew := {k for k, of in own_of.items() if not of and feeders(
+                    chain, k, steps, takes).keys() & led or any(
+                        (k, i) in given for i in led)} - led:  # or turning its catalyst over
                 led |= grew
             return led
 
@@ -1317,47 +1317,6 @@ def _turn(stmt: Statement) -> tuple[str, tuple, object]:
     return name, key, value
 
 
-def _links(a: Statement, b: Statement) -> set[str]:
-    """How ``a`` drives ``b``, a link of a causal chain: ``"catalyst"`` where it changes the agent
-    that drives ``b``, its catalyst or the enzyme of a self-modification
-    (:func:`constraints._subject`), as ``RAF phosphorylates MEK`` drives ``MEK{p} phosphorylates
-    ERK``; ``"takes"`` where it makes an agent ``b`` takes (``A -> B`` before ``B -> C``);
-    ``"input"`` where a control row acts on a state ``b`` turns too. All need the forms to agree but
-    for the states ``a`` changes: inhibiting E in the nucleus drives no row of E in the cytoplasm.
-    """
-    from .constraints import _subject
-    from .statements import taken_and_made
-
-    driver, out = _subject(b), set()
-    given = [(x, c or set()) for x, c in _given(*_bound_both(a))]
-    if driver is not None and any(x.name == driver.name and _compatible(x, driver, c) for x, c in [
-            *given, *((x, set()) for x in taken_and_made(a)[0])]):
-        out.add("catalyst")
-    # A control row turns one state and a binding holds its members back, so what they turn drives
-    # ``b`` in either value; a step feeds it only what it makes, as made (a kinase and phosphatase
-    # of one site act side by side).
-    either = isinstance(a, (*_CONTROL, Complex))
-    if any(x.name == t.name and _compatible(x, t, c if either else set()) for x, c in given
-           for t in taken_and_made(b)[0]):
-        # A control row on the state ``b`` turns too drives it as an input, feeding it nothing
-        # (cetuximab before EGF's activation of EGFR, a GEF before a GAP).
-        out.add("input" if isinstance(a, _CONTROL) and _turn(a)[1] in _turns(b).get(
-            _turn(a)[0], {}) else "takes")
-    return out
-
-
-def _far(links: dict, steps: set[int], rows: range) -> list[int]:
-    """How far each of a chain's ``rows`` is from its reaction's ``steps``, over its ``links``
-    (:func:`_links`): 1 for a row driving one, 2 for one driving that; past them all for a row
-    reaching none."""
-    near, ring, depth = dict.fromkeys(steps, 0), {*steps}, 0
-    while ring:
-        depth += 1
-        ring = {i for (i, j), how in links.items() if how and j in ring and i not in near}
-        near |= dict.fromkeys(ring, depth)
-    return [near.get(i, len(rows)) for i in rows]
-
-
 def _compatible(x: Agent, y: Agent, moved: set[tuple]) -> bool:
     """Whether ``x`` and ``y`` may be one form: no state both write differs, nor a partner one has
     bound the other has free (:func:`_states`), but for ``moved``."""
@@ -1422,7 +1381,7 @@ def _coarse_grained(
     (:func:`_refuse_half_written`), a molecule made where the chain does not place it
     (:func:`_refuse_placed_apart`), a site written on one side only (:func:`_refuse_unpaired`), a
     row no path leads from, and a scheme that is no sum of their reactions."""
-    from .constraints import _subject
+    from .constraints import _subject, _subjects
     from .schemes import ACT
     from .statements import taken_and_made
 
@@ -1449,19 +1408,10 @@ def _coarse_grained(
         if x.activity is not None and all(t.name != x.name for t in composed.takes) and (
                 not said & {ACT, x.activity.activity_type}):
             x.activity = None
-    refused = None
-    # What its rows leave bound to a molecule used up they free, or, by its own choice, it takes.
-    for whole in (False, *([True] * (not joint.line.delete_molecules))):
-        summed = Reactions(over, rows, scheme, whole)
-        if summed.large:
-            summed.refuse_large()
-        try:
-            steps, through, round_ = summed.add_up(joint.line.text, over, rows, composed.takes)
-            break
-        except MechanismError as error:
-            refused = refused or error
-    else:
-        raise refused
+    summed = Reactions(over, rows, scheme)
+    if summed.large:
+        summed.refuse_large()
+    steps, through, round_ = summed.add_up(joint.line.text, over, rows, composed.takes)
     aside = set(back := ways_back(over, steps, composed.takes))
     kept = {a.name for s in over for a in named_agents(s) if _n(a.name) in round_}
     net = network(over, rows, composed, frozenset(steps | through))
@@ -1476,8 +1426,8 @@ def _coarse_grained(
             f"binding {prefix!r}: each of its rows is a step of its scheme's reaction, "
             f"`{joint.line.text}`, or drives it, but no path leads from {loose} to what that "
             "makes: each row built alone, no rule of theirs leaves what a rule on the way to it "
-            "reads, but by undoing it. " + (f"{form}, or b" if (form := _form_missed(
-                over, rows, [rows.index(p) for p in loose], steps)) else "B") + "ind them apart")
+            "reads, but by undoing it. Write what one row makes and another takes or acts by in "
+            "one form, every state of it (`C{activity:on}`, not `C`), or bind them apart")
     folded = _folded(over, aside, composed, kept)
 
     # What drives the reaction, each by the rows it takes part in: those it catalyses, as they
@@ -1488,12 +1438,12 @@ def _coarse_grained(
     has = {a.name for a in _molecules([*takes, *(x for x, _ in makes)])}
     cycled = _round(over, aside, steps, takes) - {_n(n) for n in has}
     taken = {a.name for i in steps for a in taken_and_made(over[i])[0]} - set(kept)
-    by = [_subject(s) for s in over]
+    by = [_subjects(s) for s in over]
     fed = [_given(*_bound_both(s)) for i, s in enumerate(over) if i not in aside]
     drivers = []
     for form, x in {_form(a): a for s in over for a in named_agents(s)}.items():
-        as_ = {j for j, c in enumerate(by) if c is not None and _form(c) == form} or {
-            j for j, c in enumerate(by) if c is not None and c.name == x.name and (
+        as_ = {j for j, cs in enumerate(by) for c in cs if _form(c) == form} or {
+            j for j, cs in enumerate(by) for c in cs if c.name == x.name and (
                 x.name not in has or any(_feeds(g, c) for g in fed))}
         as_ |= {j for j, s in enumerate(over) if (
             x.name in kept if j in steps else j in aside and _n(x.name) in cycled
@@ -1509,78 +1459,9 @@ def _coarse_grained(
             drivers.append((x, [rows[j] for j in sorted(ways)],
                             net.sign(x, set(ways) if x.name in taken else None)))
         # A step's, whose mark nothing further reads (K of two marks, one step).
-        elif ways := {j for j in steps if by[j] is not None and _form(by[j]) == form}:
+        elif ways := {j for j in steps for c in by[j] if _form(c) == form}:
             drivers.append((x, [rows[j] for j in sorted(ways)], 1))
     return drivers, composed, folded, steps, through, aside, net, sides
-
-
-def _form_missed(over: tuple[Statement, ...], rows: list[str], loose: list[int],
-                 steps: set[int]) -> str:
-    """The form to write where a row of ``loose``, rows of a chain ``over`` driving nothing, leaves
-    a molecule in a state another row takes it in or acts in unwritten (C of `F inhibits C`, `C ->
-    B`; BAD of `AKT phosphorylates BAD`, `BAD binds BCL2`, in either), nearest the reaction, its
-    ``steps``, first; else :func:`_form_unmet`."""
-    from .constraints import _subject
-    from .statements import taken_and_made
-
-    every = range(len(over))
-    far = _far({(i, j): _links(over[i], over[j]) for i, j in permutations(every, 2)}, steps, every)
-
-    def in_(t: Agent, x: Agent, keys: set[tuple]) -> Agent | None:  # as ``x`` is in all of ``keys``
-        if not keys <= _states(x).keys():
-            return None
-        out = _with_facets(t, x, {k for k in keys if k[0] != "bond"})
-        out.bound_conditions += [b for b in x.bound_conditions
-                                 if ("bond", _n(b.agent.name)) in keys]
-        return out
-
-    for i, j in sorted(((i, j) for i in loose for j in every if i != j),
-                       key=lambda ij: (far[ij[1]], far[ij[0]], ij)):
-        taken, made = _bound_both(over[i])
-        acts = [s] if (s := _subject(over[j])) is not None else []
-        for (m, keys), t in _product(_given(taken, made), [*acts, *taken_and_made(over[j])[0]]):
-            if keys is None or m.name != t.name or not _compatible(m, t, set()):
-                continue
-            asks = {k for k in keys - _states(t).keys()
-                    if k not in _turns(over[j]).get(t.name, {})}
-            kinds = [k[1] for k in _states(t) if k[0] == "activity"]
-            if kinds and any(k[0] == "activity" for k in asks):
-                return (f"Rows {rows[i]!r} and {rows[j]!r} write {t.name}'s "
-                        f"`{next(k[1] for k in asks if k[0] == 'activity')}` and `{kinds[0]}` "
-                        "activities: write one activity for both")
-            if not asks:
-                continue
-            after, before = m, next(x for x in taken if x.name == m.name)
-            if isinstance(over[i], _CONTROL):  # what a control row turns acts active
-                after, before = (m, None) if _turn(over[i])[2] else (before, None)
-            forms = [_agent_said(x) for y in (after, before)
-                     if y is not None and (x := in_(t, y, asks)) is not None]
-            verb = "acts as" if acts and t is acts[0] else "takes"
-            return (f"Row {rows[j]!r} {verb} `{_agent_said(t)}` whichever state row {rows[i]!r} "
-                    f"leaves it in: write the one it {verb} (`{'` or `'.join(forms)}`)")
-    return next((x for i in sorted(loose, key=lambda i: far[i])
-                 if (x := _form_unmet(over, rows, i))), "")
-
-
-def _form_unmet(over: tuple[Statement, ...], rows: list[str], i: int) -> str:
-    """The form to write where a conversion, row ``i`` of a chain ``over``, makes what another row
-    takes in another (ASP made where it starts, taken from the mitochondria), or takes unwritten
-    what it turns it to (`S -> S{@nucleus}` where S starts there); else empty."""
-    from .statements import taken_and_made
-
-    taken, given = taken_and_made(over[i])
-    made = [(m, _states(m)) for m, e in given if e > 0 and isinstance(over[i], Conversion)]
-    for j, s in enumerate(over):
-        for t, (m, new) in _product(taken_and_made(s)[0], made):
-            if j != i and t.name == m.name and {
-                    kv for kv in _states(t).items() if kv[1]} - new.items() and not any(
-                    _one(x, t) for x in taken):
-                return (f"Row {rows[i]!r} makes `{_agent_said(m)}`, which row {rows[j]!r} takes as "
-                        f"`{_agent_said(t)}`: write one form for both")
-    for t, (m, new) in _product(taken, made):
-        if t.name == m.name and any(k[0] != "bond" for k in new.keys() - _states(t).keys()):
-            return f"Write the state or location row {rows[i]!r} takes `{_agent_said(t)}` in"
-    return ""
 
 
 def _round(over: tuple[Statement, ...], back: Iterable[int], steps: set[int],
@@ -1608,7 +1489,7 @@ def _own(over: tuple[Statement, ...], net: Network, back: dict[int, set[int]], s
     a way back (``back``, :func:`influence.ways_back`) with none, but for what goes round it (F of
     `F + S{pS1} -> FS`, `FS -> F + S{-pS1}`); and for one only turned back that takes nothing else
     (S of `S -> SX`, `SX -> S` beside `S -> P`)."""
-    from .constraints import _subject
+    from .constraints import _subjects
     from .statements import taken_and_made
 
     both = [taken_and_made(s) for s in over]
@@ -1626,8 +1507,8 @@ def _own(over: tuple[Statement, ...], net: Network, back: dict[int, set[int]], s
         return any(b.is_bound for t in both[k][0] for b in t.bound_conditions)
 
     for k in sorted(range(len(over)), key=lambda k: (k not in back, bound(k), k)):
-        if (c := _subject(row := over[k])) is not None:
-            found[k] = [c]
+        if by := _subjects(row := over[k]):
+            found[k] = by
             continue
         taken = both[k][0]
         if k in through and all(net.forms(t) & along for t in taken):
@@ -2002,7 +1883,7 @@ def _as_agents(over: tuple[Statement, ...], cps: list[pysb.ComplexPattern]) -> l
         named[_n(a.name)] = _bare(a)
         for key, value in [*_facets(a).items(), *(
                 ((k, v) for s in over for k, v in _turns(s).get(a.name, {}).items()))]:
-            for v in (True, False) if isinstance(value, bool) else (value,):
+            for v in (True, False) if isinstance(value, bool) else [value] * (value is not None):
                 (site, at), = _plain(get_site_pattern(
                     _started(Agent(a.name), {key}, {key: v}) if key[0] != "mut" else Agent(
                         a.name, mutations=[MutCondition(key[1], key[2], v)]))).items()

@@ -834,7 +834,7 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
          r"no path leads from \['r1'\] to what that makes"),
         ((Conversion(None, [_A], [_B]),
                 DecreaseAmount(None, Agent("B", bound_conditions=[BoundCondition(_C)]))),
-         "kcat", r"Row 'r1' makes `B`, which row 'r2' takes as `B\{!C\}`"),
+         "kcat", r"no path leads from \['r1'\]"),
         ((DecreaseAmount(None, Agent("E")), Phosphorylation(Agent("E"), _A, "S", "2")),
          "kcat", r"row 'r1' folds into its rate with nothing carrying its effect"),
         # The input the last row changes, its reactant, carries nothing of the row it drives:
@@ -847,7 +847,7 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
         # Two rows making what the last steps take, of two molecules: two reactions.
         ((Conversion(None, [_A], [_C]), Conversion(None, [Agent("D")], [_C]),
                 Conversion(None, [_C], [_B])), "kcat",
-         r"makes some of what row 'r2' makes another way, `D -> C`"),
+         r"by row 'r2', its rows do another way, `D -> B`"),
     ],
 )
 def test_a_chain_is_refused_where_its_rows_do_not_drive_its_end(stmts, rate, match):
