@@ -49,12 +49,13 @@ from __future__ import annotations
 
 import ast
 import re
+from collections import Counter
 from copy import deepcopy
 from dataclasses import dataclass, replace
 
 import pysb
 import sympy
-from indra.assemblers.pysb.assembler import _n, mod_acttype_map
+from indra.assemblers.pysb.assembler import _n, get_site_pattern, mod_acttype_map
 from indra.assemblers.pysb.sites import get_binding_site_name, get_mod_site_name, states
 from indra.statements import (
     Agent,
@@ -539,24 +540,38 @@ class Joint:
         """This scheme of the rows ``over`` of binding ``prefix``, its rate as BioNetGen runs it:
         what its rule takes and gives back, by whichever of its names, read by its role and out of
         the reaction."""
-        from .mechanisms import _role_of
+        from .mechanisms import _plain
 
         agents, text, reads = _agents(over), self.rate, [*self.reads]
         lhs, rhs = list(self.line.lhs), list(self.line.rhs)
 
-        def key(mols: tuple[Molecule, ...]) -> list[tuple]:
-            return [(name_key(_molecule_agent(over, m.name, agents)), m.sites) for m in mols]
+        def key(mols: tuple[Molecule, ...]) -> Counter:
+            """The complex ``mols`` write, whichever molecule first, a role with its partners."""
+            each = [(_molecule_agent(over, m.name, agents), m) for m in mols]
+            out = Counter()
+            for a, m in each:
+                out[site_key(a, {_site_name(over, m.name, s, agents): v for s, v in m.sites})] += 1
+                out.update(site_key(b.agent, {get_binding_site_name(a): ANY})
+                           for b in a.bound_conditions if b.is_bound
+                           and all(b.agent.name != x.name for x, _ in each))
+            return out
+
+        def site_key(a: Agent, sites: dict) -> tuple[str, frozenset]:
+            """``a`` and ``sites`` as written, whichever bond a number is."""
+            return a.name, frozenset((s, *(ANY if isinstance(x, int) else x for x in (
+                v if isinstance(v, tuple) else (v,)))) for s, v in (
+                    _plain(get_site_pattern(a)) | sites).items())
 
         for mols in self.line.lhs:
             if (same := next((x for x in rhs if key(x) == key(mols)), None)) is None:
                 continue
-            name = next((m.name for m in (mols[0], same[0]) if m.name in agents), None)
-            if len(mols) > 1 or mols[0].sites or name is None:
-                role = name or _role_of(agents.items(), _molecule_agent(over, mols[0].name, agents))
+            wrote = [m.name for m in (*mols, *same) if m.name in agents]
+            if (name := next((role for role in (*wrote, *sorted(agents)) if key(
+                    (Molecule(role, ()),)) == key(mols)), None)) is None:
                 raise MechanismError(
                     f"binding {prefix!r}: its rule gives {mols[0].name} back, so its rate reads "
-                    "it, as its row writes it: write the role alone on both sides"
-                    + (f", `{role}()`" if role else f" ({', '.join(sorted(agents))})"))
+                    "it, as its row writes it: write one of its roles alone on both sides "
+                    f"({', '.join(sorted(agents))})")
             reads.append(name)
             lhs.remove(mols), rhs.remove(same)
             text = f"{name}*({text})"

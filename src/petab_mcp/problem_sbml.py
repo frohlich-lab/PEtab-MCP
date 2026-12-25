@@ -210,11 +210,7 @@ def to_antimony(
         if e.joint for a in M.named_agents(stmt)
     } - ruled - {_n(a.name) for a in entities.values()} - set(declared) - set(held)
     # Nor is what only folded rows make (B of A -> B -> C, ES of E + S -> ES -> E + P).
-    folded_only |= {name for e in emissions for f in e.folded_forms
-                    for name in [_n(Agent._from_json(f["agent"]).name)]
-                    if (f["any"] or f.get("new")) and name not in {
-                        _n(a.name) for a in Composed.from_json(e.reaction).real_agent_list()}
-                    } - set(held)
+    folded_only |= {name for e in emissions for name in e.folded} - set(held)
     _seed(
         model,
         [m for m in model.monomers if (m.name not in made or m.name in held)
@@ -260,9 +256,6 @@ def to_antimony(
         return reduction.formed(model, reduced, M.agent_pattern(
             as_written or model, a, partners=False)[0], present)
 
-    M.refuse_unfaithful(
-        rows, emissions, as_written or model, formed,
-        [rx for rx in model.reactions if present.issuperset(rx["reactants"])])
     if notes is not None:
         empty = sorted((synthesised & reached) - held.keys() - declared)
         if empty:
@@ -370,30 +363,30 @@ def to_antimony(
             )
         )
     # An amount a rate reads that nothing forms is 0 throughout: a scheme's `amount(...)`, a role a
-    # written rate reads, or an input a chain implies, whether or not its net rate can be read.
+    # written rate reads, or an input a chain implies, whether or not its net rate can be read. What
+    # a joint binding's rows make is folded away: its own rule forms only what its reaction makes.
     for e in emissions:
         if e.joint and e.prefix != e.joint[-1]:  # its binding's rules, read once
             continue
-        stated = {kind: [Agent._from_json(a) for a in given] for kind, given in e.implied.items()}
+        there = reduction.reached(model, reduced, e.rules) if e.joint else present
         for rule in (model.rules[r] for r in e.rules if r in model.rules.keys()):
             for observable in sorted(regulation._observables(rule.rate_forward)
                                      | regulation._observables(rule.rate_reverse),
                                      key=lambda o: o.name):
-                found = regulation._READ.search(observable.name)
-                s = found and regulation.position(found.group(1))
-                role = s and s.rpartition("_")[0] in stated
-                written = e.amounts.get(observable.name, str(observable.reaction_pattern))
-                if reduction.reads(reduced.amounts.get(observable, observable), present):
+                if reduction.reads(reduced.amounts.get(observable, observable), (
+                        present if observable.name in e.feedback else there)):
                     continue
-                if role:
-                    raise MechanismError(
-                        f"binding {JOIN.join(e.joint)!r}: its rate reads "
-                        f"`{regulation._said(s, stated)}`, but nothing in "
-                        f"the model forms {regulation._agent(stated, s)}, so the rate "
-                        "does not change with it. Add the statement that forms it, declare it "
-                        "present in `seeds`, or rewrite the binding's rows"
-                    )
-                raise MechanismError(_unformed(e, observable, written))
+                if not e.joint:
+                    raise MechanismError(_unformed(e, observable, e.amounts.get(
+                        observable.name, str(observable.reaction_pattern))))
+                read = " and ".join(map(M._agent_said, M._as_agents(
+                    tuple(claims[p] for p in e.joint),
+                    observable.reaction_pattern.complex_patterns)))
+                raise MechanismError(
+                    f"binding {JOIN.join(e.joint)!r}: its rate reads `{read}`, which nothing "
+                    "outside the binding forms: read what the reaction takes, by the role of the "
+                    "row taking it, bind a row that forms it apart, or declare it present in "
+                    "`seeds`")
     if notes is not None:
         # On the reduced rules' expansion, where a catalyst is its amount (:mod:`reduction`).
         constant = {

@@ -72,6 +72,7 @@ doi:10.1529/biophysj.105.060533; Conzelmann et al. 2006, BMC Bioinformatics 7:34
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from itertools import product
 from math import prod
@@ -416,13 +417,14 @@ def formed(model: pysb.Model, reduction: Reduction, pattern: pysb.MonomerPattern
             for part in parts or [blocks[0]()]]
 
 
-def reached(model: pysb.Model, reduction: Reduction) -> set[int]:
+def reached(model: pysb.Model, reduction: Reduction, but: Iterable[str] = ()) -> set[int]:
     """The species (indices into ``model.species``) the start reaches when a rewritten rule's
-    reaction counts only once a species of its catalyst is reached, as the original rule's would."""
+    reaction counts only once a species of its catalyst is reached, as the original rule's would;
+    without the rules ``but``."""
     # A start the expansion holds no species for (none, when nothing fires from the first starts
     # and the made ones are seeded after) reaches nothing.
     present = {model.get_species_index(initial.pattern) for initial in model.initials} - {None}
-    waiting = set(range(len(model.reactions)))
+    waiting = {i for i, rx in enumerate(model.reactions) if not {*rx["rule"]} <= {*but}}
     while True:
         fire = {i for i in waiting if _enabled(model.reactions[i], reduction, present)}
         if not fire:

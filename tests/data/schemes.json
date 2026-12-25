@@ -94,7 +94,7 @@
  "AKT1 phosphorylates BAD at S136 | PPP2CA dephosphorylates BAD at S136 | BAD{-pS136} + BCL2L1 -> BAD{-pS136, !BCL2L1}": ["obj_from_0_2(bcl2l1=None) + obj_from_1_2(bad=None) >> obj_to()"],
  "AST + ASP -> AST{activity:on} + OAA | AST{activity:on} + AKG -> AST{activity:off} + GLU": ["obj_from_1_0() + obj_from_1_1() >> obj_to_1_0() + obj_to_1_1()"],
  "ATM phosphorylates TP53 at S15 | MDM2 binds TP53{-pS15} | TP53{~MDM2} increases CDKN1A": ["None >> obj()"],
- "ATP + GLC -> ADP + G6P by HK | ADP + PEP -> ATP + PYR by PKM | AMPK + ADP -> AMPK{!ADP}": ["obj_from_0_2(adp=None) + obj_from_1_2(ampk=None) >> obj_to_2()", "obj_from_0_2(adp=None) + obj_from_1_0() + obj_from_0_1() >> obj_to_1_0() + obj_to_1_1()"],
+ "ATP + GLC -> ADP{~AMPK} + G6P by HK | ADP{~AMPK} + PEP -> ATP + PYR by PKM | AMPK + ADP -> AMPK{!ADP}": ["obj_from_0_2(adp=None) + obj_from_1_2(ampk=None) >> obj_to_2()"],
  "AXIN binds BCAT | BCAT{!AXIN} binds BTRC | BCAT{!BTRC} is degraded": ["members_1_0(axin=None, btrc=None) >> None"],
  "A{!B} -> A + B by P | A{~B} + B -> A{!B} by K": ["obj_from_0_1() + obj_from_1_1(a=None) >> obj_from_0()"],
  "A{-pS1} + ATP -> A{pS1} + ADP by E | C + ADP -> A + ATP by G": ["obj_from_0_1() >> obj_to_0_0()"],

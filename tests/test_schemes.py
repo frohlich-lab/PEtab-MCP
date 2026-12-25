@@ -758,21 +758,14 @@ def test_a_joint_rate_has_an_enzyme_only_where_it_reads_it(rate, read):
             for mp in cp.monomer_patterns} == read
 
 
-def test_a_chain_records_the_forms_its_conversions_fold_away():
-    """B of A -> B -> C, every form; ERK between its two phosphorylations; MEK in the state RAF
-    phosphorylates it in."""
+def test_a_chain_records_the_molecules_its_conversions_fold_away():
+    """B of A -> B -> C; ERK between its two phosphorylations is the reaction's own."""
     _, (_, end) = _joint("k", Conversion(None, [_A], [_B]), Conversion(None, [_B], [_C]),
                          parameters=["k"])
-    assert [(Agent._from_json(f["agent"]).name, f["any"]) for f in end.folded_forms] == [
-        ("B", True)]
+    assert end.folded == ("B",)
     _, (_, end) = _joint("k", Phosphorylation(_MEK, _ERK, "T", "185"),
                          Phosphorylation(_MEK, _P_ERK, "Y", "187"), parameters=["k"])
-    (form,) = end.folded_forms
-    assert str(Agent._from_json(form["agent"])) == "ERK(mods: (phosphorylation, T, 185))"
-    _, (_, end) = _joint("k*enz_0", _RAF_MEK, _MEK_ERK, parameters=["k"])
-    (form,) = end.folded_forms
-    assert (str(Agent._from_json(form["agent"])), form["any"]) == (
-        "MEK(mods: (phosphorylation, S, 218))", False)
+    assert not end.folded
 
 
 @pytest.mark.parametrize("lone_first", [True, False])
@@ -848,9 +841,9 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
         # RAF -> MEK -> RAF{pS338} at `kcat` is MEK held constant.
         ((_RAF_MEK, Phosphorylation(_P_MEK, _RAF, "S", "338")), "kcat",
          r"row 'r1' folds into its rate with nothing carrying its effect"),
-        # What the reaction makes acts on it only with the product present, which J holds absent.
+        # What the reaction makes acts on it: feedback, which its rate reads.
         ((Inhibition(_B, _A), Conversion(None, [_A_ON], [_B])), "kcat",
-         r"a path leads from row 'r1' only through what its reaction makes"),
+         r"row 'r1' .*: B, an input of it, is read nowhere: read it by its role"),
         # Two rows making what the last steps take, of two molecules: two reactions.
         ((Conversion(None, [_A], [_C]), Conversion(None, [Agent("D")], [_C]),
                 Conversion(None, [_C], [_B])), "kcat",

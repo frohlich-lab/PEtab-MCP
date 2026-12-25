@@ -115,8 +115,9 @@ def net_rate(model: pysb.Model, rules, stmt,
     amounts = {i: sympy.Integer(0) if i in products else held(i) for i in made | used | observed}
     inputs = {key: (sympy.Symbol(f"[{key}]", positive=True), free - products, found)
               for key, (free, found, _) in (taken or {}).items()}
-    for key, (*_, raises) in (taken or {}).items():
-        amounts |= {i: held(i) * inputs[key][0] for i in inputs[key][1] & used if raises}
+    raising = [inputs[key][:2] for key, (*_, raises) in (taken or {}).items() if raises]
+    for i in used & set().union(*(free for _, free in raising)):
+        amounts[i] = held(i) * sympy.Mul(*(symbol for symbol, free in raising if i in free))
 
     def input_read(o: pysb.Observable) -> sympy.Expr | None:
         """The input the reaction takes whose molecules ``o`` counts, free among them (S, bound to
