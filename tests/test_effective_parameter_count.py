@@ -93,6 +93,30 @@ def test_a_parameter_the_data_cannot_see_counts_nothing():
     assert k_eff == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize("stiff", [1.0, 1e7])
+def test_the_sensitivities_noise_determines_no_parameter(stiff):
+    """REGRESSION: a relative noise of 1e-7 in the sensitivities of two identical columns counted as
+    a direction the data determine: up to 5 more effective parameters, and twice that in TIC."""
+    rng = np.random.default_rng(0)
+    r, res = rng.normal(size=(12, 3)) * [stiff, 1.0, 1.0], rng.normal(size=12)
+    X = r[:, [0, 0, 1, 2]] * (1 + 1e-7 * rng.normal(size=(12, 4)))
+    assert _k_eff(X, res)[0] == pytest.approx(_k_eff(r, res)[0], abs=1e-3)
+
+
+def test_the_effective_count_does_not_depend_on_a_parameters_unit():
+    """REGRESSION: a parameter with sensitivities of 1e9 set the numerical floor of the others,
+    which then counted nothing. The trace is the same in any unit."""
+    rng = np.random.default_rng(0)
+    r, res = rng.normal(size=(12, 3)), rng.normal(size=12)
+    assert _k_eff(r * [1e9, 1.0, 1.0], res)[0] == pytest.approx(_k_eff(r, res)[0])
+
+
+def test_a_model_of_inert_parameters_counts_only_what_has_no_coordinate():
+    """No direction determined is an effective count of 0, not a missing one: a missing count leaves
+    the version without a TIC."""
+    assert _k_eff([[1e-6]] * 4, [1, -1, 1, -1], k=2)[0] == pytest.approx(1.0)
+
+
 def test_misfit_on_a_high_leverage_point_inflates_the_effective_count():
     """k_eff = Σ rᵢ² hᵢᵢ: the same total squared residual costs more when it sits where the model
     is sensitive. Here one parameter, four equal-leverage points (h = 1/4): four unit residuals

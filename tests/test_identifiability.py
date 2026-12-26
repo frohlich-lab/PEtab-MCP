@@ -137,6 +137,45 @@ def test_a_parameter_the_data_cannot_determine_has_no_small_standard_error(noise
     assert out["correlations"] == [{"a": "k1", "b": "kx", "r": -1.0}]
 
 
+@pytest.mark.parametrize("noise", [0.0, 1e-7])
+@pytest.mark.parametrize("stiff", [1.0, 1e4, 1e7])
+def test_the_rank_and_the_standard_errors_agree_on_what_the_data_determine(noise, stiff):
+    """REGRESSION: with a and b entering only as a*b, a relative noise of 1e-7 in the sensitivities
+    made the rank 4 beside a standard error of 7000 decades, and where the pair was stiff the noise
+    read as curvature, so that a and b had a standard error of 0.03 decades."""
+    rng = np.random.default_rng(0)
+    r = rng.normal(size=(12, 3)) * [10.0 * stiff, 10.0, 10.0]
+    rows = np.column_stack([r[:, 0], r[:, 0], r[:, 1], r[:, 2]])
+    rows *= 1 + noise * rng.normal(size=rows.shape)
+    out = _identifiability_stats(_meta(*"abcd"), rows.T @ rows, {})
+    assert out["fim"]["rank"] == 3 and out["fim"]["rank_deficient"] is True
+    se = [p["se_scaled"] for p in out["parameters"]]
+    assert min(se[:2]) > 5e3
+    assert se[2:] == pytest.approx(np.sqrt(np.diag(np.linalg.inv(r.T @ r))[1:]), rel=0.1)
+
+
+def test_a_stiff_parameter_leaves_the_others_in_the_rank():
+    """REGRESSION: one parameter with sensitivities of 1e9 set the numerical floor of the other two,
+    so a FIM that determines all three had rank 1."""
+    rows = np.random.default_rng(0).normal(size=(12, 3)) * [1e9, 1.0, 1.0]
+    out = _identifiability_stats(_meta(*"abc"), rows.T @ rows, {})
+    assert out["fim"]["rank"] == 3 and out["fim"]["rank_deficient"] is False
+
+
+@pytest.mark.parametrize("inert", [1e-5, 1e-8])
+def test_an_inert_parameter_leaves_a_correlated_pair_determined(inert):
+    """Under one threshold on the unit-diagonal FIM's eigenvectors, the inert `z` mixed into the
+    direction a - b, whose standard error is 3 decades, and it read as undetermined too."""
+    r = np.random.default_rng(1).normal(size=(12, 4)) * [10.0, 0.1, 10.0, inert]
+    rows = np.column_stack([r[:, 0], r[:, 0] + r[:, 1], r[:, 2], r[:, 3]])
+    H = rows.T @ rows
+    out = _identifiability_stats(_meta(*"abcz"), H, {})
+    assert out["fim"]["rank"] == 3
+    se = [p["se_scaled"] for p in out["parameters"]]
+    assert se[:3] == pytest.approx(np.sqrt(np.diag(np.linalg.inv(H[:3, :3]))), rel=1e-2)
+    assert se[3] > 5e3
+
+
 def _fit(session, names, nll, hess, *, x=0.0, scale="log10", lb=-4.0, ub=4.0):
     """A fit of the objective ``nll``, with the Hessian ``hess`` at its optimum ``x``."""
 
@@ -256,7 +295,8 @@ def test_a_bound_holds_its_parameter_for_the_uncertainty_of_the_others():
     out = _identifiability_stats(_meta("k1", at_bound=True) + _meta("kx", "k2"), H, {})
     k1, kx, _ = out["parameters"]
     assert k1["se_scaled"] is None and kx["se_scaled"] == pytest.approx(0.011, abs=1e-3)
-    assert out["correlations"] == [] and [c["id"] for c in out["candidates"]] == ["k1"]
+    assert out["correlations"] == out["partial_correlations"] == []
+    assert [c["id"] for c in out["candidates"]] == ["k1"]
 
     held = merge_candidates(H, names, theta, at_bound=[True, False, False])["ties"]
     assert held == merge_candidates(H[1:, 1:], names[1:], theta[1:])["ties"]
