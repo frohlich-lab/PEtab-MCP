@@ -277,6 +277,7 @@ def own_role(over: tuple[Statement, ...], i: int, agent: Agent) -> str | None:
     rows fill the role alike."""
     agents, key = _agents(over), name_key(agent)
     mine = [r for r, a in role_agents(over[i]).items() if name_key(a) == key]
+    mine = [r for r in mine if r.startswith(mine[0].rstrip("_0123456789"))]
     return next((r for r in mine if r in over[i]._agent_order and r in agents),
                 f"{mine[-1]}_{i}" if mine else None)
 
@@ -654,9 +655,10 @@ def joint_scheme(definition: dict, known_roles: list[str],
     return Joint(line, text, tuple(reads))
 
 
-def joint_sides(over: tuple[Statement, ...], model, joint: Joint) -> tuple[list, list]:
+def joint_sides(over: tuple[Statement, ...], model, joint: Joint,
+                full: bool = True) -> tuple[list, list]:
     """The two sides of ``joint``'s reaction over the rows ``over``, each complex as the model
-    writes it."""
+    writes it; not ``full``, a molecule it makes new only as far as the scheme writes it."""
     from .mechanisms import let_go
 
     agents = _agents(over)
@@ -665,7 +667,7 @@ def joint_sides(over: tuple[Statement, ...], model, joint: Joint) -> tuple[list,
     carried: dict[str, int] = {}
     for mp in (mp for cp in lhs for mp in cp.monomer_patterns):
         carried[mp.monomer.name] = carried.get(mp.monomer.name, 0) + 1
-    rhs = _pattern_side(over, model, joint.line.rhs, agents, carried, whole)
+    rhs = _pattern_side(over, model, joint.line.rhs, agents, carried, whole, full)
     if whole:
         let_go(lhs, rhs)
     return lhs, rhs
@@ -894,19 +896,19 @@ def _complex_nodes(text: str):
     return out
 
 
-def _pattern_side(over, model, side, agents, fresh, whole=False):
+def _pattern_side(over, model, side, agents, fresh, whole=False, full=True):
     """One side's ComplexPatterns. ``fresh`` (a side the rule makes: the right, and the left of a
     ``|``) counts the molecules of each monomer the other side carries; one beyond them is new,
     and written in full (:func:`mechanisms.agent_pattern`), free of all but what the scheme bonds
-    it to. ``whole``, a role is the complex its row writes, its partners in the states written
-    there, but where the scheme writes that bond."""
+    it to; not ``full``, as far as the scheme writes it. ``whole``, a role is the complex its row
+    writes, its partners in the states written there, but where the scheme writes that bond."""
     from .mechanisms import agent_pattern
 
     left = dict(fresh or {})
 
     def new(name: str) -> bool:
         left[name] = left.get(name, 0) - 1
-        return fresh is not None and left[name] < 0
+        return full and fresh is not None and left[name] < 0
 
     out = []
     for complex_ in side:

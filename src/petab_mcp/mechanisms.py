@@ -937,29 +937,34 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
 
         def shown(xs: Iterable[Agent]) -> set[int]:
             led = set().union(*map(passes, xs))
-            while grew := {k for k, of in enumerate(acts) if (
-                    not _subjects(chain[k]) and net.gives(k) & led) or not of and any(
+            while grew := {k for k, of in enumerate(acts) if net.gives(k, led) and not _subjects(
+                    chain[k]) or not of and any(
                     net.fed(x, k) & led for x in taken_and_made(chain[k])[0])} - led:
                 led |= grew
             return led
 
         # What a row takes that none makes is there from outside.
         folded = folded - {_n(t.name) for k, row in enumerate(chain)
-                           for t in taken_and_made(row)[0] if not net.fed(t, k)}
+                           for t in [*taken_and_made(row)[0], *_subjects(row)]
+                           if not net.fed(t, k)}
         led = shown(read := [agents[s.name] for s in value.free_symbols if s.name in agents])
         if apart := [k for k, of in enumerate(acts) if k not in steps | led and (
                 of or k not in constant)]:
-            k = apart[0]  # read by what is there without the rows that make it
-            of = [x for x, j in {name_key(x): (x, j) for x, j in [
-                *((x, k) for x in acts[k]), *((x, None) for x in agents.values() if all(
-                    name_key(x) != name_key(y) for y in acts[k]))]}.values() if (
-                net.forms(x) & formed or _n(x.name) not in folded and not net.fed(x, j, undone)
-                ) and k in shown([*read, x])]
+            def showing(k: int) -> list[Agent]:
+                """What would show row ``k``, there without the rows that make it."""
+                return [x for x, j in {name_key(x): (x, j) for x, j in [
+                    *((x, k) for x in acts[k]), *((x, None) for x in agents.values() if all(
+                        name_key(x) != name_key(y) for y in acts[k]))]}.values() if (
+                    net.forms(x) & formed or _n(x.name) not in folded
+                    and not net.fed(x, j, undone)) and k in shown([*read, x])]
+
+            k, of = next(((k, of) for k in apart if (of := showing(k))), (apart[0], []))
             raise MechanismError(
                 f"binding {prefix!r}: row {rows[k]!r} folds into its rate with nothing carrying "
                 "its effect: "
                 + (f"{_agent_said(of[0])}, an input of it, is read nowhere: " + by_role(of[0], of)
-                   if of else "it acts by nothing the rate could read: bind it "
+                   if of else "it acts by nothing there from outside: read what it acts by, "
+                   "declared present in `seeds`, or bind it "
                    + "".join(f"and the rows making or taking {x.name} " for x in acts[k][:1])
                    + "apart"))
         if idle := next((x for s in value.free_symbols if (x := agents.get(s.name)) and not (
@@ -1348,7 +1353,6 @@ def _coarse_grained(
     (:func:`_refuse_placed_apart`), a site written on one side only (:func:`_refuse_unpaired`), a
     row no path leads from, and a scheme that is no sum of their reactions."""
     from .constraints import _subjects
-    from .schemes import ACT
 
     rows = prefix.split(JOIN)
     _refuse_half_written(over, rows)
@@ -1367,19 +1371,17 @@ def _coarse_grained(
 
     sides = joint_sides(over, model, joint)
     _refuse_unpaired(prefix, joint.line.text, *sides)
-    composed = _composed(over, *sides)
-    said = {site for mols in joint.line.rhs for mol in mols for site, _ in mol.sites}
-    for x, _ in composed.makes:  # new, in an activity the scheme leaves unsaid: no claim of it
-        if x.activity is not None and all(t.name != x.name for t in composed.takes) and (
-                not said & {ACT, x.activity.activity_type}):
-            x.activity = None
+    # What the scheme leaves unwritten of a molecule it makes new is no claim.
+    asked = joint_sides(over, model, joint, full=False)
+    composed = _composed(over, *asked)
     summed = Reactions(over, rows, scheme)
     if summed.large:
         summed.refuse_large()
-    steps, through, round_ = summed.add_up(joint.line.text, over, rows, composed.takes)
+    steps, through, round_ = summed.add_up(
+        joint.line.text, over, rows, composed.takes, asked)
     back = {} if its.large else its.ways_back(its.taken(composed.takes), steps)
-    kept = {a.name for s in over for a in named_agents(s) if _n(a.name) in round_}
     net = network(over, rows, composed, frozenset(steps | through))
+    kept = {i for a in round_ for i in net.forms(a)}
     # A step turns with the reaction, whatever paths of the rows built alone say (b of `K binds S`,
     # `K{!S} -> K{~S} + S{pS1, ~K}`, its bond turned back); a way back with no subject is the
     # constant's (`FS -> F + S{-pS1}` of `F + S{pS1} -> FS` beside `K phosphorylates S at S1`).
@@ -1390,19 +1392,19 @@ def _coarse_grained(
             "makes: each row built alone, no rule of theirs leaves what a rule on the way to it "
             "reads, but by undoing it. Write what one row makes and another takes or acts by in "
             "one form, every state of it (`C{activity:on}`, not `C`), or bind them apart")
-    folded = _folded(over, back, composed, kept)
+    folded = _folded(over, back, composed, kept, net)
 
     # What drives the reaction, each by the rows it acts in as they write it, else under its name,
     # and those beside the steps naming it alike, else by any; what the reaction holds, only by
     # those it acts in.
     has = {i for x in _molecules([*composed.takes, *(x for x, _ in composed.makes)])
            for i in net.forms(x)}
-    used = {i for x in composed.takes if x.name not in kept for i in net.forms(x)}
+    used = {i for x in composed.takes for i in net.forms(x)} - kept
     (acts, constant), drivers = _acts(over, net, back, steps, through, composed.takes), []
     for form, x in {name_key(a): a for s in over for a in named_agents(s)}.items():
         inside = not has.isdisjoint(of := net.forms(x))
-        on = {j for j in net.stands_for(x) if j not in steps or x.name in kept or any(
-            c.name == x.name for c in _subjects(over[j]))}
+        on = {j for j in net.stands_for(x) if j not in steps or of & kept or any(
+            c.name == x.name for c in _subjects(over[j])) or not inside}
         its = [(j, y) for j in on for y in acts[j] if y.name == x.name]
         by = {j for j, y in its if name_key(y) == form} or {
             j for j, y in its if not inside or net.fed(y, j)}
@@ -1410,8 +1412,9 @@ def _coarse_grained(
             inside and net.making(used, j)) and any(
             name_key(a) == form for a in named_agents(over[j]))}
         if ways := by | alike or (set() if inside else on):
-            drivers.append((x, [rows[j] for j in sorted(ways)],
-                            net.sign(x, None if used.isdisjoint(of) else ways)))
+            acting = {j for j in ways if any(net.forms(c) & of for c in _subjects(over[j]))}
+            drivers.append((x, [rows[j] for j in sorted(ways)], net.sign(
+                x, ways if not used.isdisjoint(of) else inside and acting or None)))
     return drivers, composed, folded, steps, back, (acts, constant), net, sides
 
 
@@ -1727,7 +1730,7 @@ def _molecules(side: list[Agent]) -> list[Agent]:
 
 
 def _folded(over: tuple[Statement, ...], back: Iterable[int], composed: Composed,
-            kept: set[str]) -> set[str]:
+            kept: set[int], net: Network) -> set[str]:
     """The molecules the rows ``over`` make new that their reaction (``composed``) does not hold,
     by the name of their monomer: of a way back (``back``), none it gives another row back; nor
     what goes round (``kept``) but joined of what does (ES of `E + S -> ES`)."""
@@ -1740,8 +1743,8 @@ def _folded(over: tuple[Statement, ...], back: Iterable[int], composed: Composed
             continue
         taken, given = _bound_both(stmt)
         made = [a for a, e in given if e > 0]
-        new = {a.name for a in made} - {t.name for t in taken} - (led if i in back else set())
-        out |= new if len(taken) > len(made) else new - kept
+        new = {a.name for a in made if len(taken) > len(made) or not net.forms(a) & kept}
+        out |= new - {t.name for t in taken} - (led if i in back else set())
     return {_n(name) for name in out - {a.name for a in _molecules(composed.real_agent_list())}}
 
 
