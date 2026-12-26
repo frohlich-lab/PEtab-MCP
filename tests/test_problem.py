@@ -31,6 +31,22 @@ def test_the_v1_toy_upgrades_to_exactly_the_v2_toy():
     assert old.module_fingerprint() == new.module_fingerprint()
 
 
+@pytest.mark.parametrize(
+    ("cell", "overrides"),
+    [
+        (float("nan"), []),
+        ("", []),
+        (1, [1.0]),
+        ("scale_B; 1e-3", ["scale_B", 0.001]),
+        # v2 takes an expression; v1's parser, which read these cells, raised on one
+        ("scale_B;1/2", ["scale_B", 0.5]),
+        ("2*sigma_B", ["2*sigma_B"]),
+    ],
+)
+def test_overrides_are_read_as_v2_writes_them(cell, overrides):
+    assert P.split_overrides(cell) == overrides
+
+
 def test_the_upgrade_keeps_each_parameter_scale():
     """libpetab's own upgrade drops `parameterScale`; the server estimates on it."""
     pdf = P.WorkingProblem.from_yaml(DATA / "toy_v1" / "problem.yaml").parameter_df

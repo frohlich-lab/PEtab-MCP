@@ -15,6 +15,8 @@ import pytest
 from petab_mcp import operations as O
 from petab_mcp.errors import ModelUpdateError
 
+from conftest import scale_offset_problem, solve_sigma
+
 
 # -- the batch tools are gone -------------------------------------------------
 def test_batch_api_removed(session):
@@ -618,50 +620,13 @@ def test_a_log_normal_observable_keeps_the_fit_joint(session):
     them as normal on the linear scale, so it beside an inner-solvable sigma would come out wrong:
     such a problem has no inner parameters, so it is fitted jointly and its sigmas keep their
     bounds."""
-    import pandas as pd
-
     from petab_mcp import fitting
 
-    p = session.problem
-    observables = pd.concat(
-        [
-            p.observable_df.assign(
-                noiseFormula="noiseParameter1_obs_B", noisePlaceholders="noiseParameter1_obs_B"
-            ),
-            pd.DataFrame(
-                {"observableFormula": ["A"], "noiseFormula": ["0.2"]},
-                index=pd.Index(["obs_A"], name="observableId"),
-            ).assign(
-                noiseDistribution="log-normal", observablePlaceholders="", noisePlaceholders=""
-            ),
-        ]
+    p = session.problem = _beside_obs_A(
+        solve_sigma(session), noiseFormula="0.2", noiseDistribution="log-normal"
     )
-    b = p.measurement_df.assign(noiseParameters="sigma_B")
-    p = session.problem = p.replace(
-        observable_df=observables,
-        measurement_df=pd.concat([b, b.assign(observableId="obs_A", noiseParameters="")]),
-    )
-    p.parameter_df.loc["sigma_B", "estimate"] = True
     assert fitting._reconcile.classify_inner_parameters(p) == {}
     assert fitting._build_hierarchical_problem(session, {}) == (None, {})
-
-
-def _scale_offset_problem(session, formula):
-    """The toy with fontaine_sag's observation model: ``obs_B`` reads ``formula`` over two
-    placeholders, which each measurement fills with the estimated ``scale_B`` and ``offset_B``."""
-    p = session.problem
-    p = session.problem = p.replace(
-        observable_df=p.observable_df.assign(
-            observableFormula=formula,
-            observablePlaceholders="observableScale_obs_B;observableOffset_obs_B",
-        ),
-        measurement_df=p.measurement_df.assign(observableParameters="scale_B;offset_B"),
-    )
-    for pid, value in (("scale_B", 1.0), ("offset_B", 0.0)):
-        p.parameter_df.loc[pid] = p.parameter_df.loc["k1"]
-        p.parameter_df.loc[pid, ["parameterScale", "lowerBound", "upperBound"]] = ["lin", -10, 10]
-        p.parameter_df.loc[pid, ["nominalValue", "estimate"]] = [value, True]
-    return p
 
 
 def test_a_scale_and_an_offset_are_solved_as_what_they_are(session):
@@ -670,7 +635,7 @@ def test_a_scale_and_an_offset_are_solved_as_what_they_are(session):
     called scalings, pyPESTO refused two of one type, and every fit fell back to a joint one."""
     from petab_mcp import fitting
 
-    p = _scale_offset_problem(session, "observableScale_obs_B * B + observableOffset_obs_B")
+    p = scale_offset_problem(session)
     assert fitting._reconcile.classify_inner_parameters(p) == {
         "scale_B": "scaling",
         "offset_B": "offset",
@@ -695,7 +660,7 @@ def test_an_observable_parameter_in_no_clean_role_stays_outer(session, formula, 
     fitted with the outer parameters."""
     from petab_mcp import fitting
 
-    p = _scale_offset_problem(session, formula)
+    p = scale_offset_problem(session, formula)
     assert fitting._reconcile.classify_inner_parameters(p) == inner
 
 
@@ -704,12 +669,134 @@ def test_pypesto_takes_a_scale_and_an_offset_hierarchically(fit_session):
     and leaving the fit joint."""
     from petab_mcp import fitting
 
-    _scale_offset_problem(fit_session, "observableScale_obs_B * B + observableOffset_obs_B")
+    scale_offset_problem(fit_session)
     kwargs = fit_session.engine.pypesto_importer_kwargs(fit_session.module_hash())
     problem, inner = fitting._build_hierarchical_problem(fit_session, kwargs)
     assert problem is not None
     assert inner == {"scale_B": "scaling", "offset_B": "offset"}
     assert set(problem.objective.calculator.get_interpretable_inner_par_ids()) == set(inner)
+
+
+_O, _N = "observableParameter1_obs_B", "noiseParameter1_obs_B"
+
+
+def _observed(session, formula, noise, cells):
+    """The toy with ``obs_B`` read by ``formula`` and its noise by ``noise``, ``cells`` the
+    ``(observableParameters, noiseParameters)`` its measurements take in turn, and every parameter
+    these name estimated."""
+    p = session.problem
+    observable, sigma = zip(*(cells[i % len(cells)] for i in range(len(p.measurement_df))))
+    p = session.problem = p.replace(
+        observable_df=p.observable_df.assign(
+            observableFormula=formula,
+            observablePlaceholders=_O if _O in formula else "",
+            noiseFormula=noise,
+            noisePlaceholders=_N if _N in noise else "",
+        ),
+        measurement_df=p.measurement_df.assign(
+            observableParameters=observable, noiseParameters=sigma
+        ),
+    )
+    for pid in ("scale_B", "offset_B", "sigma_B", "sigma_2"):
+        if pid in " ".join([formula, noise, *observable, *sigma]):
+            p.parameter_df.loc[pid] = p.parameter_df.loc["k1"]
+            p.parameter_df.loc[pid, ["parameterScale", "nominalValue"]] = ["lin", 1.0]
+    return p
+
+
+def _beside_obs_A(p, **observable):
+    """``p`` with a second observable ``obs_A``, the species ``A``, measured as ``obs_B`` is but
+    without overrides; ``observable`` are its columns that differ from ``obs_B``'s."""
+    import pandas as pd
+
+    second = p.observable_df.assign(observableFormula="A", noisePlaceholders="", **observable)
+    rows = p.measurement_df
+    return p.replace(
+        observable_df=pd.concat([p.observable_df, second.rename(index={"obs_B": "obs_A"})]),
+        measurement_df=pd.concat([rows, rows.assign(observableId="obs_A", noiseParameters="")]),
+    )
+
+
+@pytest.mark.parametrize(
+    ("formula", "noise", "cells", "inner"),
+    [
+        ("scale_B*B", _N, [("", "sigma_B")], ["sigma_B"]),
+        (f"{_O}*B", "sigma_B", [("scale_B", "")], ["scale_B"]),
+        ("B", f"{_N} + 0", [("", "sigma_B")], ["sigma_B"]),
+        (f"{_O}*B", _N, [("scale_B", "1/2")], ["scale_B"]),
+        # pyPESTO goes by how the formula is written, not by what it is equal to
+        (f"1*(B + {_O})", _N, [("offset_B", "sigma_B")], ["sigma_B"]),
+        (f"{_O}*A + {_O}*B", _N, [("scale_B", "sigma_B")], ["sigma_B"]),
+        ("sigma_B*B", _N, [("", "sigma_B")], []),
+        # pyPESTO can keep only a constant, not an outer offset, out of the scaled term
+        (f"{_O}*B + offset_B", _N, [("scale_B", "sigma_B")], ["sigma_B"]),
+        # a sigma is the whole noise formula
+        (f"{_O}*B", f"{_N}*B", [("scale_B", "sigma_B")], ["scale_B"]),
+        # the noise reads the scale too: solved from 1, it scored -3.1 where the likelihood is -2.3
+        (f"{_O}*B", "0.1*obs_B + 0.05", [("scale_B", "")], []),
+        # one scale over two noises has no closed form
+        (f"{_O}*B", _N, [("scale_B", "sigma_B"), ("scale_B", "sigma_2")], ["sigma_2", "sigma_B"]),
+        (f"{_O}*B", _N, [("scale_B", "sigma_B"), ("scale_B", "0.1")], ["sigma_B"]),
+    ],
+)
+def test_only_what_pypesto_solves_is_called_inner(session, formula, noise, cells, inner):
+    """One parameter pyPESTO refuses makes the whole fit joint, while every report still called the
+    rest solved analytically. What is called inner is put to pyPESTO's own check."""
+    from pypesto.hierarchical import petab as hierarchical
+
+    from petab_mcp import fitting
+
+    p = _observed(session, formula, noise, cells)
+    found = fitting._reconcile.classify_inner_parameters(p)
+    assert sorted(found) == inner
+    df = p.parameter_df.assign(parameterType=[found.get(pid) for pid in p.parameter_df.index])
+    df = hierarchical.correct_parameter_df_bounds(df)
+    hierarchical.validate_hierarchical_petab_problem(p.replace(parameter_df=df).to_petab())
+
+
+def test_a_sigma_one_observable_overrides_and_another_names_stays_outer(session):
+    """pyPESTO solved it from the override's rows alone and scored the others at that value: -1.3
+    where the likelihood's own optimum is -10.3."""
+    from petab_mcp import fitting
+
+    p = _beside_obs_A(solve_sigma(session), noiseFormula="sigma_B")
+    assert fitting._reconcile.classify_inner_parameters(p) == {}
+
+
+@pytest.mark.parametrize(
+    ("formula", "override", "initial"),
+    [
+        # pyPESTO raised on a scale without an override, and the whole fit went joint
+        ("scale_B*B", "", "1"),
+        # a condition sets A from the scale: solved, the model was simulated at a scale of 1
+        (f"{_O}*B", "scale_B", "scale_B"),
+    ],
+)
+def test_a_sigma_is_still_solved_beside_a_scale_that_is_not(
+    fit_session, formula, override, initial
+):
+    """The scale is an outer parameter, and the objective is the joint one at the solved sigma."""
+    import numpy as np
+    import pandas as pd
+
+    from petab_mcp import fitting
+
+    p = _observed(fit_session, formula, _N, [(override, "sigma_B")])
+    fit_session.problem = p.replace(
+        measurement_df=p.measurement_df.assign(experimentId="e1"),
+        experiment_df=pd.DataFrame({"experimentId": ["e1"], "time": 0.0, "conditionId": "c1"}),
+        condition_df=pd.DataFrame({"conditionId": ["c1"], "targetId": "A", "targetValue": initial}),
+    )
+    problem, inner = fitting.estimation_problem(fit_session, fit_session.engine)
+    assert inner == {"sigma_B": "sigma"}
+    assert [problem.x_names[i] for i in problem.x_free_indices] == ["k1", "k2", "scale_B"]
+    x = [*np.log10([0.4, 0.08]), 1.2]
+    solved = problem.objective(x, sensi_orders=(0,), return_dict=True)
+    (sigma,) = solved["inner_parameters"]
+    joint, _ = fitting.estimation_problem(fit_session, fit_session.engine, solve_inner=False)
+    at = dict(zip(["k1", "k2", "scale_B", "sigma_B"], [*x, sigma]))
+    x_joint = [at[joint.x_names[i]] for i in joint.x_free_indices]
+    assert solved["fval"] == pytest.approx(joint.objective(x_joint), rel=1e-6)
 
 
 def test_every_inner_value_must_come_back_from_the_fit():
