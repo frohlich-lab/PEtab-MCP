@@ -746,6 +746,10 @@ def test_merge_candidates_is_bounded_and_degrades_quietly():
     assert merge_candidates(np.eye(2), ["a", "b"], [1.0, 2.0], n_data=-5)["ties"]  # no ln of -5
     # curving DOWN is not a minimum, so no pair has a constrained-optimum cost to report
     assert merge_candidates(np.diag([4.0, -4.0]), ["a", "b"], [1.0, 2.0]) is None
+    # ...unless by less than counts as data: one inert parameter's rounding suppressed every price
+    H = np.diag([4.0, 4.0, -1e-9])
+    ties = merge_candidates(H, list("abz"), [1.0, 2.0, 2.0], top_n=9)["ties"]
+    assert {tuple(t["parameters"]): t["dnll"] for t in ties}["a", "b"] == 1.0
 
     # a cost that overflows a double is not a candidate; `Infinity` is not valid strict JSON, and
     # 2*dnll is what goes in dscore — a cost half the double ceiling overflows one line later
