@@ -836,6 +836,9 @@ class FitRecord:
     since it is the one argument :meth:`engine.AmiciEngine.pypesto_importer_kwargs` takes and a
     record holding it would put a build target back within a diagnosis's reach.
 
+    ``inner`` is what the fit solved analytically instead of searching for, as
+    :func:`estimation_problem` returns it (``{}`` for a joint fit).
+
     The optimizer's own stored Hessian is deliberately NOT carried: Fides reports the Hessian of
     whatever update scheme it ran with, so taking it would change the statistic from problem to
     problem. The FIM is still evaluated on this frozen objective — one sensitivity evaluation, and
@@ -852,11 +855,11 @@ class FitRecord:
     lb: tuple[float, ...]
     ub: tuple[float, ...]
     optimization: dict[str, Any] | None
-    hierarchical: bool
+    inner: dict[str, str]
 
 
 def freeze_fit(
-    session, problem, best, *, hierarchical: bool, optimization: dict[str, Any] | None
+    session, problem, best, *, inner: dict[str, str], optimization: dict[str, Any] | None
 ) -> FitRecord:
     """Freeze the fit that just finished into a :class:`FitRecord`.
 
@@ -889,7 +892,7 @@ def freeze_fit(
         lb=tuple(float(v) for v in lb),
         ub=tuple(float(v) for v in ub),
         optimization=optimization,
-        hierarchical=hierarchical,
+        inner=inner,
     )
 
 
@@ -1206,8 +1209,7 @@ def _run_fit(session, engine, n_starts: int) -> dict[str, Any]:
     # The SAME problem the engine evaluates the objective against (see estimation_problem):
     # one AMICI model, one solver, one notion of this model's likelihood.
     problem, inner = estimation_problem(session, engine)
-    hierarchical = bool(inner)
-    if hierarchical:
+    if inner:
         log.info("fit: hierarchical objective (inner params: %s)", sorted(inner))
 
     free = getattr(problem, "x_free_indices", None)
@@ -1444,7 +1446,7 @@ def _run_fit(session, engine, n_starts: int) -> dict[str, Any]:
     fitted = _fitted_values(
         problem.x_names, best["x"], getattr(problem, "x_free_indices", None), df
     )
-    if hierarchical:
+    if inner:
         # Merge the analytically-solved inner parameters (not in the outer vector above) so
         # `fitted` covers EVERY estimated parameter — keeping k = len(fitted) consistent with
         # session.n_estimated, and writing the inner values back to the table like any other fit.
@@ -1488,9 +1490,7 @@ def _run_fit(session, engine, n_starts: int) -> dict[str, Any]:
         "optimization": optimization,
         # Frozen HERE, where the built problem, the optimizer's point and the written-back
         # table all agree — every later diagnosis of this fit reads only this (see FitRecord).
-        "record": freeze_fit(
-            session, problem, best, hierarchical=hierarchical, optimization=optimization
-        ),
+        "record": freeze_fit(session, problem, best, inner=inner, optimization=optimization),
     }
 
 
@@ -2586,15 +2586,6 @@ def _sigma_clause(pid: str, entry: "dict[str, Any]") -> str:
     if at is not None:
         return f"`{pid}` {float(entry['fitted']):.3g} against a {kind} of {at:.3g}"
     return f"`{pid}` {sigma:.3g} against a {kind} of {limit:.3g} (noise sd)"
-
-
-def _inner_sigmas(problem: Any) -> set[str]:
-    """The noise sigmas ``problem``'s fit solves analytically, whose bounds are refused."""
-    try:
-        inner = _reconcile.classify_inner_parameters(problem)
-    except Exception:  # noqa: BLE001 - advisory: then every sigma reads as optimized
-        return set()
-    return {pid for pid, kind in inner.items() if kind == _reconcile.INNER_TYPE_SIGMA}
 
 
 def noise_sigma_advice(

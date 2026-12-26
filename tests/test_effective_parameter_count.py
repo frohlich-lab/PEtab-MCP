@@ -17,6 +17,8 @@ import pytest
 from petab_mcp import fitting
 from petab_mcp.identifiability import effective_parameter_count
 
+from conftest import scale_offset_problem
+
 
 class _Model:
     def __init__(self):
@@ -255,3 +257,38 @@ def test_a_hierarchical_objectives_rows_are_the_joint_rows_at_its_inner_optimum(
     H_joint, S_joint = _fim_from_rows(joint, np.append(x, scale(sigma, sigma_scale)))
     assert H == pytest.approx(H_joint[:2, :2], rel=1e-6)
     assert S == pytest.approx(S_joint[:, :2], rel=1e-6, abs=1e-12)
+
+
+@pytest.mark.parametrize("scale_ub", [100.0, 0.5])
+def test_solved_scales_are_profiled_out_of_the_joint_rows(fit_session, scale_ub):
+    """The fit solves the scale and the offset again wherever the outer parameters go, so its FIM
+    is the joint one with both eliminated (the Schur complement), and its scores go with it.
+    Dropping their columns took them as known. One held at its bound does stay put."""
+    from pypesto.C import INNER_PARAMETERS
+
+    from petab_mcp.identifiability import _fim_from_rows
+
+    p = scale_offset_problem(fit_session)
+    p.parameter_df.loc["scale_B", ["lowerBound", "upperBound"]] = [0.01, scale_ub]
+    p.parameter_df.loc["sigma_B", "estimate"] = True
+
+    solved, inner = fitting.estimation_problem(fit_session, fit_session.engine)
+    assert set(inner) == {"scale_B", "offset_B"}
+    joint, _ = fitting.estimation_problem(fit_session, fit_session.engine, solve_inner=False)
+    outer = [solved.x_names[i] for i in solved.x_free_indices]
+    assert outer == ["k1", "k2", "sigma_B"]
+    x = np.array([np.log10(0.4), np.log10(0.08), 0.1])
+    values = solved.objective(x, sensi_orders=(0,), return_dict=True)[INNER_PARAMETERS]
+    ids = solved.objective.calculator.get_interpretable_inner_par_ids()
+    at = {**dict(zip(outer, x)), **dict(zip(ids, values))}
+    assert (at["scale_B"] == scale_ub) == (scale_ub == 0.5), "held at its bound"
+
+    names = [joint.x_names[i] for i in joint.x_free_indices]
+    H_joint, S_joint = _fim_from_rows(joint, np.array([at[n] for n in names]))
+    keep = [names.index(n) for n in outer]
+    out = [names.index(n) for n in ids if at[n] != scale_ub]
+    follow = np.linalg.solve(H_joint[np.ix_(out, out)], H_joint[np.ix_(out, keep)])
+    H, S = _fim_from_rows(solved, x)
+    expected = H_joint[np.ix_(keep, keep)] - H_joint[np.ix_(keep, out)] @ follow
+    assert H == pytest.approx(expected, rel=1e-5, abs=1e-6 * H_joint.max())
+    assert S == pytest.approx(S_joint[:, keep] - S_joint[:, out] @ follow, rel=1e-5, abs=1e-6)

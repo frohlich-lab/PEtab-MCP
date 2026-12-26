@@ -406,6 +406,27 @@ def test_a_bound_on_an_inner_solved_sigma_is_refused(session):
     assert session.problem.parameter_df.loc[["k1", "sigma_B"], "upperBound"].tolist() == [100, 100]
 
 
+def test_a_bound_on_a_sigma_the_noise_formula_names_applies(session):
+    """The outer search fits such a sigma, within its box: its bounds were refused as those of one
+    the fit solves analytically, and its pins were not listed."""
+    from petab_mcp import fitting
+
+    session.problem.parameter_df.loc["sigma_B", "estimate"] = True
+    bounds = {"parameter_id": "sigma_B", "lower_bound": 1e-3, "upper_bound": 9.0}
+    res = O.change_parameters(session, [bounds], justification="cap the noise")
+    assert res["applied"] is True
+    p = session.problem
+    (pin,) = fitting.parameters_at_bound({"sigma_B": 9.0}, p.parameter_df, problem=p)
+    assert (pin["parameter_id"], pin["bound_value"]) == ("sigma_B", 9.0)
+
+
+def test_a_bound_applies_without_measurements(session):
+    """A measurement table with only its header loads as none."""
+    session.problem = session.problem.replace(measurement_df=None)
+    bounds = {"parameter_id": "k1", "lower_bound": 1e-3, "upper_bound": 9.0}
+    assert O.change_parameters(session, [bounds], justification="narrow k1")["applied"] is True
+
+
 def test_no_pin_where_the_bound_cannot_be_widened(session):
     """#341: the fit report listed an inner-solved sigma at its bound, whose bounds are refused
     above (isensee 63612603_69), and a value at a linear lower bound of 0, where its term is off
