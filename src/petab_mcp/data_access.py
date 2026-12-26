@@ -55,7 +55,6 @@ from petab.v2.C import (
     NOMINAL_VALUE,
     OBSERVABLE_FORMULA,
     OBSERVABLE_ID,
-    OBSERVABLE_PARAMETERS,
     PARAMETER_ID,
     TARGET_ID,
     TARGET_VALUE,
@@ -939,32 +938,20 @@ def _sigma_estimated_everywhere(problem, d) -> bool:
 
 
 def _offset_centred_observables(problem) -> set[str]:
-    """Observables every measurement of which reads an offset the fit solves analytically
-    (:func:`reconcile.classify_inner_parameters`), in its formula or through its
-    ``observableParameters``. That offset is the mean of its points' residuals, so it puts their
-    mean at 0 and takes the sign test's power on bias. Empty on any failure."""
+    """Observables every measurement of which reads an estimated offset
+    (:func:`reconcile.separable_parameters`), in its formula or through its
+    ``observableParameters``. Solved analytically or optimized with the rest, that offset is the
+    mean of its points' residuals, so it puts their mean at 0 and takes the sign test's power on
+    bias. Empty on any failure."""
     from . import reconcile as R
-    from .problem import split_overrides
 
     try:
-        inner = R.classify_inner_parameters(problem)
-        offsets = {pid for pid, kind in inner.items() if kind == R.INNER_TYPE_OFFSET}
+        separable = R.separable_parameters(problem)
+        offsets = {pid for pid, kind in separable.items() if kind == R.INNER_TYPE_OFFSET}
         if not offsets:
             return set()
-        odf, mdf = problem.observable_df, problem.measurement_df
-        out = set()
-        for obs_id, formula in odf[OBSERVABLE_FORMULA].items():
-            if R.formula_symbols(formula) & offsets:
-                out.add(str(obs_id))
-                continue
-            if OBSERVABLE_PARAMETERS not in mdf.columns:
-                continue
-            cells = mdf.loc[mdf[OBSERVABLE_ID] == obs_id, OBSERVABLE_PARAMETERS]
-            if len(cells) and all(
-                isinstance(c, str) and set(map(str, split_overrides(c))) & offsets for c in cells
-            ):
-                out.add(str(obs_id))
-        return out
+        rows = R._observation_rows(problem)
+        return {o for o, _ in rows} - {o for o, row in rows if not offsets & row.keys()}
     except Exception:  # noqa: BLE001 - advisory; never break the diagnosis
         return set()
 

@@ -51,7 +51,6 @@ from petab.v1.C import LIN, LOG, PARAMETER_SCALE
 # Re-exported: the server's modules take these from here.
 from petab.v1.C import LOG10  # noqa: F401
 from petab.v1.C import PARAMETER_SCALES as SCALES  # noqa: F401
-from petab.v1.measurements import split_parameter_replacement_list as split_overrides  # noqa: F401
 from petab.v1.parameters import scale, unscale  # noqa: F401
 from petab.v2.C import (
     CONDITION_ID,
@@ -74,6 +73,7 @@ from petab.v2.C import (
     TIME_PREEQUILIBRATION,
     UPPER_BOUND,
 )
+from petab.v2.math import sympify_petab
 from petab.v2.models.sbml_model import SbmlModel
 
 #: Noise distributions whose residual lives in log space; every other one is linear.
@@ -113,6 +113,27 @@ def observable_transformation(observable_df, obs_id) -> str:
     except Exception:  # noqa: BLE001 - a duplicate/absent index must not cost the residual
         return LIN
     return LOG if isinstance(value, str) and value.strip().lower() in _LOG_DISTRIBUTIONS else LIN
+
+
+def split_overrides(cell) -> list[float | str]:
+    """The overrides in an ``observableParameters`` or ``noiseParameters`` cell, in the order they
+    fill the placeholders: a number, which v2 lets a cell write as an expression (``1/2``), or the
+    text of anything else, a parameter id."""
+    if not isinstance(cell, str):
+        return [] if pd.isna(cell) else [float(cell)]
+    if not cell.strip():
+        return []
+    return [_override(text.strip()) for text in cell.split(PARAMETER_SEPARATOR)]
+
+
+def _override(text: str) -> float | str:
+    try:
+        return float(text)
+    except ValueError:
+        if text.isidentifier():
+            return text
+    value = sympify_petab(text)
+    return float(value) if value.is_number else text
 
 
 def as_bool(value) -> bool:

@@ -69,7 +69,7 @@ def _record(
     lb=(-4.0, -4.0),
     ub=(2.0, 2.0),
     objective=None,
-    hierarchical=False,
+    inner=None,
     optimization=None,
     structure_hash=None,
     problem_hash=None,
@@ -90,7 +90,7 @@ def _record(
         lb=tuple(lb),
         ub=tuple(ub),
         optimization=optimization,
-        hierarchical=hierarchical,
+        inner=inner or {},
     )
 
 
@@ -276,13 +276,13 @@ def test_a_stiff_symmetry_leaves_its_neighbours_their_own_uncertainty(stiff):
     assert min(se[i] for i in "abcd") > 5
 
 
-def test_a_vanishing_sensitivity_has_a_finite_standard_error():
+def test_a_vanishing_sensitivity_leaves_no_infinity_in_the_payload():
     """REGRESSION: a sensitivity of 1e-157 put `Infinity` in the payload, which is no JSON."""
     import json
 
     out = _identifiability_stats(_meta("a", "b"), np.diag([1e-314, 1.0]), {})
     json.dumps(out, allow_nan=False)
-    assert out["parameters"][0]["se_scaled"] > 1e3 and out["parameters"][1]["se_scaled"] == 1.0
+    assert [p["se_scaled"] for p in out["parameters"]] == [None, 1.0]
 
 
 def test_a_pin_makes_the_small_moves_that_add_up(session):
@@ -337,6 +337,20 @@ def test_a_flat_direction_names_no_parameter_pinned_at_a_bound():
     out = _identifiability_stats(meta, np.diag([0.0, 4.0, 4.0]), {})
     assert out["flat_directions"] == []
     assert out["fim"]["rank"] == 2 and out["fim"]["rank_deficient"] is False
+
+
+def test_a_parameter_the_data_do_not_see_has_no_error_rather_than_none_at_all():
+    """The inversion drops an axis below what it resolves, which read as a standard error of 0,
+    and the round-off left in its row correlated it with others. `a` is one a solved scale makes up
+    for."""
+    fim = np.diag([1e-28, 4.0, 4.0])
+    fim[0, 1] = fim[1, 0] = 2e-14
+    out = _identifiability_stats(_meta("a", "b", "c"), fim, {})
+    per = {p["id"]: p for p in out["parameters"]}
+    assert per["a"]["se_scaled"] is None and per["a"]["fold_uncertainty"] is None
+    assert per["b"]["se_scaled"] == pytest.approx(0.5)
+    assert out["correlations"] == [] and out["partial_correlations"] == []
+    assert [[p["id"] for p in d["participants"]] for d in out["flat_directions"]] == [["a"]]
 
 
 def test_well_identified_has_no_flags():
@@ -980,15 +994,31 @@ def test_a_hierarchical_fits_rank_is_read_against_its_own_dimension(session):
     df.loc["sigma_B", ESTIMATE] = True  # k = 3 for the session...
     assert int(session.problem.n_estimated) == 3
     # ...while the fit's outer problem carries only k1, k2 (sigma_B was inner-solved)
-    session.fit_record = _record(session, hess=np.diag([4.0, 4.0]), hierarchical=True)
+    session.fit_record = _record(session, hess=np.diag([4.0, 4.0]), inner={"sigma_B": "sigma"})
 
     out = identifiability(session)
 
     assert out["n_estimated"] == 2 and out["fim"]["n_estimated"] == 2
     assert out["fim"]["rank"] == 2 and out["fim"]["rank_deficient"] is False
     assert [p["id"] for p in out["parameters"]] == ["k1", "k2"]
-    # the omission is stated, so it does not read as a bug
-    assert "inner-solved" in out["inner_parameters_omitted"]
+
+
+def test_the_omission_note_names_what_the_fit_solved_and_nothing_else(session):
+    """A fit can solve a sigma and search for a scale; the note said no scaling factor was a
+    coordinate, beside a FIM that listed one."""
+    names = ("k1", "scale_B")
+    session.fit_record = _record(session, names=names, hess=np.eye(2), inner={"sigma_B": "sigma"})
+    out = identifiability(session)
+    assert [p["id"] for p in out["parameters"]] == list(names)
+    assert "solved `sigma_B` analytically" in out["inner_parameters_omitted"]
+    assert "scal" not in out["inner_parameters_omitted"]
+
+    session.fit_record = _record(session, hess=np.eye(2), inner={"scale_B": "scaling"})
+    assert "`scale_B`" in (note := identifiability(session)["inner_parameters_omitted"])
+    assert "in a flat direction, without its partner" in note
+
+    session.fit_record = _record(session, hess=np.eye(2))
+    assert "inner_parameters_omitted" not in identifiability(session)
 
 
 def test_merge_candidates_offer_only_ties_an_edit_can_make():

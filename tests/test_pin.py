@@ -73,6 +73,47 @@ def test_a_pin_fixes_one_member_and_keeps_the_fit_until_the_model_changes(fit_se
     assert sess.pins == {"kx": 1.0} and not bool(_row(sess, "kx")["estimate"])
 
 
+def test_a_scale_the_fit_solves_shows_the_start_amount_it_makes_up_for(fit_session):
+    """Only `A_init*scale_B` reaches the data. With the scale solved rather than searched for, the
+    report took it as known and linked `A_init` to a rate instead; a pin then has to carry the
+    scale, which a pass with no fit reads from the table."""
+    from petab_mcp.identifiability import identifiability
+
+    sess, placeholder = fit_session, "observableParameter1_obs_B"
+    p = sess.problem
+    p = sess.problem = p.replace(
+        observable_df=p.observable_df.assign(
+            observableFormula=f"{placeholder}*B", observablePlaceholders=placeholder
+        ),
+        measurement_df=p.measurement_df.assign(observableParameters="scale_B"),
+    )
+    p.parameter_df.loc["scale_B"] = p.parameter_df.loc["k1"]
+    p.parameter_df.loc["scale_B", ["lowerBound", "upperBound"]] = [1e-2, 1e2]
+    p.parameter_df.loc["A_init", ["estimate", "parameterScale"]] = [True, "log10"]
+    p.parameter_df.loc["k2", "estimate"] = False  # with a free scale, only k1 + k2 is seen
+    p.parameter_df.loc["A_init", ["lowerBound", "upperBound"]] = [1e-4, 1e4]
+    first = sess.fit(n_starts=2)
+    assert sess.fit_record.inner == {"scale_B": "scaling"}
+
+    out = identifiability(sess)
+    directions = [[m["id"] for m in d["participants"]] for d in out["flat_directions"]]
+    assert directions == [["A_init"]] and out["fim"]["rank_deficient"] is True
+    assert out["correlations"] == []
+
+    product = float(_row(sess, "A_init")["nominalValue"] * _row(sess, "scale_B")["nominalValue"])
+    beyond = [{"parameter_id": "A_init", "pin": product * 1e-3}]  # needs a scale of 1000
+    with pytest.raises(O.OperationError, match=r"\['scale_B'\].* reach their bounds"):
+        O.change_parameters(sess, beyond, justification="pin A_init")
+
+    edit = O.change_parameters(
+        sess, [{"parameter_id": "A_init", "pin": 2 * product}], justification="pin A_init"
+    )
+    assert any("and ['scale_B'] moved" in w for w in edit["warnings"])
+    assert float(_row(sess, "scale_B")["nominalValue"]) == pytest.approx(0.5, rel=1e-4)
+    unfitted = sess.engine.evaluate_objective()["neg_log_likelihood"]
+    assert unfitted == pytest.approx(first["neg_log_likelihood"], abs=1e-3)
+
+
 @pytest.mark.parametrize(
     "parameters, cause",
     [
