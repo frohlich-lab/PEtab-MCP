@@ -6,6 +6,8 @@ from petab.v2.models.sbml_model import SbmlModel
 
 from petab_mcp import reconcile as R
 
+from conftest import scale_offset_problem, solve_sigma
+
 # A model whose production rate law uses n_hill as an EXPONENT (a Hill coefficient) and K as a
 # base/threshold. alpha and delta are ordinary kinetic constants.
 HILL_ANTIMONY = """model hill_test
@@ -1175,24 +1177,15 @@ def test_fixed_table_parameters_say_how_the_tables_name_each_row(session):
     the fit solves analytically says so, as its bound refusal does (#274); an observation scale or
     offset is named only by the observable and measurement tables; a rate only the model reads is
     not named; one the observable reads too is kept by a tie."""
-    p = session.problem
-    p = session.problem = p.replace(
-        observable_df=p.observable_df.assign(
-            observableFormula="observableScale_obs_B * B + observableOffset_obs_B",
-            observablePlaceholders="observableScale_obs_B;observableOffset_obs_B",
-        ),
-        measurement_df=p.measurement_df.assign(observableParameters="scale_B;offset_B"),
-    )
-    for pid, value in (("scale_B", 1.0), ("offset_B", 0.0)):
-        p.parameter_df.loc[pid] = p.parameter_df.loc["k1"]
-        p.parameter_df.loc[pid, ["parameterScale", "lowerBound", "upperBound"]] = ["lin", -10, 10]
-        p.parameter_df.loc[pid, ["nominalValue", "estimate"]] = [value, True]
+    p = scale_offset_problem(session)
     assert R.fixed_table_parameters(p) == {
         "sigma_B": "measurement_tables_only",  # shipped fixed: nothing for the fit to solve
         "scale_B": "measurement_tables_only",
         "offset_B": "measurement_tables_only",
     }
-    p.parameter_df.loc["sigma_B", "estimate"] = True
+    p.parameter_df.loc["sigma_B", "estimate"] = True  # named by the noise formula: not solved
+    assert R.fixed_table_parameters(p)["sigma_B"] == "measurement_tables_only"
+    p = solve_sigma(session)
     assert R.fixed_table_parameters(p)["sigma_B"] == "solved_analytically"
     p = p.replace(observable_df=p.observable_df.assign(observableFormula="B / k2"))
     assert R.fixed_table_parameters(p)["k2"] == R.READ_BY_TABLES_TOO

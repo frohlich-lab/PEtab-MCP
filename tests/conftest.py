@@ -98,6 +98,24 @@ def broken_model():
     )
 
 
+def scale_offset_problem(session, formula="observableScale_obs_B * B + observableOffset_obs_B"):
+    """The toy with fontaine_sag's observation model: ``obs_B`` reads ``formula`` over two
+    placeholders, which each measurement fills with the estimated ``scale_B`` and ``offset_B``."""
+    p = session.problem
+    p = session.problem = p.replace(
+        observable_df=p.observable_df.assign(
+            observableFormula=formula,
+            observablePlaceholders="observableScale_obs_B;observableOffset_obs_B",
+        ),
+        measurement_df=p.measurement_df.assign(observableParameters="scale_B;offset_B"),
+    )
+    for pid, value in (("scale_B", 1.0), ("offset_B", 0.0)):
+        p.parameter_df.loc[pid] = p.parameter_df.loc["k1"]
+        p.parameter_df.loc[pid, ["parameterScale", "lowerBound", "upperBound"]] = ["lin", -10, 10]
+        p.parameter_df.loc[pid, ["nominalValue", "estimate"]] = [value, True]
+    return p
+
+
 @pytest.fixture
 def session(yaml_path, tmp_path):
     from petab_mcp.references import StubReferenceResolver
@@ -108,6 +126,18 @@ def session(yaml_path, tmp_path):
         provenance_dir=str(tmp_path / "prov"),
         resolver=StubReferenceResolver(),
     )
+
+
+def solve_sigma(session):
+    """Estimate the toy's ``sigma_B`` and hand it to each measurement as a noise override, the one
+    way the fit solves it analytically: ``toy_v2`` names it in the noise formula. The problem."""
+    p, name = session.problem, "noiseParameter1_obs_B"
+    p = session.problem = p.replace(
+        observable_df=p.observable_df.assign(noiseFormula=name, noisePlaceholders=name),
+        measurement_df=p.measurement_df.assign(noiseParameters="sigma_B"),
+    )
+    p.parameter_df.loc["sigma_B", "estimate"] = True
+    return p
 
 
 @pytest.fixture(scope="session", autouse=True)

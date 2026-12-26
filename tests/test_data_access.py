@@ -420,6 +420,52 @@ def test_goodness_of_fit_that_holds_by_construction_says_so(session, sigma, offs
         assert row["by_construction"] == data_access._OFFSET_CENTRED
 
 
+def test_an_offset_the_formula_names_centres_its_residuals_too(session):
+    """The outer search fits such an offset rather than the inner solver, to the same optimum."""
+    _inner_solved_toy(session, sigma=False, offset=True)
+    p = session.problem
+    session.problem = p.replace(
+        observable_df=p.observable_df.assign(
+            observableFormula="B + offset_B", observablePlaceholders=""
+        ),
+        measurement_df=p.measurement_df.drop(columns="observableParameters"),
+    )
+    (row,) = data_access.fit_diagnosis(session)["per_observable"]
+    assert row["by_construction"] == data_access._OFFSET_CENTRED
+
+
+@pytest.mark.parametrize(
+    ("noise", "beside", "centred"),
+    [
+        ("normal", "log-normal", {"obs_B"}),
+        # a log-normal observable's residuals are the logs', which its offset does not centre
+        ("log-normal", "normal", set()),
+    ],
+)
+def test_an_offset_centres_its_own_observable_whatever_noise_another_has(
+    session, noise, beside, centred
+):
+    """A log-normal observable keeps the fit joint, and used to hide every other observable's offset
+    from the sign test's caveat."""
+    import pandas as pd
+
+    _inner_solved_toy(session, sigma=False, offset=True)
+    p = session.problem
+    other = p.observable_df.assign(
+        observableFormula="A", observablePlaceholders="", noiseDistribution=beside
+    ).rename(index={"obs_B": "obs_A"})
+    p = p.replace(
+        observable_df=pd.concat([p.observable_df.assign(noiseDistribution=noise), other]),
+        measurement_df=pd.concat(
+            [
+                p.measurement_df,
+                p.measurement_df.assign(observableId="obs_A", observableParameters=""),
+            ]
+        ),
+    )
+    assert data_access._offset_centred_observables(p) == centred
+
+
 def test_chi2_pinned_by_an_estimated_sigma_the_optimizer_fits_says_so(session):
     """#285: fiedler 31 read "total χ² sits exactly at 72.0 … which no such trajectory could
     produce" and spent 91 min on it. Its sigmas were estimated by the optimizer, not solved

@@ -43,6 +43,7 @@ from petab.v2.C import (
     TARGET_VALUE,
     UPPER_BOUND,
 )
+from petab.v2.math import sympify_petab
 
 from .constants import (
     EXPONENT_LOWER_BOUND,
@@ -93,8 +94,8 @@ ZERO_SHOT_MODEL_ID = "zero_shot_problem"
 #
 # It covers the grammar ONLY. The other family of unusable ids — MathML's reserved constants
 # (`time`, `pi`, `avogadro`, `exponentiale`, `true`/`false`, `inf`/`nan`) — is NOT listed here
-# because :func:`_declarable_id` asks libSBML about those instead of keeping a second list that
-# could drift out of step with the first.
+# because :func:`_declarable_id` asks libSBML about those (Antimony's other spellings of them are
+# :data:`_CONSTANT_SPELLINGS`) instead of keeping a second list that could drift out of step.
 _ANTIMONY_RESERVED = frozenset(
     {
         "DNA",
@@ -124,6 +125,31 @@ _ANTIMONY_RESERVED = frozenset(
 )
 
 
+#: Formulas are read as PEtab math, Antimony and a written rate read them: ``log`` is the natural
+#: log, and an id ``Pi`` or ``Time`` is a name. libSBML's defaults read log10 and the constants.
+_FORMULA_MATH = libsbml.L3ParserSettings()
+_FORMULA_MATH.setParseLog(libsbml.L3P_PARSE_LOG_AS_LN)
+_FORMULA_MATH.setComparisonCaseSensitivity(libsbml.L3P_COMPARE_BUILTINS_CASE_SENSITIVE)
+#: The other spellings Antimony reserves for a constant. Read as a name, one became a parameter.
+_CONSTANT_SPELLINGS = re.compile(r"(?<![\w.])(?:TRUE|True|FALSE|False|INF|NAN|NaN)\b")
+
+
+def parse_formula(formula: str):
+    """``formula`` as libSBML math (:data:`_FORMULA_MATH`), ``None`` if it does not read. Python's
+    ``**`` is read as the parser's ``^``, which binds and associates as ``**`` does (``-a^2`` is
+    ``-(a^2)``, ``a^b^c`` is ``a^(b^c)``), so the formula means what it says in Python."""
+    text = _CONSTANT_SPELLINGS.sub(lambda m: m[0].lower(), formula.replace("**", "^"))
+    return libsbml.parseL3FormulaWithSettings(text, _FORMULA_MATH)
+
+
+def takes_log_base(math) -> bool:
+    """Whether ``math`` calls ``log(x, b)``, whose base libSBML reads first and PEtab math and
+    sympy last. ``log10(x)`` is a node of the same type, by its own name."""
+    return any(
+        n.getType() == libsbml.AST_FUNCTION_LOG and n.getName() == "log" for n in _ast_nodes(math)
+    )
+
+
 def _declarable_id(sid: str) -> bool:
     """Whether ``sid`` can be DECLARED as a model entity in the seed.
 
@@ -144,25 +170,22 @@ def _declarable_id(sid: str) -> bool:
     """
     if not sid.isidentifier() or sid in _ANTIMONY_RESERVED:
         return False
-    ast = libsbml.parseL3Formula(sid)
+    ast = parse_formula(sid)
     return ast is not None and ast.getType() == libsbml.AST_NAME
 
 
 # -- symbol helpers --------------------------------------------------------
-def _ast_names(math) -> set[str]:
-    names: set[str] = set()
-    if math is None:
-        return names
+def _ast_nodes(math):
+    """Every node of ``math``, each before its children; none of ``None``."""
     stack = [math]
     while stack:
-        node = stack.pop()
-        if node is None:
-            continue
-        if node.getType() == libsbml.AST_NAME:
-            names.add(node.getName())
-        for i in range(node.getNumChildren()):
-            stack.append(node.getChild(i))
-    return names
+        if (node := stack.pop()) is not None:
+            yield node
+            stack.extend(node.getChild(i) for i in reversed(range(node.getNumChildren())))
+
+
+def _ast_names(math) -> set[str]:
+    return {n.getName() for n in _ast_nodes(math) if n.getType() == libsbml.AST_NAME}
 
 
 def _exponent_symbols(sm) -> set[str]:
@@ -285,7 +308,7 @@ def formula_identifiers(formula: Any) -> set[str]:
         if not formula_symbols(formula):  # non-string, non-finite cell -> nothing to parse
             return set()
         text = str(formula)
-    ast = libsbml.parseL3Formula(text)
+    ast = parse_formula(text)
     if ast is None:
         return formula_symbols(formula)
     return _ast_names(ast)
@@ -563,7 +586,7 @@ def _set_parametric_ic(sm, sid: str, value: float, scale: tuple[str, str] | None
     ia = sm.createInitialAssignment()
     ia.setSymbol(sid)
     formula = init_id if scale is None else f"{init_id} {scale[0]} {scale[1]}"
-    ia.setMath(libsbml.parseL3Formula(formula))
+    ia.setMath(parse_formula(formula))
     return init_id
 
 
@@ -824,35 +847,25 @@ def species_influence_graph(sm) -> dict[str, set[str]]:
     return edges
 
 
-def _observable_and_measurement_symbols(problem) -> set[str]:
-    """Symbols referenced by the observable/noise formulas AND their measurement-level
-    ``observableParameters``/``noiseParameters`` overrides — shared by
-    :func:`table_referenced_symbols` (which also folds in condition-table symbols) and
-    :func:`observation_model_symbols` (which deliberately does NOT)."""
-    names: set[str] = set()
-    odf = problem.observable_df
-    if odf is not None:
-        for col in (OBSERVABLE_FORMULA, NOISE_FORMULA):
-            if col in odf.columns:
-                for val in odf[col]:
-                    names |= formula_symbols(val)
-    mdf = problem.measurement_df
-    if mdf is not None:
-        for col in (OBSERVABLE_PARAMETERS, NOISE_PARAMETERS):
-            if col in mdf.columns:
-                for val in mdf[col]:
-                    names |= formula_symbols(val)
-    return names
+def _column_symbols(df, *columns) -> set[str]:
+    """Symbols the cells of ``df``'s ``columns`` name; an absent table or column names none."""
+    cells = [] if df is None else [c for col in columns if col in df.columns for c in df[col]]
+    return set().union(*map(formula_symbols, cells))
 
 
 def table_referenced_symbols(problem) -> set[str]:
     """Symbols the *fixed* tables (observables, conditions) depend on."""
-    names = _observable_and_measurement_symbols(problem) | condition_target_symbols(problem)
-    cdf = problem.condition_df
-    if cdf is not None and TARGET_VALUE in cdf.columns:
-        for val in cdf[TARGET_VALUE]:
-            names |= formula_symbols(val)
-    return names
+    return (
+        observation_model_symbols(problem)
+        | condition_target_symbols(problem)
+        | condition_value_symbols(problem)
+    )
+
+
+def condition_value_symbols(problem) -> set[str]:
+    """Symbols the condition table's ``targetValue`` column reads: a parameter among them drives
+    the simulation, as one the model's math reads does."""
+    return _column_symbols(problem.condition_df, TARGET_VALUE)
 
 
 def condition_target_symbols(problem) -> set[str]:
@@ -886,7 +899,7 @@ def observation_model_symbols(problem) -> set[str]:
     uses, and by letting its noise sigmas float to 20-60x their nominal scale — both
     let a fundamentally under-mechanistic model pass its own goodness-of-fit check.
     """
-    return _observable_and_measurement_symbols(problem)
+    return noise_sigma_ids(problem) | observable_scaling_ids(problem)
 
 
 def noise_sigma_ids(problem) -> set[str]:
@@ -895,16 +908,9 @@ def noise_sigma_ids(problem) -> set[str]:
     overrides. Narrower than :func:`observation_model_symbols`, which also includes
     observable-SCALING factors (resolved through ``observableFormula``/``observableParameters``)
     that don't get the data-driven bound treatment below."""
-    names: set[str] = set()
-    odf = problem.observable_df
-    if odf is not None and NOISE_FORMULA in odf.columns:
-        for val in odf[NOISE_FORMULA]:
-            names |= formula_symbols(val)
-    mdf = problem.measurement_df
-    if mdf is not None and NOISE_PARAMETERS in mdf.columns:
-        for val in mdf[NOISE_PARAMETERS]:
-            names |= formula_symbols(val)
-    return names
+    return _column_symbols(problem.observable_df, NOISE_FORMULA) | _column_symbols(
+        problem.measurement_df, NOISE_PARAMETERS
+    )
 
 
 def plausibility_sigma_ids(problem) -> set[str]:
@@ -916,14 +922,6 @@ def plausibility_sigma_ids(problem) -> set[str]:
     ``noiseParameters`` and ``observableParameters``). Scoring each as if it WERE the sd flagged
     them 900x "inflated" while the real sigmas read "collapsed", on a scale-degenerate manifold
     where which coordinate looks large is arbitrary.
-
-    Deliberately a SEPARATE function rather than a narrowing of ``noise_sigma_ids`` itself: that
-    primitive has other consumers with different needs. In particular
-    :func:`classify_inner_parameters` relies on a parameter being in BOTH sets to detect the
-    ambiguous dual-role case and leave it OUTER — narrowing the primitive made the two sets
-    disjoint by construction, silently reclassifying one problem's 8 gel factors as hierarchical
-    scaling parameters and handing them to an inner solver whose independence assumption they
-    violate.
     """
     return noise_sigma_ids(problem) - observable_scaling_ids(problem)
 
@@ -931,19 +929,10 @@ def plausibility_sigma_ids(problem) -> set[str]:
 def observable_scaling_ids(problem) -> set[str]:
     """Parameter ids resolved through the observable table's ``observableFormula`` column or
     the measurement table's ``observableParameters`` overrides — i.e. observable-scaling /
-    offset factors. The counterpart of :func:`noise_sigma_ids` on the observable side; used to
-    classify inner parameters for hierarchical optimization (see
-    :func:`classify_inner_parameters`)."""
-    names: set[str] = set()
-    odf = problem.observable_df
-    if odf is not None and OBSERVABLE_FORMULA in odf.columns:
-        for val in odf[OBSERVABLE_FORMULA]:
-            names |= formula_symbols(val)
-    mdf = problem.measurement_df
-    if mdf is not None and OBSERVABLE_PARAMETERS in mdf.columns:
-        for val in mdf[OBSERVABLE_PARAMETERS]:
-            names |= formula_symbols(val)
-    return names
+    offset factors. The counterpart of :func:`noise_sigma_ids` on the observable side."""
+    return _column_symbols(problem.observable_df, OBSERVABLE_FORMULA) | _column_symbols(
+        problem.measurement_df, OBSERVABLE_PARAMETERS
+    )
 
 
 # Inner-parameter type tags (pyPESTO's ``parameterType`` column values). Kept as local
@@ -1014,114 +1003,138 @@ def parameter_roles(problem, extra_ids=()) -> dict[str, str]:
 def _formula_roles(formula, candidates: set[str]) -> dict[str, str | None]:
     """The role each of ``candidates`` (the parameters and placeholders it names) plays in an
     observable formula, as pyPESTO's hierarchical solver can take it: the observable must read
-    ``scaling * expr + offset``, with one of each at most. A candidate added with coefficient 1 is
-    an ``"offset"``. One that multiplies everything but the offsets, and an ``expr`` that reads the
-    model, is a ``"scaling"``. Anything else (read nonlinearly, a second scaling or offset, a
-    constant beside the scaled term, which pyPESTO would fold into the scaling) is ``None``. Every
-    candidate is ``None`` if the formula does not parse."""
+    ``scaling * expr + offset + constant``, with one of each at most, and be written so
+    (``s*A + s*B`` is refused). An ``"offset"`` is a term of its own. A ``"scaling"`` is a factor
+    of the only other term that is no number, whose ``expr`` reads the model. Anything else (read
+    nonlinearly, a second scaling or offset) is ``None``. Every candidate is ``None`` if the
+    formula does not parse."""
     import sympy as sp
 
-    expr = _sympify_real(str(formula))
-    if expr is None:
+    try:
+        expr = sympify_petab(formula)
+    except ValueError:
         return dict.fromkeys(candidates)
     symbols = {s.name: s for s in expr.free_symbols if s.name in candidates}
     roles: dict[str, str | None] = dict.fromkeys(candidates)
-    offsets = []
-    for name, s in symbols.items():
-        d = sp.diff(expr, s)
-        if s not in d.free_symbols and sp.simplify(d - 1) == 0:
-            roles[name] = INNER_TYPE_OFFSET
-            offsets.append(s)
-    for name, s in symbols.items():
-        if roles[name] is not None:
-            continue
-        d = sp.diff(expr, s)
-        model = {x.name for x in d.free_symbols} - set(symbols)
-        if (
-            s not in d.free_symbols
-            and model
-            and not d.free_symbols & set(offsets)
-            and sp.simplify(expr - s * d - sum(offsets)) == 0
-        ):
-            roles[name] = INNER_TYPE_SCALING
-    for kind in (INNER_TYPE_SCALING, INNER_TYPE_OFFSET):
-        of_kind = [n for n, r in roles.items() if r == kind]
-        if len(of_kind) > 1:  # pyPESTO solves one of each per observable
-            roles.update(dict.fromkeys(of_kind))
+
+    def alone(parts) -> list[str]:
+        """The candidates that are one of ``parts`` and in no other."""
+        return [n for n, s in symbols.items() if [p for p in parts if s in p.free_symbols] == [s]]
+
+    terms = sp.Add.make_args(expr)
+    offsets = alone(terms)
+    if len(offsets) > 1:  # pyPESTO solves one per observable, and no scaling beside two
+        return roles
+    roles.update(dict.fromkeys(offsets, INNER_TYPE_OFFSET))
+    scaled = [term for term in terms if term.free_symbols and str(term) not in offsets]
+    if len(scaled) == 1 and scaled[0].free_symbols - set(symbols.values()):
+        scalings = alone(sp.Mul.make_args(scaled[0]))
+        if len(scalings) == 1:
+            roles[scalings[0]] = INNER_TYPE_SCALING
     return roles
 
 
-def observable_parameter_roles(problem) -> dict[str, str | None]:
-    """``{parameter_id: "scaling" | "offset" | None}`` for every parameter the observable formulas
-    read, directly or through a measurement's ``observableParameters`` override of a placeholder.
-    The role is the one :func:`_formula_roles` gives it in each formula it is read in, and ``None``
-    if any two disagree. (Every observable parameter used to count as a scaling, offsets
-    included, so pyPESTO refused the hierarchical setup and the fit ran jointly.)"""
-    odf, mdf = problem.observable_df, problem.measurement_df
-    if odf is None or OBSERVABLE_FORMULA not in odf.columns:
-        return {}
-    params = set(problem.parameter_df.index) if problem.parameter_df is not None else set()
+def _observation_rows(problem) -> list[tuple[str, dict[str, set[str | None]]]]:
+    """Per distinct measurement, its observable and the roles of each parameter its formulas read,
+    named there or filling a placeholder: in the observable formula the one :func:`_formula_roles`
+    gives, and in the noise formula ``"sigma"`` if it is the whole of it. ``None`` is any other
+    reading: a noise formula's of an observable by its id, an override's that is an expression of
+    it (``2*scale``), any by an observable whose noise is not normal, and a placeholder no formula
+    reads."""
+    odf = problem.observable_df
+    if odf is None or problem.measurement_df is None:
+        return []
+    params = set(problem.parameter_df.index)
+    columns = [OBSERVABLE_ID, OBSERVABLE_PARAMETERS, NOISE_PARAMETERS]
+    overrides = problem.measurement_df.reindex(columns=columns).drop_duplicates()
+    in_noise = _column_symbols(odf, NOISE_FORMULA)
+    noise_exprs = _symbolic_noise_formulas(odf)
+    out = []
+    formulas = odf[[OBSERVABLE_FORMULA, NOISE_FORMULA, NOISE_DISTRIBUTION]]
+    for obs_id, formula, noise, distribution in formulas.itertuples():
+        held = [placeholders(odf, obs_id, kind) for kind in ("observable", "noise")]
+        known = params.union(*held)
+        normal = distribution == NORMAL
+        # a noise formula that reads the observable reads every parameter of it
+        roles = _formula_roles(formula, known) if normal and obs_id not in in_noise else {}
+        read = {name: {roles.get(name)} for name in formula_symbols(formula) & known}
+        for name in formula_symbols(noise) & known:
+            whole = normal and name == str(noise_exprs[obs_id])
+            read.setdefault(name, set()).add(INNER_TYPE_SIGMA if whole else None)
+        for _, *cells in overrides[overrides[OBSERVABLE_ID] == obs_id].itertuples(index=False):
+            filled: dict[str, float | str] = {}
+            for names, cell in zip(held, cells):
+                filled.update(zip(names, split_overrides(cell)))
+            row: dict[str, set[str | None]] = {}
+            for name in read.keys() | filled.keys():
+                value = filled.get(name, name)
+                for pid in formula_symbols(value) & params:
+                    read_as = read.get(name, {None}) if pid == value else {None}
+                    row.setdefault(pid, set()).update(read_as)
+            out.append((obs_id, row))
+    return out
+
+
+def separable_parameters(problem) -> dict[str, str]:
+    """The ESTIMATED parameters that belong purely to the fixed OBSERVATION model, and as what:
+    ``{parameter_id: "sigma" | "scaling" | "offset"}``. Each is in that one role
+    (:func:`_observation_rows`) for every measurement that reads it, and neither the model's own
+    math nor a condition's value reads it. A gain in both the observable and its noise is in neither
+    role."""
     seen: dict[str, set[str | None]] = {}
-    for obs_id, formula in odf[OBSERVABLE_FORMULA].items():
-        held = placeholders(odf, obs_id, "observable")
-        named = formula_symbols(formula)
-        roles = _formula_roles(formula, (named & params) | (named & set(held)))
-        for name, role in roles.items():
-            if name not in held:
-                seen.setdefault(name, set()).add(role)
-        if not held or mdf is None or OBSERVABLE_PARAMETERS not in mdf.columns:
-            continue
-        rows = mdf[mdf[OBSERVABLE_ID] == obs_id] if OBSERVABLE_ID in mdf.columns else mdf.iloc[:0]
-        for cell in rows[OBSERVABLE_PARAMETERS]:
-            values = [] if not isinstance(cell, str) else split_overrides(cell)
-            for name, value in zip(held, values):
-                if isinstance(value, str) and value in params:
-                    seen.setdefault(value, set()).add(roles.get(name))
-    return {pid: next(iter(r)) if len(r) == 1 else None for pid, r in seen.items()}
+    for _, row in _observation_rows(problem):
+        for pid, roles in row.items():
+            seen.setdefault(pid, set()).update(roles)
+    simulated = _model_math_names(problem.model.sbml_model) | condition_value_symbols(problem)
+    return {
+        pid: role
+        for pid, (role, *others) in sorted(seen.items())
+        if role and not others and pid not in simulated and is_parameter_estimated(problem, pid)
+    }
 
 
 def classify_inner_parameters(problem) -> dict[str, str]:
-    """Which ESTIMATED parameters can be solved analytically in a hierarchical (inner) problem,
-    and as what type — ``{parameter_id: "sigma" | "scaling" | "offset"}``.
-
-    A parameter is inner-eligible only if it belongs purely to the fixed OBSERVATION model:
-    a noise sigma (via ``noiseFormula`` / measurement ``noiseParameters``) → ``"sigma"``, or an
-    observable parameter (via ``observableFormula`` / ``observableParameters``) in the role
-    :func:`observable_parameter_roles` gives it → ``"scaling"`` or ``"offset"``. A parameter that
-    is BOTH (or that also appears in the model's own math — a reused observation-model parameter,
-    which ``validation`` already rejects), or an observable parameter in no clean role, is left
-    OUT: it is not cleanly separable, so it stays an ordinary outer parameter. Only
-    currently-ESTIMATED parameters are returned (a fixed sigma/scaling has nothing to solve).
+    """The :func:`solvable_parameters` the fit solves analytically, in pyPESTO's hierarchical
+    (inner) problem. The build and every report of what is solved read this.
 
     A problem with any observable whose noise is not normal has none. pyPESTO refuses a
     non-normal noise distribution only on an observable that HAS inner parameters, and scores
     every other observable as normal on the linear scale whatever its distribution
     (``calculate_quantitative_result``): a log-normal observable beside an inner-solved sigma comes
     out with a wrong likelihood, silently (5.8 nll on a two-observable toy). Such a problem is
-    fitted jointly.
-
-    Hierarchical optimization is best-effort — see ``fitting`` — so anything this misclassifies
-    fails pyPESTO's own validation there and falls back to a joint fit rather than corrupting
-    anything.
-    """
-    if (problem.observable_df[NOISE_DISTRIBUTION] != NORMAL).any():
+    fitted jointly."""
+    odf = problem.observable_df
+    if odf is None or (odf[NOISE_DISTRIBUTION] != NORMAL).any():
         return {}
-    sigmas = noise_sigma_ids(problem)
-    scalings = observable_scaling_ids(problem)
-    roles = observable_parameter_roles(problem)
-    model_names = _model_math_names(problem.model.sbml_model)
-    out: dict[str, str] = {}
-    for pid in sorted((sigmas | scalings)):
-        if not is_parameter_estimated(problem, pid):
-            continue
-        if pid in model_names:
-            continue  # reused inside the model's own math — not a clean inner parameter
-        in_sigma, in_scaling = pid in sigmas, pid in scalings
-        if in_sigma and not in_scaling:
-            out[pid] = INNER_TYPE_SIGMA
-        elif in_scaling and not in_sigma and roles.get(pid) is not None:
-            out[pid] = roles[pid]
-        # both, or no clean observable role → leave outer
+    return solvable_parameters(problem)
+
+
+def solvable_parameters(problem) -> dict[str, str]:
+    """The :func:`separable_parameters` pyPESTO's inner solver finds the optimum of. Only what it
+    takes: one parameter it refuses makes the whole fit joint. Not among them:
+
+    * one an observable or noise formula names itself. pyPESTO finds an inner parameter's
+      measurements only through their overrides: it raises on one named directly, and solves one
+      that is both over its override rows alone, silently (9 nll off on a two-observable toy).
+    * a scaling beside an offset that is not solved: pyPESTO keeps only a constant out of the
+      scaled term.
+    * a scaling or offset that is not beside the same solved parameters in all its measurements, as
+      one scale over two sigmas. That has no closed form: pyPESTO refuses it or, where the other
+      sigma is not solved, misses the optimum."""
+    if not (separable := separable_parameters(problem)):
+        return {}
+    named = _column_symbols(problem.observable_df, OBSERVABLE_FORMULA, NOISE_FORMULA)
+    out = {pid: role for pid, role in separable.items() if pid not in named}
+    rows = [row for _, row in _observation_rows(problem)]
+
+    def solvable(pid: str) -> bool:
+        mine = [row for row in rows if pid in row]
+        beside = {frozenset(out.keys() & row.keys()) for row in mine}
+        offsets = {q for row in mine for q, roles in row.items() if INNER_TYPE_OFFSET in roles}
+        return len(beside) == 1 and offsets <= out.keys()
+
+    while lost := {p for p, role in out.items() if role != INNER_TYPE_SIGMA and not solvable(p)}:
+        out = {pid: role for pid, role in out.items() if pid not in lost}
     return out
 
 
@@ -1172,28 +1185,20 @@ def fixed_table_parameters(problem) -> dict[str, str]:
 
 
 def _measurement_rows_for_sigma(problem, pid: str, frame=None):
-    """Measurement rows whose noise is modelled by sigma parameter ``pid`` — matched via a
-    direct ``noiseParameters`` override, or (for a sigma named directly in the fixed
-    ``noiseFormula`` rather than through a declared noise placeholder) via the observable(s)
-    whose formula names it. ``frame`` is any frame in the measurement table's column names (the
-    simulation records, say) to select from instead. ``None`` if no match/no data."""
+    """Measurement rows whose noise is modelled by sigma parameter ``pid``: those that override a
+    noise placeholder with it, and those of every observable whose ``noiseFormula`` names it.
+    ``frame`` is any frame in the measurement table's column names (the simulation records, say) to
+    select from instead. ``None`` if no match/no data."""
     mdf = problem.measurement_df if frame is None else frame
     if mdf is None or MEASUREMENT not in mdf.columns:
         return None
-    if NOISE_PARAMETERS in mdf.columns:
-        mask = mdf[NOISE_PARAMETERS].apply(
-            lambda cell: cell == cell and pid in {p.strip() for p in str(cell).split(";")}
-        )
-        if mask.any():
-            return mdf[mask]
-    odf = problem.observable_df
-    if odf is not None and NOISE_FORMULA in odf.columns and OBSERVABLE_ID in mdf.columns:
-        obs_ids = [
-            oid for oid, formula in odf[NOISE_FORMULA].items() if pid in formula_symbols(formula)
-        ]
-        if obs_ids:
-            return mdf[mdf[OBSERVABLE_ID].isin(obs_ids)]
-    return None
+    odf, named = problem.observable_df, []
+    if odf is not None and NOISE_FORMULA in odf.columns:
+        named = [oid for oid, noise in odf[NOISE_FORMULA].items() if pid in formula_symbols(noise)]
+    read = mdf.reindex(columns=[OBSERVABLE_ID, NOISE_PARAMETERS])
+    filled = [cell for cell in read[NOISE_PARAMETERS].unique() if pid in formula_symbols(cell)]
+    rows = mdf[read[OBSERVABLE_ID].isin(named) | read[NOISE_PARAMETERS].isin(filled)]
+    return None if rows.empty else rows
 
 
 def _observable_transformations(problem, rows) -> set[str]:
@@ -1242,7 +1247,7 @@ def sigma_noise_coordinate(problem, pid: str, rows=None) -> str | None:
     ``None`` when the covered observables mix transformations (no single comparable coordinate)."""
     if rows is None:
         rows = _measurement_rows_for_sigma(problem, pid)
-    if rows is None or rows.empty:
+    if rows is None:
         return None
     transformations = _observable_transformations(problem, rows)
     if len(transformations) != 1:
@@ -1295,7 +1300,7 @@ def sigma_data_std(problem, pid: str, fitted_values=None) -> float | None:
     keeps the invariance — the normaliser is a fitted quantity by construction.
     """
     rows = _measurement_rows_for_sigma(problem, pid)
-    if rows is None or rows.empty:
+    if rows is None:
         return None
     coordinate = sigma_noise_coordinate(problem, pid, rows)
     if coordinate is None:
@@ -1407,7 +1412,7 @@ def sigma_difference_noise_estimate(problem, pid: str, fitted_values=None) -> fl
     directions).
     """
     rows = _measurement_rows_for_sigma(problem, pid)
-    if rows is None or rows.empty or MEASUREMENT not in rows.columns:
+    if rows is None:
         return None
     coordinate = sigma_noise_coordinate(problem, pid, rows)
     if coordinate is None:
@@ -1498,7 +1503,7 @@ def replicate_pure_error_points(problem, pid: str, fitted_values=None, simulatio
     "unknown", not "no replicates", and every caller must fail open on it.
     """
     rows = _measurement_rows_for_sigma(problem, pid)
-    if rows is None or rows.empty or MEASUREMENT not in rows.columns or "time" not in rows.columns:
+    if rows is None or "time" not in rows.columns:
         return None
     coordinate = sigma_noise_coordinate(problem, pid, rows)
     if coordinate is None:
@@ -1746,42 +1751,6 @@ def _noise_expr_and_observable(problem, pid: str, rows):
         return None
 
 
-def _sympify_real(formula: str):
-    """``sympify(formula)`` with every free SYMBOL declared real, or ``None`` if it will not parse.
-
-    petab builds its formulas with ``real=True`` assumptions and ``Symbol(x) != Symbol(x, real=True)``,
-    so an assumption-free parse silently fails to cancel against the noise expression — which is why
-    a gain the observable formula names DIRECTLY was never detected.
-
-    Binding names via ``locals`` must skip anything sympy resolves as a CALLABLE:
-    :func:`formula_symbols` is a bare identifier regex, so ``scale * exp(-k*t)`` yields ``exp`` too,
-    and binding ``exp -> Symbol('exp')`` makes the parse raise ``'Symbol' object is not callable``.
-    Swallowed by the caller's ``except``, that turned every observable whose formula uses ``exp`` /
-    ``log`` / ``sqrt`` / ``piecewise`` into "no amplitude", losing gain normalisation entirely and
-    judging its sigma in the un-normalised coordinate — the same wrong-coordinate verdict the
-    real=True change was made to fix. None of the problems this was measured on has a call in an
-    observableFormula, so none of them covers it; an agent-authored model will.
-    """
-    try:
-        import sympy as sp
-
-        # Skip by CALL SYNTAX, not by sympy's namespace. `callable(getattr(sp, name, None))`
-        # catches `exp`/`log`/`sqrt` but misses `log10`, which sympy has no attribute for and
-        # PEtab uses freely — binding it as a Symbol raises exactly the same way. An identifier
-        # immediately followed by `(` is a call whatever sympy knows about it; sympify then
-        # builds an undefined Function for it, which is fine here since only the multiplicative
-        # structure matters.
-        called = set(re.findall(r"(?<![\w.])([A-Za-z_]\w*)\s*\(", formula))
-        names = {
-            n
-            for n in formula_symbols(formula)
-            if n not in called and not callable(getattr(sp, n, None))
-        }
-        return sp.sympify(formula, locals={n: sp.Symbol(n, real=True) for n in names})
-    except Exception:  # noqa: BLE001 - advisory scale only; caller fails open
-        return None
-
-
 def _observable_amplitude(problem, observable_id: str, noise_expr):
     """The multiplicative AMPLITUDE of ``observable_id`` — a factor appearing in BOTH the observable
     formula and the noise formula (a per-gel ``s_gel1``) — as a sympy
@@ -1823,14 +1792,9 @@ def _observable_amplitude(problem, observable_id: str, noise_expr):
         # truth fails.
         # The per-candidate tests below are exactly the ones this function already applied to a
         # lone candidate, so nothing that was not a pure dual-role gain becomes one.
-        # real=True on every symbol, matching how petab builds its formulas. A bare `sympify`
-        # yields assumption-free symbols, and `Symbol(x) != Symbol(x, real=True)`, so
-        # `simplify(obs_expr / candidate)` would not cancel and `_is_pure_gain` would reject a
-        # gain the formula names DIRECTLY — a readout `s_A * (...)` with noise `s_A * rho_A` is
-        # exactly that case.
-        obs_expr = _sympify_real(str(odf.loc[observable_id, OBSERVABLE_FORMULA]))
-        if obs_expr is None:
-            return None
+        # petab's reader, not a bare `sympify`: its symbols are real, as the noise expression's
+        # are, so a gain the formula names directly (`s_A*(...)`, noise `s_A*rho_A`) cancels.
+        obs_expr = sympify_petab(odf.loc[observable_id, OBSERVABLE_FORMULA])
         obs_expr = _resolve_observable_parameters(problem, observable_id, obs_expr)
         gains = [c for c in candidates if _is_pure_gain(c, noise_expr, obs_expr)]
         if not gains:
@@ -1874,16 +1838,11 @@ def _resolve_observable_parameters(problem, observable_id: str, obs_expr):
         )
         if len(cells) != 1:
             return obs_expr
-        # Symbols are matched BY NAME: petab builds its formulas with `real=True` assumptions while
-        # a plain `sympify` does not, and `Symbol(x) != Symbol(x, real=True)`, so identity matching
-        # silently no-ops the substitution and reports "no amplitude" for every observable with one.
-        by_name = {str(s): s for s in obs_expr.free_symbols}
         names = placeholders(problem.observable_df, observable_id, "observable")
         return obs_expr.subs(
             {
-                by_name[key]: (sp.Symbol(str(v), real=True) if isinstance(v, str) else v)
-                for key, v in zip(names, split_overrides(next(iter(cells))))
-                if key in by_name
+                sp.Symbol(name, real=True): sp.Symbol(v, real=True) if isinstance(v, str) else v
+                for name, v in zip(names, split_overrides(next(iter(cells))))
             }
         )
     except Exception:  # noqa: BLE001 - advisory scale only
@@ -1915,8 +1874,7 @@ def _is_pure_gain(candidate, noise_expr, obs_expr) -> bool:
         # `noiseFormula = noiseParameter1_o*x` is proportional noise, where `expr / y` already
         # removes it and there is no separate assay gain to normalise the DATA by. Accepting it
         # returns a SPECIES as the amplitude, which `_amplitude_value` cannot reduce to a number,
-        # so `sigma_data_std` goes None and the sigma becomes unassessable. Before the real=True
-        # fix above this was masked by the symbol-assumption mismatch rather than excluded.
+        # so `sigma_data_std` goes None and the sigma becomes unassessable.
         return bool(quotient.free_symbols)
     except Exception:  # noqa: BLE001 - advisory scale only
         return False
@@ -1996,7 +1954,7 @@ def sigma_noise_form(problem, pid: str, rows=None) -> str | None:
     """
     if rows is None:
         rows = _measurement_rows_for_sigma(problem, pid)
-    if rows is None or rows.empty:
+    if rows is None:
         return None
 
     def _form(sub_rows):
@@ -2051,12 +2009,9 @@ def sigma_scale_coupled(problem, pid: str) -> bool:
     called them 179x inflated. Of 21 problems measured, that one is the ONLY one with this shape.
     """
     rows = _measurement_rows_for_sigma(problem, pid)
-    if rows is None or rows.empty:
+    if rows is None:
         return False
-    names: set[str] = set()
-    if NOISE_PARAMETERS in rows.columns:
-        for cell in rows[NOISE_PARAMETERS].dropna().astype(str).unique():
-            names |= {p.strip() for p in cell.split(";")}
+    names = _column_symbols(rows, NOISE_PARAMETERS)
     odf = getattr(problem, "observable_df", None)
     if odf is not None and NOISE_FORMULA in odf.columns and OBSERVABLE_ID in rows.columns:
         for oid in rows[OBSERVABLE_ID].dropna().unique():
@@ -2091,7 +2046,7 @@ def sigma_effective_value(
     there the value is the sd in measurement units.
     """
     rows = _measurement_rows_for_sigma(problem, pid)
-    if rows is None or rows.empty:
+    if rows is None:
         return None
     form = sigma_noise_form(problem, pid, rows)
     if form is None:
@@ -2197,7 +2152,6 @@ def _evaluate(formula, values: dict[str, Any]) -> float | None:
     """``formula`` (PEtab math, parsed or not, or a number) at ``values``; ``None`` when a name in
     it has none."""
     import sympy as sp
-    from petab.v2.math import sympify_petab
 
     try:
         expr = formula if isinstance(formula, sp.Basic) else sympify_petab(formula)
@@ -2239,8 +2193,6 @@ def initial_conditions_report(problem, added: set[str] | None = None) -> list[di
       (``True`` only for a FIXED IC whose ``t0`` is the declared value), or is it overridden;
     * ``newly_added`` — whether this op introduced the IC parameter (from the reconcile diff).
     """
-    from petab.v2.math import sympify_petab
-
     sm = problem.model.sbml_model
     cond_targets = condition_target_symbols(problem)
     added = added or set()

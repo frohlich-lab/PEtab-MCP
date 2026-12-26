@@ -777,6 +777,26 @@ def test_the_gain_is_divided_out_of_the_data_std_too():
     assert raw > 3 * normalised
 
 
+def test_a_sigma_overridden_and_named_covers_both_observables():
+    """One observable takes the sigma as an override and another names it in its noise formula. Only
+    the override's rows were judged: half the points, their data's sd and their replicates."""
+    from petab_mcp import reconcile as R
+    from petab_mcp.fitting import noise_sigma_report
+
+    p = _two_gel_problem(noise_formula="noiseParameter1_{o}", gains=(1.0, 1.0))
+    p.measurement_df["noiseParameters"] = ["sigma"] * 4 + [""] * 4
+    p.measurement_df["measurement"] = [1.0, 1.0, 2.0, 2.0, 11.0, 11.0, 12.0, 12.0]
+    p.measurement_df["time"] = [0.0, 0.0, 1.0, 1.0] * 2
+    p.observable_df.loc["o2", ["noiseFormula", "noisePlaceholders"]] = ["sigma", ""]
+
+    assert list(R._measurement_rows_for_sigma(p, "sigma").index) == list(p.measurement_df.index)
+    assert R.sigma_data_std(p, "sigma") == pytest.approx(5.0249, rel=1e-4)
+    points = R.replicate_pure_error_points(p, "sigma")
+    assert {q["observable_id"] for q in points} == {"o1", "o2"} and len(points) == 4
+    report = noise_sigma_report(p, {"s1": 1.0, "s2": 1.0, "sigma": 0.1})
+    assert report["sigma"]["n_points"] == 8
+
+
 def test_a_gain_that_is_not_a_pure_multiplier_fails_open():
     """Normalising is only valid for a factor that scales signal and noise ALIKE. A noise formula
     where the gel factor enters non-multiplicatively (sqrt(s^2 + sigma^2)) has no such coordinate,
@@ -1006,19 +1026,20 @@ def test_a_partial_amplitude_overlap_does_not_divide():
     assert {a} <= (a * sigma).free_symbols  # bare Symbol still works
 
 
-def test_observable_formulas_with_function_calls_still_parse():
-    """`formula_symbols` is a bare identifier regex, so it reports `exp`/`log10` as symbols.
-    Binding those through `sympify(locals=...)` raises "'Symbol' object is not callable", which
-    the caller swallows into "no amplitude" — silently losing gain normalisation for every
-    observable whose formula uses a function, and judging its sigma in the un-normalised
-    coordinate. `log10` is the case a sympy-namespace check misses: sympy has no such attribute."""
-    from petab_mcp.reconcile import _sympify_real
+@pytest.mark.parametrize(
+    "formula",
+    ["g*exp(-k*t)", "log10(y)*g", "piecewise(a, t > 1, b)*g", "g*(2*A_2 + x)", "g*S", "g*N",
+     "g*beta", "g*lambda"],
+)
+def test_a_gain_is_found_whatever_else_its_formula_reads(formula):
+    """A formula with a model id sympy or Python holds something else by had no amplitude, so its
+    sigma was judged in the un-normalised coordinate."""
+    import sympy as sp
 
-    for formula in ("scale * exp(-k*t) + offset", "log10(y)*s", "piecewise(a, t > 1, b)*gain"):
-        assert _sympify_real(formula) is not None, formula
-    # and the plain case the real=True binding exists for still resolves
-    expr = _sympify_real("s_A * (2*A_2 + x)")
-    assert expr is not None and all(sym.is_real for sym in expr.free_symbols)
+    p, R = _form_case("g*rho", [1.0], observable_formula=formula)
+    assert R._formula_roles(formula, {"g"}) == {"g": R.INNER_TYPE_SCALING}
+    g, rho = sp.symbols("g rho", real=True)
+    assert R._observable_amplitude(p, "o", g * rho) == g
 
 
 # --- a scale the noise formula names, behind an offset (isensee) ----------------------------
