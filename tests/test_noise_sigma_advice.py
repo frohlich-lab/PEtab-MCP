@@ -777,6 +777,26 @@ def test_the_gain_is_divided_out_of_the_data_std_too():
     assert raw > 3 * normalised
 
 
+def test_a_sigma_overridden_and_named_covers_both_observables():
+    """One observable takes the sigma as an override and another names it in its noise formula. Only
+    the override's rows were judged: half the points, their data's sd and their replicates."""
+    from petab_mcp import reconcile as R
+    from petab_mcp.fitting import noise_sigma_report
+
+    p = _two_gel_problem(noise_formula="noiseParameter1_{o}", gains=(1.0, 1.0))
+    p.measurement_df["noiseParameters"] = ["sigma"] * 4 + [""] * 4
+    p.measurement_df["measurement"] = [1.0, 1.0, 2.0, 2.0, 11.0, 11.0, 12.0, 12.0]
+    p.measurement_df["time"] = [0.0, 0.0, 1.0, 1.0] * 2
+    p.observable_df.loc["o2", ["noiseFormula", "noisePlaceholders"]] = ["sigma", ""]
+
+    assert list(R._measurement_rows_for_sigma(p, "sigma").index) == list(p.measurement_df.index)
+    assert R.sigma_data_std(p, "sigma") == pytest.approx(5.0249, rel=1e-4)
+    points = R.replicate_pure_error_points(p, "sigma")
+    assert {q["observable_id"] for q in points} == {"o1", "o2"} and len(points) == 4
+    report = noise_sigma_report(p, {"s1": 1.0, "s2": 1.0, "sigma": 0.1})
+    assert report["sigma"]["n_points"] == 8
+
+
 def test_a_gain_that_is_not_a_pure_multiplier_fails_open():
     """Normalising is only valid for a factor that scales signal and noise ALIKE. A noise formula
     where the gel factor enters non-multiplicatively (sqrt(s^2 + sigma^2)) has no such coordinate,

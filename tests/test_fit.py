@@ -645,9 +645,12 @@ def test_a_scale_and_an_offset_are_solved_as_what_they_are(session):
 @pytest.mark.parametrize(
     ("formula", "inner"),
     [
-        # pyPESTO would fold the constant into the scaled term (ICB-DCM/pyPESTO#1785).
-        ("observableScale_obs_B * B + 1", {}),
-        ("observableScale_obs_B * B + observableOffset_obs_B + 1", {"offset_B": "offset"}),
+        # pyPESTO keeps a constant out of the scaled term
+        ("observableScale_obs_B * B + 1", {"scale_B": "scaling"}),
+        (
+            "observableScale_obs_B * B + observableOffset_obs_B + 1",
+            {"scale_B": "scaling", "offset_B": "offset"},
+        ),
         ("exp(observableScale_obs_B) * B + observableOffset_obs_B", {"offset_B": "offset"}),
         ("observableScale_obs_B * observableOffset_obs_B * B", {}),  # two scalings
         ("B + observableScale_obs_B + observableOffset_obs_B", {}),  # two offsets
@@ -656,8 +659,8 @@ def test_a_scale_and_an_offset_are_solved_as_what_they_are(session):
     ],
 )
 def test_an_observable_parameter_in_no_clean_role_stays_outer(session, formula, inner):
-    """Only `scaling * expr + offset`, one of each, is what pyPESTO solves; anything else is
-    fitted with the outer parameters."""
+    """Only `scaling * expr + offset + constant`, one of each, is what pyPESTO solves; anything
+    else is fitted with the outer parameters."""
     from petab_mcp import fitting
 
     p = scale_offset_problem(session, formula)
@@ -797,6 +800,44 @@ def test_a_sigma_is_still_solved_beside_a_scale_that_is_not(
     at = dict(zip(["k1", "k2", "scale_B", "sigma_B"], [*x, sigma]))
     x_joint = [at[joint.x_names[i]] for i in joint.x_free_indices]
     assert solved["fval"] == pytest.approx(joint.objective(x_joint), rel=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("observe", "args", "solved"),
+    [
+        (_observed, (f"{_O}*B + 0.5", _N, [("scale_B", "sigma_B")]), ["scale_B", "sigma_B"]),
+        (
+            scale_offset_problem,
+            ("observableScale_obs_B * B + observableOffset_obs_B + 0.5",),
+            ["offset_B", "scale_B"],
+        ),
+    ],
+    ids=["scale", "scale_and_offset"],
+)
+def test_a_scale_beside_a_constant_is_solved_without_scaling_it(fit_session, observe, args, solved):
+    """pyPESTO before 0.8.0 scaled the constant too (ICB-DCM/pyPESTO#1785). The objective is the
+    joint one at the solved values, and lowest there."""
+    import numpy as np
+
+    from petab_mcp import fitting
+
+    observe(fit_session, *args)
+    problem, inner = fitting.estimation_problem(fit_session, fit_session.engine)
+    assert sorted(inner) == solved
+    x = dict(zip(["k1", "k2"], np.log10([0.4, 0.08])))
+    ret = problem.objective(list(x.values()), sensi_orders=(0,), return_dict=True)
+    x |= fitting._inner_fitted_values(problem, ret, inner)
+
+    joint, _ = fitting.estimation_problem(fit_session, fit_session.engine, solve_inner=False)
+
+    def nll(values):
+        return joint.objective([values[joint.x_names[i]] for i in joint.x_free_indices])
+
+    lowest = nll(x)
+    assert ret["fval"] == pytest.approx(lowest, rel=1e-6)
+    for pid in solved:
+        for factor in (0.9, 1.1):
+            assert nll(x | {pid: x[pid] * factor}) > lowest
 
 
 def test_every_inner_value_must_come_back_from_the_fit():
