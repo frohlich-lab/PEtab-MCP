@@ -598,8 +598,8 @@ def test_a_role_of_a_joint_scheme_is_the_complex_its_row_writes(scheme):
 
 
 def test_a_joint_scheme_reads_what_its_rule_gives_back():
-    """BioNetGen multiplies by an enzyme written on both sides, so it is one of the rate's names,
-    as `amount(<role>)` in the rate is: the same model."""
+    """BioNetGen multiplies by an enzyme written on both sides, each species of it once, so it is
+    one of the rate's names, as `amount(<role>)` in the rate is: the same model."""
     library, built = dict(M.REGISTRY), []
     types = "Phosphorylation+Phosphorylation"
     for policy, scheme in (
@@ -609,8 +609,8 @@ def test_a_joint_scheme_reads_what_its_rule_gives_back():
                                             "scheme": scheme, "parameters": ["k"]})
         model, (_, end) = M.assemble([(s, policy, p, None, "r1+r2") for s, p in
                                       ((_RAF_MEK, "r1"), (_MEK_ERK, "r2"))], {}, library)
-        built.append((str(model.rules[0].rule_expression), str(model.rules[0].rate_forward.expr),
-                      end.implied))
+        built.append((str(model.rules[0].rule_expression), str(
+            model.rules[0].rate_forward.expr).replace("_each_", "_"), end.implied))
     assert built[0] == built[1] and set(end.implied) == {"activated_by"}
 
 
@@ -836,7 +836,7 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
                 DecreaseAmount(None, Agent("B", bound_conditions=[BoundCondition(_C)]))),
          "kcat", r"no path leads from \['r1'\]"),
         ((DecreaseAmount(None, Agent("E")), Phosphorylation(Agent("E"), _A, "S", "2")),
-         "kcat", r"row 'r1' folds into its rate with nothing carrying its effect"),
+         "kcat", r"no path leads from \['r1'\]"),
         # The input the last row changes, its reactant, carries nothing of the row it drives:
         # RAF -> MEK -> RAF{pS338} at `kcat` is MEK held constant.
         ((_RAF_MEK, Phosphorylation(_P_MEK, _RAF, "S", "338")), "kcat",

@@ -417,8 +417,8 @@ def test_a_policy_written_for_another_type_is_a_library_gap():
 
 
 def test_a_written_mechanism_runs_its_reaction_at_its_rate():
-    """The enzyme its scheme takes and gives back is in the rate, by name, as BioNetGen's product
-    has it."""
+    """The enzyme its scheme takes and gives back is in the rate, by name and once a species, as
+    BioNetGen's product has it."""
     model, (_, emission) = M.assemble(
         [(Inhibition(Agent("D"), _PHOSPHO.enz), "saturating", "d", None, "d+r1"),
          (_PHOSPHO, "saturating", "r1", None, "d+r1")], library=_library_with(_saturating()))
@@ -427,7 +427,7 @@ def test_a_written_mechanism_runs_its_reaction_at_its_rate():
     assert str(rule.rule_expression) == "ERK(T185='u') >> ERK(T185='p')"
     assert rule.rate_forward.name == "d_r1_rate"
     assert {s.name for s in rule.rate_forward.expr.free_symbols} == {
-        "d_r1_kcat", "d_r1_Km", "d_r1_activated_by_0", "d_r1_inhibited_by_0"}
+        "d_r1_kcat", "d_r1_Km", "d_r1_each_activated_by_0", "d_r1_inhibited_by_0"}
 
 
 def test_a_written_rate_names_only_what_the_mechanism_allows():

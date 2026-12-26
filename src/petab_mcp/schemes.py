@@ -283,15 +283,19 @@ def own_role(over: tuple[Statement, ...], i: int, agent: Agent) -> str | None:
 
 def taken_roles(over: tuple[Statement, ...], i: int) -> list[tuple[Agent, str]]:
     """What row ``i`` of ``over`` takes, each as a scheme writes it: its role there
-    (:func:`own_role`), in the states the row turns."""
-    from .mechanisms import _bound_both, _plain, _states
+    (:func:`own_role`), in the states the row turns; none of what one before it holds bound."""
+    from .mechanisms import _bound_both, _bound_to, _plain, _states
 
     def written(t: Agent, a: Agent) -> str:
         was = _plain(get_site_pattern(a))
         return ", ".join(f"{site}={(at[0] if isinstance(at, tuple) else at)!r}" for site, at in
                          sorted(_plain(get_site_pattern(t)).items()) if site not in was)
 
-    return [(t, role) for t in _bound_both(over[i])[0] if (role := next((
+    taken: list[Agent] = []
+    for t in _bound_both(over[i])[0]:
+        if not any(_bound_to(t, x.name) and _bound_to(x, t.name) for x in taken):
+            taken.append(t)
+    return [(t, role) for t in taken if (role := next((
         f"{name}({written(t, a)})" for a in role_agents(over[i]).values()
         if a.name == t.name and _states(a).items() <= _states(t).items()
         and (name := own_role(over, i, a))), None))]
@@ -938,7 +942,11 @@ def _pattern_side(over, model, side, agents, fresh, whole=False):
                     "that takes it so"
                 )
             if unknown := sorted(set(given) - set(monomer.sites)):
-                raise MechanismError(f"{agent.name} has no site(s) {unknown}")
+                none = "no row of its binding writes" if len(over) > 1 else "its row does not write"
+                raise MechanismError(
+                    f"`{mol.name}` writes `{'`, `'.join(unknown)}`, which {none} of "
+                    f"{agent.name}: leave it out; "
+                    + _sites_text(agent.name, monomer.sites, monomer.site_states))
             for site, value in given.items():
                 state = value[0] if isinstance(value, tuple) else value
                 if made and (value is ANY or value is WILD or site in monomer.site_states

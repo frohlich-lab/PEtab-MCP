@@ -305,7 +305,6 @@
  "IKK phosphorylates IKB at S32 | IKB{pS32} is degraded | IKB binds NFKB | NFKB{~IKB} moves from cytoplasm to nucleus": ["agent(loc='cytoplasm') >> agent(loc='nucleus')"],
  "IKK phosphorylates IKB{!NFKB} at S32 | IKB{pS32} is degraded": ["sub(mod_0='off', nfkb=1) % NFKB(ikb=1) >> NFKB(ikb=None)"],
  "INS activates GLUT1 | GLC{@extracellular} -> GLC by GLUT1{activity:on}": ["obj_from() >> obj_to()"],
- "I{-pT14} + K -> IK | J decreases I | K phosphorylates S at S1": ["sub(mod_2='off') >> sub(mod_2='on')"],
  "J decreases S | B phosphorylates S at S1": ["sub(mod_1='off') >> sub(mod_1='on')"],
  "J decreases S | D dephosphorylates S at S1 | B phosphorylates S at S1": ["sub(mod_1='off') >> sub(mod_1='on')"],
  "J increases P | G increases ADP | S + ATP -> P + ADP by K": ["obj_from_0_2() + obj_from_1_2() >> obj_to_0_2() + obj_to_1_2()"],
