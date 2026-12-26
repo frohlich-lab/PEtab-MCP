@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import math
 import re
+from itertools import combinations
 from typing import Any
 
 from . import criteria
@@ -53,9 +54,8 @@ _MEMBER_WEIGHT = 0.15
 #: How far a parameter ranges where the data do not determine it: in units of its estimation scale,
 #: or times its value there.
 FREE_RANGE = 1e4
-#: A share of an undetermined direction's effect on the data below this is the accuracy the
-#: sensitivities were solved to, not a member.
-_MEMBER_NOISE = 1e-6
+#: The relative accuracy the sensitivities are taken to be solved to.
+_SENSITIVITY_NOISE = 1e-6
 #: The nll a pin may move the fit by and still be exact: numerical noise, as for the nesting check.
 PIN_NLL_TOLERANCE = 1e-3
 
@@ -68,9 +68,25 @@ def _prior(x):
     return 1.0 / (FREE_RANGE * np.maximum(1.0, np.abs(x)))
 
 
+def _spectrum(H, x):
+    """``(unit, eigenvalues, eigenvectors)`` of the symmetric FIM ``H`` at the estimate ``x``, in the
+    units where the least curvature that counts as data is 1: that of :func:`_prior` plus the noise
+    of the parameter's own sensitivities (:data:`_SENSITIVITY_NOISE`). So the data determine a
+    direction where its eigenvalue exceeds 1, for the standard errors, the rank, the effective count
+    and the merge prices alike.
+
+    A unit diagonal with a floor per eigenvector is not the same rule: an inert parameter mixes into
+    the direction of a correlated pair there, which then reads as undetermined.
+    """
+    import numpy as np
+
+    unit = np.sqrt(_prior(x) ** 2 + _SENSITIVITY_NOISE**2 * np.abs(np.diag(H)))
+    return unit, *np.linalg.eigh(H / np.outer(unit, unit))
+
+
 def _inverse_factor(H, x, held=None):
     """``(W, eigenvalues)`` with ``W @ W.T`` the inverse of the symmetric FIM ``H`` at the estimate
-    ``x``. A ``held`` parameter does not vary: its row is 0.
+    ``x`` and the eigenvalues of :func:`_spectrum`. A ``held`` parameter does not vary: its row is 0.
 
     A direction the data never determined has an infinite variance. A pseudo-inverse drops it, so
     that a parameter nothing determines reads as perfectly known, and the one free merge as the
@@ -80,21 +96,21 @@ def _inverse_factor(H, x, held=None):
     determine, which is why callers get the factor: the difference of two rows keeps the digits a
     difference of variances loses.
 
-    ``H`` is scaled to a unit diagonal, so that one stiff parameter does not set the numerical rank
-    of the others (the eigenvalues are of that scaled matrix). An eigenvalue within the rank
-    tolerance is rounding, and its direction is left to the prior.
+    What counts as undetermined is :func:`_spectrum`'s to say. Its members are then read off with
+    ``H`` scaled to a unit diagonal, where a component is a share of the direction's effect on the
+    data: one within the sensitivities' noise is not a member.
     """
     import numpy as np
 
     free = [i for i in range(len(H)) if held is None or not held[i]]
     H = H[np.ix_(free, free)]
     prior = _prior(np.asarray(x, dtype=float)[free])
+    unit, evals, evecs = _spectrum(H, np.asarray(x, dtype=float)[free])
     d = np.sqrt(np.abs(np.diag(H)) + prior**2)
-    evals, evecs = np.linalg.eigh(H / np.outer(d, d))
-    flat = evals <= len(d) * np.finfo(float).eps * np.abs(evals).max(initial=1.0)
-    members = evecs[:, flat]
-    members[np.linalg.norm(members, axis=1) < _MEMBER_NOISE] = 0.0
-    data = np.sqrt(evals[~flat])[:, None] * evecs[:, ~flat].T
+    flat = evals <= 1.0
+    members, _ = np.linalg.qr(evecs[:, flat] * (d / unit)[:, None])
+    members[np.linalg.norm(members, axis=1) < _SENSITIVITY_NOISE] = 0.0
+    data = np.sqrt(evals[~flat])[:, None] * evecs[:, ~flat].T * (unit / d)
     data -= data @ members @ np.linalg.pinv(members)
     # as further rows, not added to the matrix, where rounding would swamp it
     _, s, axes = np.linalg.svd(np.vstack([data, np.diag(prior / d)]), full_matrices=False)
@@ -164,7 +180,7 @@ def _identifiability_stats(
         # true models (issue #338).
         inside = [i for i in range(m) if not held[i]]
         x = np.array([t or 0.0 for t in theta], dtype=float)
-        factor, _ = _inverse_factor(H, x, held)
+        factor, spectrum = _inverse_factor(H, x, held)
         # One the data see less than the prior has no error or correlation to report either: they
         # would be the prior's, and what is left of its row of the FIM is round-off.
         seen = np.diag(H) > _prior(x) ** 2
@@ -188,16 +204,13 @@ def _identifiability_stats(
         with np.errstate(divide="ignore", invalid="ignore"):
             marg = cov / np.outer(se, se)  # marginal correlations, from the covariance
             pcorr = np.where(dh > 0, -H / dh, 0.0)  # partial, from the FIM (precision matrix)
-        for i in range(m):
-            for j in range(i + 1, m):
-                if abs(marg[i, j]) >= corr_threshold:
-                    correlations.append(
-                        {"a": names[i], "b": names[j], "r": round(float(marg[i, j]), 3)}
-                    )
-                if abs(pcorr[i, j]) >= corr_threshold:
-                    partials.append(
-                        {"a": names[i], "b": names[j], "pr": round(float(pcorr[i, j]), 3)}
-                    )
+        for i, j in combinations(inside, 2):
+            if abs(marg[i, j]) >= corr_threshold:
+                correlations.append(
+                    {"a": names[i], "b": names[j], "r": round(float(marg[i, j]), 3)}
+                )
+            if abs(pcorr[i, j]) >= corr_threshold:
+                partials.append({"a": names[i], "b": names[j], "pr": round(float(pcorr[i, j]), 3)})
         correlations.sort(key=lambda d: -abs(d["r"]))
         partials.sort(key=lambda d: -abs(d["pr"]))
         correlations = correlations[:top_n]
@@ -220,7 +233,7 @@ def _identifiability_stats(
                 flat_directions.append(
                     {"eigenvalue": round(ev, 6), "rel": round(rel, 6), "participants": participants}
                 )
-        rank = int(np.linalg.matrix_rank(block)) if inside else 0
+        rank = int((spectrum > 1.0).sum())
         cond = float(
             emax / max(float(evals[evals > 0].min()) if (evals > 0).any() else emax, 1e-300)
         )
@@ -502,10 +515,10 @@ def effective_parameter_count(problem, x_free, *, k: int | None = None) -> float
     ``k_eff = Σ_i sᵢᵀH⁻¹sᵢ`` — one leverage-weighted term per measurement, no integral over
     parameter space. It equals ``k`` for a correctly specified model (there ``E[ssᵀ] = H``),
     exceeds it where large residuals sit on high-leverage points, and falls short of it along
-    directions the data do not determine — those are dropped from ``H⁻¹`` at numpy's rank
-    tolerance, not kept as in :func:`_inverse_factor`: the trace is over what the data determine —
-    so ``k_eff`` well below ``k`` says the model carries parameters the data cannot tell apart. It
-    is also what TIC charges for in place of ``k``.
+    directions the data do not determine (:func:`_spectrum`). Those are dropped from ``H⁻¹``, not
+    bounded as in :func:`_inverse_factor`, which would scale up the noise in their scores. So
+    ``k_eff`` well below ``k`` says the model carries parameters the data cannot tell apart. It is
+    also what TIC charges for in place of ``k``.
 
     Both ``J`` and ``H`` come off ONE evaluation, through :func:`_fim_from_rows` — the same call
     that gives the diagnosis its FIM, so the matrix inverted here and the one the agent reads
@@ -526,22 +539,17 @@ def effective_parameter_count(problem, x_free, *, k: int | None = None) -> float
     objective, and why the count reaches no agent-facing result.
     """
     try:
-        import numpy as np
-
         built = _fim_from_rows(problem, x_free)
         if built is None:
             return None
         H, S = built
         m = int(H.shape[0])
 
-        evals, evecs = np.linalg.eigh(H)
-        eps = float(np.finfo(float).eps)
-        tol = max(m * eps * float(np.abs(evals).max(initial=0.0)), float(np.finfo(float).tiny))
-        keep = evals > tol
-        if not keep.any():
+        if not H.any():
             return None
-        Hinv = (evecs[:, keep] / evals[keep]) @ evecs[:, keep].T
-        k_eff = float(np.einsum("ij,jk,ik->", S, Hinv, S))
+        unit, evals, evecs = _spectrum(H, x_free)
+        keep = evals > 1.0
+        k_eff = float((((S / unit) @ evecs[:, keep]) ** 2 / evals[keep]).sum())
         if k is not None and int(k) > m:
             k_eff += int(k) - m
         return k_eff if math.isfinite(k_eff) and k_eff >= 0.0 else None
@@ -688,9 +696,9 @@ def merge_candidates(
     if any(t is not None and len(t) != k for t in (scales, at_bound)):
         return None  # module-public: a mis-sized table is None like every other unusable input
     factor, evals = _inverse_factor(H, th, at_bound)  # the FIM is symmetric by construction
-    if evals.min(initial=0.0) < -math.sqrt(np.finfo(float).eps) * np.abs(evals).max(initial=0.0):
-        # Curving DOWN by more than the sensitivity solve's own accuracy: the point is not a
-        # minimum, so no pair has a constrained-optimum cost. Refuse rather than price it.
+    if evals.min(initial=0.0) < -1.0:
+        # Curving DOWN by as much as counts as data: the point is not a minimum, so no pair has a
+        # constrained-optimum cost. Refuse rather than price it.
         return None
     gap = th[:, None] - th[None, :]  # c @ theta for every c = e_i - e_j at once
 
