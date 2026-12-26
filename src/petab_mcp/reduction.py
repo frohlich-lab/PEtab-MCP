@@ -72,6 +72,7 @@ doi:10.1529/biophysj.105.060533; Conzelmann et al. 2006, BMC Bioinformatics 7:34
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from itertools import product
 from math import prod
@@ -391,13 +392,31 @@ def amount(model: pysb.Model, reduction: Reduction, pattern, name: str):
 def reads(amount, present: set[int]) -> bool:
     """Whether ``amount`` (an observable, an expression over observables, an :class:`Amount`)
     reads a ``present`` species: every observable it multiplies does."""
+    return all(not present.isdisjoint(o.species) for o in _multiplied(amount))
+
+
+def _multiplied(amount) -> Iterable[pysb.Observable]:
     if isinstance(amount, Amount):
-        observables = amount.factors.values()
-    elif isinstance(amount, pysb.Expression):
-        observables = amount.expr.atoms(pysb.Observable)
-    else:
-        observables = [amount]
-    return all(not present.isdisjoint(o.species) for o in observables)
+        return amount.factors.values()
+    if isinstance(amount, pysb.Expression):
+        return amount.expr.atoms(pysb.Observable)
+    return [amount]
+
+
+def formed(model: pysb.Model, reduction: Reduction, pattern: pysb.MonomerPattern,
+           present: set[int]) -> list[set[int]]:
+    """The ``present`` species, and the starts (``-1`` the first) an expansion in which nothing
+    fires holds no species for, that ``pattern``, written over the model before it was reduced,
+    matches: one set for each block of a split monomer it writes sites of. The model holds the
+    pattern where none is empty."""
+    split = reduction.splits.get(pattern.monomer.name)
+    blocks = split.blocks if split else [model.monomers[pattern.monomer.name]]
+    parts = [part(**own) for part in blocks if (
+        own := {s: v for s, v in pattern.site_conditions.items() if s in part.sites})]
+    held = {i: model.species[i] for i in present} | {
+        -1 - i: start.pattern for i, start in enumerate(model.initials)}
+    return [{i for i, x in held.items() if match_complex_pattern(as_complex_pattern(part), x)}
+            for part in parts or [blocks[0]()]]
 
 
 def reached(model: pysb.Model, reduction: Reduction) -> set[int]:
@@ -406,7 +425,7 @@ def reached(model: pysb.Model, reduction: Reduction) -> set[int]:
     # A start the expansion holds no species for (none, when nothing fires from the first starts
     # and the made ones are seeded after) reaches nothing.
     present = {model.get_species_index(initial.pattern) for initial in model.initials} - {None}
-    waiting = set(range(len(model.reactions)))
+    waiting = {*range(len(model.reactions))}
     while True:
         fire = {i for i in waiting if _enabled(model.reactions[i], reduction, present)}
         if not fire:
@@ -414,6 +433,20 @@ def reached(model: pysb.Model, reduction: Reduction) -> set[int]:
         for i in fire:
             present.update(model.reactions[i]["products"])
         waiting -= fire
+
+
+def formed_beside(model: pysb.Model, reduction: Reduction, amount, present: set[int],
+                  rules: Iterable[str]) -> bool:
+    """Whether ``amount`` (:func:`reads`) is there at the start, or another rule than ``rules``
+    makes it of the ``present`` species, more of it than it takes: of a molecule split by its
+    sites, any one block, the rule turning it on what is there of the others."""
+    start = present & {model.get_species_index(initial.pattern) for initial in model.initials}
+    beside = [rx for rx in model.reactions
+              if not {*rx["rule"]} <= {*rules} and _enabled(rx, reduction, present)]
+    of = [*_multiplied(amount)]
+    return all(not start.isdisjoint(o.species) for o in of) or any(
+        sum(i in o.species for i in rx["products"]) > sum(i in o.species for i in rx["reactants"])
+        for rx in beside for o in of)
 
 
 def fired(model: pysb.Model, reduction: Reduction, present: set[int]) -> set[str]:
@@ -438,17 +471,17 @@ def _catalyst_present(rule: str, reduction: Reduction, present: set[int]) -> boo
 
 
 def unformed(model: pysb.Model, reduction: Reduction, rule: str, present: set[int]) -> str | None:
-    """A reactant of ``rule``, as written, that no ``present`` species matches: its catalyst
-    first; ``None`` when each has one."""
-    if rule in reduction.catalysts and not _catalyst_present(rule, reduction, present):
-        return reduction.catalysts[rule][0]
-    species = [model.species[i] for i in sorted(present)]
+    """A reactant of ``rule``, as written, that no ``present`` species or seed matches (a start
+    reaching nothing expands to no species); ``None`` when each has one."""
+    species = [*(model.species[i] for i in sorted(present)), *(i.pattern for i in model.initials)]
     reactants = [cp for cp in model.rules[rule].reactant_pattern.complex_patterns if cp is not None]
     # A rule nothing rewrote is as written: every rule, when nothing was reduced.
     written = reduction.written.get(rule, list(map(str, reactants)))
     for text, cp in zip(written, reactants):
         if not any(match_complex_pattern(cp, sp) for sp in species):
             return text
+    if rule in reduction.catalysts and not _catalyst_present(rule, reduction, present):
+        return reduction.catalysts[rule][0]
     return None
 
 

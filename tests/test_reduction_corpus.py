@@ -18,7 +18,7 @@ from petab_mcp import mechanisms as M
 from petab_mcp import notation
 from petab_mcp.mechanisms import INDRA_DEFAULT
 from petab_mcp.protocols import Input
-from petab_mcp.statements import indra_part, regulators, with_defaults
+from petab_mcp.statements import with_defaults
 
 
 def _rows(pairs: list[tuple[str, str]]) -> list[tuple]:
@@ -27,9 +27,9 @@ def _rows(pairs: list[tuple[str, str]]) -> list[tuple]:
     parsed = rows_with_bindings(pairs, dict(M.REGISTRY))
     for row in parsed:
         row["statement"] = with_defaults(row["statement"])
-    stmts = stmts_from_json([indra_part(row["statement"]) for row in parsed])
+    stmts = stmts_from_json([row["statement"] for row in parsed])
     return [
-        (stmt, row["policy"], row["prefix"], row.get("parameters"), regulators(row["statement"]))
+        (stmt, row["policy"], row["prefix"], row.get("parameters"), row.get("joint"))
         for stmt, row in zip(stmts, parsed)
     ]
 

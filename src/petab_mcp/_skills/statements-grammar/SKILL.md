@@ -2,11 +2,9 @@
 name: statements-grammar
 route: statements
 description: >-
-  Read before your first `statements` call. By example: a row and its binding, each verb and tag,
-  a condition input read in a binding or seeded at its id, regulators stated and read, the
-  mechanism library's rules, a `rate` beside a `scheme` (where `amount()` is required or refused,
-  and what multiplies the rate), a scheme's bonds and sites, a site the writer and the reader name
-  alike, and each edit.
+  Read before your first `statements` call: rows and bindings, verbs and tags, condition
+  inputs, joint bindings and regulators, the mechanism library, a `scheme` of your own, bonds
+  and sites, edits.
 ---
 
 # Writing rows and bindings
@@ -23,7 +21,7 @@ and its parameter bindings.
     E autophosphorylates at Y10     Autophosphorylation
     A binds B                       Complex
     E increases B, B is produced    IncreaseAmount
-    E decreases B, B is degraded    DecreaseAmount
+    E decreases B, B is degraded    DecreaseAmount; frees its partner
     A + B -> C by E                 Conversion; `by E` optional, `nothing` for no product
     A becomes B                     PopulationTransition
     A moves from cytoplasm to nucleus    Translocation
@@ -33,7 +31,7 @@ and its parameter bindings.
 ## An agent's tags, in braces: `A{pS10, kinase:on}`
 
     pS10, -pS10      phosphorylated at S10, not phosphorylated there; acK5, ubK48 alike
-    kinase:on        an activity, or :off
+    kinase:on        an activity, or :off (a GEF's or GAP's is `gtpbound`)
     @nucleus         a location
     !B, ~B           bound to B, not bound to B: `A{~B} binds B{~A}` grows no chains
     mut:V600E        a mutation
@@ -46,7 +44,7 @@ the enzyme, name its state: `E{p} phosphorylates B`.
 
 ## A condition input is read in a binding, or is the agent seeded at its id
 
-Read it as a parameter in the binding of each row it drives:
+Read it as a parameter in each binding it drives:
 
     statements=["r1: B is phosphorylated at S10"], bindings={"r1": 'basal k="k0*dose"'}
 
@@ -58,56 +56,51 @@ Or seed an agent at the input's id alone, which makes that agent the input; rows
 Every period sets `A`, and the rows change it as any other species: one that only catalyses with it
 leaves it as set. A binding reads parameters only: beside this seed, `k="k0*dose"` is refused.
 
-The binding and the seed at the id follow every period's value. A seed's amount that reads the
-input (`2*dose`) takes the first period's value alone, the pre-equilibration one where there is
-one. An agent `dose` with no seed at its id (`dose phosphorylates B`) is a molecule of its own,
-which the condition table never sets.
+The binding and the seed at the id follow every period's value; a seed's amount that reads the
+input (`2*dose`) takes the first period's alone, the pre-equilibration one if any. An agent `dose`
+with no seed at its id (`dose phosphorylates B`) is a molecule of its own, which the condition
+table never sets.
 
-## Regulators: stated in the row, read by its rate
+## A regulator is a row of its own, joined to the row it drives
 
-    "r1: E phosphorylates S at T20, inhibited by C and D"
+    statements=["c: C inhibits E", "r1: E phosphorylates S{-pT20} at T20"], bindings={"c+r1": "mm_i"}
 
-A row's mechanism reads only the regulators the row states, and must read every one it states:
-`inhibited by C` in the row and `inhibited_by` in the rate or scheme, or neither. No library entry
-reads one. Several of one kind are one clause, in JSON a list, `"inhibited_by": [{"name": "C"},
-{"name": "D"}]`, which a rate reads by position, `inhibited_by_0` and `inhibited_by_1`. Never
-split the row into one per regulator.
+One binding over rows that link up, in any order, folds them into one reaction and its rate. An
+activation or inhibition is an input, read by its role; a rate moving with it as no path of the rows
+does is refused, as is a row, no step, that nothing read drives. Write the form a row takes or acts
+in: RAF turning MEK to `MEK{pS218}` drives `MEK{pS218} phosphorylates ERK` (`enz_0` RAF), not bare
+`MEK`; `F activates C` drives `C{activity:on} -> B`, not `C -> B`. Its scheme is one `>>` rule, the
+reaction its steps add up to (`A -> C` for `A -> B` and `B -> C`), else refused, naming the nearest;
+for others to use B, bind `A -> B` apart too. A role both fill alike is bare (`enz`), else by its
+row's position (`subj_0`, `mod_1`; item first in a list role, `obj_from_0_1`), its molecule just as
+that row writes it: C above goes in by the row turning it, `obj() >> obj_to()`. RAF, MEK, ERK:
+`sub_1(mod_1='off') >> sub_1(mod_1='on') @ k*amount(enz_0)`.
 
 ## The mechanism library
 
-A policy is one statement type's: `list_mechanisms` lists each type's roles, the names a rate
-reads its agents by, and its entries with the parameters each binds.
+`list_mechanisms` lists each statement type's roles and entries, with their parameters.
 
-- `based_on` names an entry of the mechanism's own `statement_type`.
-- A `rate` re-rates exactly one irreversible reaction: `indra_two_step` builds three, so a rate
-  based on it is refused; write a `scheme`.
 - A binding binds only its mechanism's own parameters: `mm Km=K1` for the `mm` below, never
   `mm K=K1`.
 - A definition you change takes a new name, and none takes a built-in's (`basal`).
 
-## `rate` and `scheme`: two languages
+## A mechanism you write is a `scheme`
 
-| | `rate` | `scheme` |
-|---|---|---|
-| reaction | an existing entry's (`based_on`) | the rules you write |
-| an amount | bare: `sub`, `enz`, `inhibited_by` | `amount(sub)`, `amount(inhibited_by)` |
-| `amount()` | refused | required |
-| `piecewise` | allowed | refused |
+A Michaelis-Menten step for one row, and one inhibited for the two rows above:
 
-The same inhibited Michaelis-Menten step for `r1: E phosphorylates S at T20, inhibited by C`, each
-way:
+    {"statement_type": "Phosphorylation", "policy": "mm", "parameters": ["kcat", "Km"],
+     "scheme": "enz() + sub(mod='off') >> enz() + sub(mod='on') @ kcat/(Km + amount(sub(mod='off')))"}
+    {"statement_type": "Inhibition+Phosphorylation", "policy": "mm_i",
+     "parameters": ["kcat", "Km", "Ki"], "scheme": "enz() + sub(mod_1='off') >> enz() +
+     sub(mod_1='on') @ kcat/(Km + amount(sub))/(1 + amount(subj)/Ki)"}
 
-    {"statement_type": "Phosphorylation", "policy": "mm", "based_on": "indra_default",
-     "parameters": ["kcat", "Km", "Ki"], "rate": "kcat/(Km + sub)/(1 + inhibited_by/Ki)"}
-    {"statement_type": "Phosphorylation", "policy": "mm_s", "parameters": ["kcat", "Km", "Ki"],
-     "scheme": "enz() + sub(mod='off') >> enz() + sub(mod='on') @ kcat/(Km + amount(sub))/(1 + amount(inhibited_by)/Ki)"}
-
-Both rates are MULTIPLIED by the reaction's reactants, the enzyme included: each gives
-`kcat·E·S/((Km + S)(1 + C/Ki))`. A rate written `kcat*enz/(Km + sub)` counts the enzyme twice; a
-constant `k` alone is mass action.
+BioNetGen MULTIPLIES the rate by all left of `>>`, no more: with `enz()` there, `kcat*amount(enz)`
+counts it twice; without it, write it. What is bound to a molecule used up goes with it, unless
+the rule ends in `delete_molecules`, which frees it. Rates take exp/log/sqrt and
+`piecewise(k_0, time < t_1, k_1)`.
 
 In a scheme a bond number joins exactly two sites, `A(b=1) % B(a=1)`; a site it adds is written in
-every state it takes, its start state first; `mod=` is a modification's own site; a regulator is
+every state it takes, its start state first; `mod=` is a modification's own site; an input is
 read in every rule it acts on.
 
 ## A site is the one its statement names
@@ -116,15 +109,16 @@ read in every rule it acts on.
 
 ## Edits
 
-    {"op": "add_row", "row": "r2: B is degraded", "binding": "release"}
+    {"op": "add_row", "row": "r2: A -> B", "binding": "mass_action"}
     {"op": "replace_row", "row": "r2: E decreases B"}
     {"op": "rebind", "prefix": "r2", "binding": "indra_default"}
     {"op": "remove_row", "prefix": "r2"}
     {"op": "set_seed", "agent": "A{pY10}", "amount": 0.5}
     {"op": "remove_seed", "name": "A_pY10"}
 
-`add_row` takes a new prefix; `replace_row` (its binding kept unless it gives one), `rebind` and
-`remove_row` an existing one, each row once a batch. A `row` or `binding` is one line or its JSON.
+`add_row` takes a new prefix; `replace_row` (bindings kept) and `remove_row` an existing one,
+each row once a batch; `rebind`/`unbind` a binding's key. A row may be in many bindings.
+A `row` or `binding` is one line or its JSON.
 `statement_edits` take no `seeds`, `amounts`, `readouts` or `bindings` beside them.
 
 A seed is what is present at t = 0, and how much; beside `statements`, `seeds=[{"agent":

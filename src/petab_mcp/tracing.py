@@ -17,8 +17,10 @@ network forms them. Each rule keeps its untagged form and gets one variant per d
   catalytic subunit; L's receptor autophosphorylating);
 - a regulator a rate reads by an observable, which no pattern holds, joins the variant's pattern
   and hands ``s`` times the kind its row records (:attr:`mechanisms.Emission.derived`, as
-  :func:`regulation.resign` signed it): ``inhibited_by`` flips it. ``modulated_by`` claims no
-  direction, so its variant exists only where any effect counts (``unsigned``).
+  :func:`regulation.resign` signed it): ``inhibited_by`` flips it. Those are the drivers a chain
+  folded into one rate reads (:attr:`mechanisms.Emission.implied`); an input it takes as a
+  reactant is a catalyst of the rule. ``modulated_by`` claims no direction, so its variant
+  exists only where any effect counts (``unsigned``).
 
 Which tagged species and reactions exist is then what BioNetGen's matching allows, never a
 hand-written reading of the rows. A form is RAISED where a variant driven at ``p`` makes more of
@@ -103,7 +105,7 @@ def trace(model: pysb.Model, emissions, derived: dict[str, dict], subject, targe
     for each of ``targets`` (key -> ``(agent, active, any_form)``: an active form's activity also
     moves with a regulator of a reaction it catalyses, and ``any_form`` counts any change of any
     of its forms, a modification included, not the net). ``emissions`` say which rules each row built and
-    ``derived`` (prefix -> kinds) what each row's regulators record. ``unsigned``: a
+    ``derived`` (binding key -> kinds) what each binding's regulators record. ``unsigned``: a
     ``modulated_by`` regulator moves its reaction both ways. Raises what BioNetGen raises."""
     tagger = _Tagger(model, emissions, derived, unsigned)
     m, meta = tagger.build(subject=subject)
@@ -337,12 +339,13 @@ class _Tagger:
         """Rule name -> each observable its rate reads by a regulator's name, with the sign its
         row records for that regulator."""
         from .regulation import _observables, position
-        from .statements import REGULATOR_NAME
+        from .statements import JOIN, REGULATOR_NAME
 
         named = re.compile(rf"_({REGULATOR_NAME.pattern})$")
         out: dict[str, list] = {}
-        for e in self.emissions:
-            derived = self.derived.get(e.prefix) or {}
+        # A joint binding's rows share its rules, its regulators on the row it is kept on.
+        for e in (e for e in self.emissions if not e.joint or e.prefix == e.joint[-1]):
+            derived = self.derived.get(JOIN.join(e.joint) if e.joint else e.prefix) or {}
             for name in e.rules:
                 rule = self.src.rules[name]
                 for obs in _observables(rule.rate_forward) | _observables(rule.rate_reverse):

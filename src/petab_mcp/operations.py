@@ -39,7 +39,7 @@ from .constants import (
     NOISE_SIGMA_MAX_FRACTION_OF_DATA_STD,
     WIDENING_NEGLIGIBLE_BIC_GAIN,
 )
-from .errors import ModelUpdateError, ParameterError, PetabMcpError, ValidationError
+from .errors import MechanismError, ModelUpdateError, ParameterError, PetabMcpError, ValidationError
 from .parameters import estimated_ids, estimated_mask
 from .provenance import binding_of
 from .references import resolve_references
@@ -552,17 +552,20 @@ def _still_read_warnings(parent: SbmlModel, problem) -> list[str]:
     sm = problem.model.sbml_model
     params = R.parameter_ids(sm)
 
+    def said(species) -> str:  # the form of one the statements route numbered afresh
+        return species.getName() if species.getId().startswith("__s") else species.getId()
+
     def starts(model) -> dict[str, set[str]]:
         return {
-            ia.getSymbol(): _ast_names(ia.getMath())
+            said(species): _ast_names(ia.getMath())
             for ia in model.getListOfInitialAssignments()
-            if model.getSpecies(ia.getSymbol()) is not None
+            if (species := model.getSpecies(ia.getSymbol())) is not None
         }
 
-    after = starts(sm)
+    after, still = starts(sm), {said(species) for species in sm.getListOfSpecies()}
     dropped: dict[str, list[str]] = {}
     for sid, names in starts(parent.sbml_model).items():
-        if sm.getSpecies(sid) is None:
+        if sid not in still:
             continue
         for pid in sorted((names - after.get(sid, set())) & params):
             if R.is_parameter_estimated(problem, pid):
@@ -840,6 +843,7 @@ def _commit_change(
             from . import regulation
 
             signed, failed, unsigned = regulation.resign(record, problem)
+            refuse_reversed_chains(signed)
             said = regulator_warning(
                 signed, _statements_base(session, model_build is not None), unsigned, failed
             )
@@ -1238,18 +1242,11 @@ def statements_to_antimony(
     from dataclasses import asdict
 
     # Imported here: INDRA takes seconds to import, and only this route needs it.
-    from indra.statements import Agent, stmts_from_json
+    from indra.statements import Agent, Translocation, stmts_from_json
     from indra.statements.validate import InvalidStatement, assert_valid_statement_semantics
 
     from . import mechanisms, problem_sbml, regulation
-    from .statements import (
-        agent_problems,
-        indra_part,
-        problems,
-        regulators,
-        ungrounded,
-        with_defaults,
-    )
+    from .statements import agent_problems, problems, ungrounded, with_defaults
 
     definitions = dict(session.mechanisms)
     for definition in written or []:
@@ -1265,7 +1262,7 @@ def statements_to_antimony(
     library = dict(mechanisms.REGISTRY)
     problem_ids = _problem_ids(session)
     for key, definition in definitions.items():
-        library[key] = mechanisms.written(definition, library, problem_ids)
+        library[key] = mechanisms.written(definition, problem_ids)
     # A row, a binding or an agent may be written in the notation (:mod:`notation`): read here,
     # against the entity map's groundings, and a binding against the library (a policy written
     # without its `indra_` prefix).
@@ -1313,14 +1310,14 @@ def statements_to_antimony(
         )
     for row in rows:
         row["statement"] = with_defaults(row["statement"])
-    stmts = stmts_from_json([indra_part(row["statement"]) for row in rows])
+    stmts = stmts_from_json([row["statement"] for row in rows])
     # INDRA drops a statement it cannot read with only a logged warning; refuse instead, naming
     # each one: a bare count of unread entries leaves the caller probing the schema call by call.
     if len(stmts) != len(rows):
         unread = [
             f"`{row['prefix']}` ({json.dumps(row['statement'])[:160]})"
             for row in rows
-            if not stmts_from_json([indra_part(row["statement"])])
+            if not stmts_from_json([row["statement"]])
         ]
         raise OperationError(
             f"make_changes: {len(rows) - len(stmts)} of {len(rows)} `statements` entries are "
@@ -1338,6 +1335,20 @@ def statements_to_antimony(
             assert_valid_statement_semantics(stmt)
         except InvalidStatement as exc:
             invalid.append(f"`{row['prefix']}`: {str(exc).rstrip('.')}")
+        # A move builds from `from` alone, the cytoplasm where it has none.
+        if isinstance(stmt, Translocation) and stmt.from_location is None and (
+                stmt.agent.location is not None and stmt.agent.location == stmt.to_location):
+            invalid.append(
+                f"`{row['prefix']}` moves {stmt.agent.name} to the {stmt.to_location}, where it "
+                "writes it already: a move from a place to itself changes nothing")
+        elif isinstance(stmt, Translocation) and stmt.agent.location not in (
+                None, stmt.from_location or "cytoplasm"):
+            moved = {**row["statement"], "agent": {**row["statement"]["agent"], "location": None},
+                     "from_location": stmt.from_location or stmt.agent.location}
+            invalid.append(
+                f"`{row['prefix']}` writes {stmt.agent.name} in the {stmt.agent.location} on the "
+                f"molecule it moves, where a move reads only `from`: write "
+                f"`{notation.statement_text(moved)}`")
     if invalid:
         raise OperationError(
             f"make_changes: these `statements` do not build as written: {'; '.join(invalid)}. "
@@ -1357,7 +1368,7 @@ def statements_to_antimony(
                 row["policy"],
                 row["prefix"],
                 row.get("parameters"),
-                regulators(row["statement"]),
+                row.get("joint"),
             )
             for stmt, row in zip(stmts, rows)
         ],
@@ -1381,7 +1392,7 @@ def statements_to_antimony(
             | ({"mechanism": definitions[e.entry]} if e.entry in definitions else {})
             for row, e in zip(rows, emissions)
         ],
-        "bindings": {row["prefix"]: binding_of(row) for row in rows},
+        "bindings": {row.get("joint") or row["prefix"]: binding_of(row) for row in rows},
         "mechanisms": list(written or []),
         "seeds": [
             {"name": name, "agent": seed["agent"], "amount": seed["amount"]}
@@ -1398,10 +1409,18 @@ def statements_to_antimony(
     )
     # What a scheme gave a molecule that nothing else gives it, so the agent sees it happen.
     added: dict[tuple[str, str], tuple[list[str], list[int]]] = {}
-    for i, e in enumerate(emissions):
+    order = list(dict.fromkeys(e.prefix for e in emissions))
+    for e in emissions:
         for molecule, sites in e.sites_added.items():
             for site, states in sites.items():
-                added.setdefault((molecule, site), (states, []))[1].append(i)
+                added.setdefault((molecule, site), (states, []))[1].append(order.index(e.prefix))
+    if large := [" + ".join(e.joint) for e in emissions if e.unfollowed]:
+        warnings.append(M.warning(
+            M.SOURCE_EDIT,
+            f"the rows of binding {'; '.join(large)} make too many forms to follow what drives "
+            "their reaction: each input is recorded as `modulated by`, and no row is checked to "
+            "drive it. Bind some rows apart for that.",
+        ))
     if added:
         listed = ", ".join(
             f"{molecule} {site} {states or '(binding)'} (`statements[{', '.join(map(str, at))}]`)"
@@ -1453,13 +1472,15 @@ def bound_rows(
     given apart, so a JSON row carrying ``policy`` or ``parameters`` is refused saying how it
     splits, as one written with them inline is (:class:`notation.InlineBinding`, raised as the
     caller's :class:`notation.NotationError`); so are a repeated prefix, a row with no binding and
-    a binding with no row, each by prefix."""
+    a binding with no row, each by prefix. A binding keyed by several prefixes joined
+    (``r1+r2``, :data:`statements.JOIN`) is a joint binding: its rows carry its policy and
+    parameters alike, and ``joint``, its key. A row is built once per binding naming it, alone or
+    joined."""
     from . import notation
+    from .statements import JOIN
 
     rows = [
-        notation.parse(row, groundings) if isinstance(row, str)
-        # What `get_model` shows a row's rate records is the server's, not the row's.
-        else {k: v for k, v in dict(row).items() if k != "derived"}
+        notation.parse(row, groundings) if isinstance(row, str) else dict(row)
         for row in rows
     ]
     prefixes = [row["prefix"] for row in rows]
@@ -1481,7 +1502,23 @@ def bound_rows(
             raise OperationError(
                 f"make_changes: {carried}. NOTHING was applied.", cause="inline_binding"
             )
-    unbound = [p for p in prefixes if p not in bindings]
+    joined = {key: str(key).split(JOIN) for key in bindings}
+    for key, parts in joined.items():
+        if len(parts) > 1 and (len(set(parts)) < len(parts) or not all(parts)):
+            raise OperationError(
+                f"make_changes: `bindings` {key!r} joins no two distinct rows; a joint binding is "
+                f"their prefixes joined by {JOIN!r}, each once (`r1{JOIN}r2`). NOTHING was "
+                "applied.",
+                cause="unreadable_binding",
+            )
+        if len(parts) > 1 and (minted := "_".join(parts)) in prefixes:
+            raise OperationError(
+                f"make_changes: `bindings` {key!r} names its parameters `{minted}_<name>`, as row "
+                f"`{minted}` names its own: rename that row. NOTHING was applied.",
+                cause="duplicate_prefix",
+            )
+    keys_of = {p: [k for k, parts in joined.items() if p in parts] for p in prefixes}
+    unbound = [p for p in prefixes if not keys_of[p]]
     if unbound:
         raise OperationError(
             f"make_changes: `statements` rows {unbound} have no binding. Each row's policy and "
@@ -1491,17 +1528,21 @@ def bound_rows(
             "shows the others). NOTHING was applied.",
             cause="unbound_row",
         )
-    stray = sorted(set(bindings) - set(prefixes))
+    stray = sorted(k for k, parts in joined.items() if set(parts) - set(prefixes))
     if stray:
         raise OperationError(
             f"make_changes: `bindings` {stray} name no row; the rows are {sorted(prefixes)}. A "
-            "binding is keyed by its row's prefix. NOTHING was applied.",
+            f"binding is keyed by its row's prefix, or a joint one by its rows' (`r1{JOIN}r2`). "
+            "NOTHING was applied.",
             cause="unbound_binding",
         )
-    out = []
-    for row in rows:
-        given = bindings[row["prefix"]]
-        kind = row["statement"].get("type") if isinstance(row["statement"], dict) else None
+    by_prefix = {row["prefix"]: row for row in rows}
+    out: dict[tuple[str, str], dict] = {}
+    for key, parts in joined.items():
+        given = bindings[key]
+        kinds = [by_prefix[p]["statement"] for p in parts]
+        kinds = [s.get("type") if isinstance(s, dict) else None for s in kinds]
+        kind = None if None in kinds else JOIN.join(kinds)
         try:
             if isinstance(given, str):
                 binding = notation.parse_binding(given, kind, library)
@@ -1518,12 +1559,14 @@ def bound_rows(
                 )
         except notation.NotationError as exc:
             raise OperationError(
-                f"make_changes: `bindings.{row['prefix']}`: {exc}. NOTHING was applied.",
+                f"make_changes: `bindings.{key}`: {exc}. NOTHING was applied.",
                 cause="unreadable_binding",
             ) from exc
         binding["policy"] = notation.resolve_policy(binding["policy"], kind, library)
-        out.append({"statement": row["statement"], "prefix": row["prefix"]} | binding_of(binding))
-    return out
+        for p in parts:
+            out[(p, key)] = {"statement": by_prefix[p]["statement"], "prefix": p} | binding_of(
+                binding) | ({"joint": key} if len(parts) > 1 else {})
+    return [out[(p, key)] for p in prefixes for key in keys_of[p]]
 
 
 def statements_model(session, record: dict) -> tuple[Any, list]:
@@ -1544,17 +1587,58 @@ def _statements_base(session, rebuilt: bool) -> dict | None:
     return getattr(session, "model_statements", None)
 
 
+def refuse_reversed_chains(record: dict) -> None:
+    """Refuse a binding whose rate moves the way no path of its rows does
+    (:attr:`mechanisms.Emission.implied`, :class:`influence.Network`), or whose reactions move
+    against its chain on the version's bounds (:func:`regulation._taken`). A direction the rate
+    cannot show stays ``modulated by``."""
+    from indra.statements import Agent, stmts_from_json
+
+    from . import regulation
+    from .mechanisms import _agent_said, _role_of
+    from .schemes import _agents
+    from .statements import REGULATORS, with_defaults
+
+    opposite = {"inhibited_by": "activated_by", "activated_by": "inhibited_by"}
+    statements = {row["prefix"]: row.get("statement") for row in record.get("rows", [])}
+
+    def role(emission: dict, agent: Agent) -> str:
+        """The role a joint scheme reads ``agent`` by, as its rows write it."""
+        over = stmts_from_json([with_defaults(statements[p]) for p in emission["joint"]])
+        return _role_of(_agents(tuple(over)).items(), agent) or _agent_said(agent)
+
+    for row in record.get("rows", []):
+        emission = row.get("emission") or {}
+        for reading in (emission.get("rate") or {}).get("coefficients") or ():
+            if reading["way"] == -reading["want"]:
+                raise MechanismError(regulation.against(reading))
+        for name, shown in (emission.get("derived") or {}).items():
+            kind, _, i = name.rpartition("_")
+            if emission.get("implied") and opposite.get(kind) == shown:
+                agent = Agent._from_json(emission["implied"][kind][int(i)])
+                r, agent = role(emission, agent), _agent_said(agent)
+                raise MechanismError(
+                    f"binding {'+'.join(emission['joint'])!r}: its rows support only "
+                    f"`{REGULATORS[kind]} {agent}`: every path from {agent}'s row to its reaction "
+                    f"{'lowers' if kind == 'inhibited_by' else 'raises'} it, but its rate never "
+                    f"{'falls' if kind == 'inhibited_by' else 'rises'} as {agent} rises. "
+                    "Rewrite the rate "
+                    + (f"so it falls as the input rises (`k/(1 + amount({r})/K)`)"
+                       if kind == "inhibited_by" else
+                       f"so it rises as the input rises (`k*amount({r})/(K + amount({r}))`)")
+                )
+
+
 def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -> str | None:
-    """What ``record``'s rows' rates record otherwise than their statements state, for the rows the
+    """What ``record``'s rows' rates record otherwise than their chains imply, for the rows the
     edit touched: each new or changed since ``base`` (the record the edit started from), or whose
-    recorded kinds changed (a bound did it), back to what was stated too. A row with no one net
+    recorded kinds changed (a bound did it), back to what was implied too. A row with no one net
     rate says why; the rows ``unsigned`` (built before their net rate was kept) say they kept the
     kinds they had; the rows the check ``failed`` on (a bug of the server's) say so, never as a
     reason to change their mechanism. A row whose rate law can go negative or pass a pole says
-    so, and a new or changed row whose regulator also acts on a step taking the product away names
-    that step. ``None`` where there is nothing to say."""
+    so. ``None`` where there is nothing to say."""
     from . import notation
-    from .statements import REGULATORS
+    from .statements import JOIN, REGULATORS, bound_by
 
     def text(agent: dict) -> str:
         try:
@@ -1562,37 +1646,64 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
         except ValueError:  # what the notation cannot write
             return agent["name"]
 
+    def said(row: dict, name: str) -> tuple[str, str]:
+        """The kind and agent of regulator ``name`` (``inhibited_by_1``) the rows a chain folds
+        into ``row``'s rate imply."""
+        stated, _, position = name.rpartition("_")
+        return stated, text(((row.get("emission") or {}).get("implied") or {})[stated][int(position)])
+
+    def unshown_of(row: dict) -> dict[str, None]:
+        """What ``row``'s chain readings whose sign cannot be shown, or whose rate can go negative,
+        say, each once."""
+        return dict.fromkeys(
+            f"`{row['prefix']}`: {reading['says']}, but "
+            + (f"it has no one net rate ({rate['none']})" if "none" in rate else
+               f"its rules only bind {reading['agent']}, reading its amount nowhere beside what "
+               "the reaction takes" if reading["way"] == 0 else "its net rate" + (
+                " can go negative, or divide by zero, for values of its names within their ranges"
+                if rate.get("ill_posed") else
+                f" cannot be shown to move one way as {reading['agent']} rises"))
+            + ", so that is not checked"
+            for rate in [(row.get("emission") or {}).get("rate") or {}]
+            for reading in rate.get("coefficients") or () if not reading["way"])
+
     before = {row["prefix"]: row for row in (base or {}).get("rows", [])}
+    now = {row["prefix"]: row for row in record.get("rows", [])}
+    was_built = {(row["prefix"], bound_by(row)): row for row in (base or {}).get("rows", [])}
     bound_before, bound = (base or {}).get("bindings") or {}, record.get("bindings") or {}
     changed: dict[tuple[str, str, str, str], list[str]] = {}
     restored: dict[tuple[str, str], list[str]] = {}
     negative: list[tuple[str, list[str]]] = []
-    taking: dict[tuple[str, str, str], list[str]] = {}
+    unshown: list[str] = []
     broken = []
     for row in record.get("rows", []):
         emission = row.get("emission") or {}
         rate = emission.get("rate") or {}
         derived, why = emission.get("derived") or {}, rate.get("none", "")
-        old = before.get(row["prefix"])
-        same = (old is not None and old.get("statement") == row.get("statement")
-                and bound_before.get(row["prefix"]) == bound.get(row["prefix"]))
+        old = was_built.get((row["prefix"], bound_by(row)))
+        # A joined row's binding is its joint binding's (:data:`statements.JOIN`), and what a
+        # chain's rate implies is every joined row's.
+        joint, old_joint = (
+            list((r.get("emission") or {}).get("joint") or [row["prefix"]])
+            for r in (row, old or {})
+        )
+        same = (
+            old is not None and joint == old_joint
+            and all((now.get(p) or {}).get("statement") == (before.get(p) or {}).get("statement")
+                    for p in joint)
+            and bound_before.get(JOIN.join(joint)) == bound.get(JOIN.join(joint))
+        )
         was = (old.get("emission") or {}).get("derived") or {} if same else {}
-        if not same:
-            for name, steps in (rate.get("consumes") or {}).items():
-                stated, _, position = name.rpartition("_")
-                agent = text(row["statement"][stated][int(position)])
-                taking.setdefault((stated, agent, " and ".join(steps)), []).append(row["prefix"])
+        unshown += [m for m in unshown_of(row) if not (same and m in unshown_of(old))]
         for name in sorted(set(was) - set(derived)):
-            stated, _, position = name.rpartition("_")
-            agent = text(row["statement"][stated][int(position)])
-            restored.setdefault((stated, agent), []).append(row["prefix"])
+            stated, agent = said(row, name)
+            restored.setdefault((stated, agent), []).append(bound_by(row))
         if rate.get("ill_posed") and not (same and was == derived):
             moved = []
             for name in derived:
-                stated, _, position = name.rpartition("_")
-                agent = text(row["statement"][stated][int(position)])
+                stated, agent = said(row, name)
                 moved.append(f"`{REGULATORS[stated]} {agent}` reads as `modulated by {agent}`")
-            negative.append((row["prefix"], moved))
+            negative.append((bound_by(row), moved))
             continue
         if not derived or (same and was == derived):
             continue
@@ -1600,35 +1711,28 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
             broken.append(row["prefix"])
             continue
         for name, shown in derived.items():
-            stated, _, position = name.rpartition("_")
-            agent = text(row["statement"][stated][int(position)])
-            changed.setdefault((stated, agent, shown, why), []).append(row["prefix"])
+            stated, agent = said(row, name)
+            changed.setdefault((stated, agent, shown, why), []).append(bound_by(row))
     parts = [
-        f"`{', '.join(prefixes)}`: you stated `{REGULATORS[stated]} {agent}`, but its mechanism has "
-        f"no one net rate to show a direction on ({why}), so it reads as `{REGULATORS[shown]} "
+        f"`{', '.join(prefixes)}`: its rows give `{REGULATORS[stated]} {agent}`, but its mechanism "
+        f"has no one net rate to show a direction on ({why}), so it reads as `{REGULATORS[shown]} "
         f"{agent}`" if why else
-        f"`{', '.join(prefixes)}`: you stated `{REGULATORS[stated]} {agent}`, "
+        f"`{', '.join(prefixes)}`: its rows give `{REGULATORS[stated]} {agent}`, "
         f"{'and' if stated == 'modulated_by' else 'but'} "
         f"{_WHAT_THE_RATE_DOES[shown].format(agent)}, so it reads as `{REGULATORS[shown]} {agent}`"
         for (stated, agent, shown, why), prefixes in changed.items()
     ]
     parts += [
-        f"`{prefix}`: its rate law can go negative, or pass a pole, for values of its names within "
-        "their ranges, where its sign no longer says which way the reaction runs, so it gives no "
-        "regulator a direction" + (f" ({'; '.join(moved)})" if moved else "")
+        f"`{prefix}`: its rate law can go negative, or divide by zero, for values of its names "
+        "within their ranges, where its sign no longer says which way the reaction runs, so it "
+        "gives no regulator a direction" + (f" ({'; '.join(moved)})" if moved else "")
         for prefix, moved in negative
     ]
     parts += [
-        f"`{', '.join(prefixes)}`: `{REGULATORS[stated]} {agent}` also acts on {steps}, a step "
-        "that takes the product away, which the reaction's rate (the product absent) does not see, so "
-        "what it does to the product's amount is not shown"
-        + (": it stays `modulated by`" if stated == "modulated_by" else "")
-        for (stated, agent, steps), prefixes in taking.items()
+        f"`{', '.join(prefixes)}`: its rate shows `{REGULATORS[stated]} {agent}` again, as its "
+        "rows give it" for (stated, agent), prefixes in restored.items()
     ]
-    parts += [
-        f"`{', '.join(prefixes)}`: `{REGULATORS[stated]} {agent}` reads as you stated it again"
-        for (stated, agent), prefixes in restored.items()
-    ]
+    parts += unshown
     if broken:
         parts.append(
             f"`{', '.join(broken)}`: the server failed checking its regulators (a bug of its own, "
@@ -1642,15 +1746,12 @@ def regulator_warning(record: dict, base: dict | None, unsigned=(), failed=()) -
         )
     if not parts:
         return None
-    split = any(why for *_, why in changed)
     advice = (
         " Check that each mechanism does what you meant; if not, rewrite its rate"
-        + ("; a mechanism with no one net rate (two reactions, say) is one statement for each "
-           "reaction" if split else "")
         + ("; a rate law that can go negative is one to rewrite (`k/(1 + X/K)`, not "
            "`k*(1 - X)`)" if negative else "")
-        + ". The statements stay as you wrote them; the model as text marks each regulator with "
-        "the kind its rate shows (`(inhibits, from its rate)`)." if changed or negative else ""
+        + ". The statements stay as you wrote them; the model as text marks each binding's input "
+        "with the kind its rate shows (`(inhibited, from its rate)`)." if changed or negative else ""
     )
     return "; ".join(parts) + "." + advice
 
@@ -1797,15 +1898,21 @@ def apply_statement_edits(
     amounts)`` — after ``edits`` change the stored statement ``record``
     (:func:`statements_to_antimony`'s), and one line per edit saying what it did.
 
-    A row is keyed by its prefix, which names its parameters and keys its binding. `add_row` takes
-    a row and its binding; `replace_row` rewrites a row's statement in its place, keeping with the
-    prefix its parameters' ids and fitted values, and its binding unless it gives one; `rebind`
-    changes a row's binding alone, its statement as it was. A seed is keyed by its name (by
+    A row is keyed by its prefix, which names its parameters and keys its own binding; it may be
+    bound alone and in any number of joint bindings. `add_row` takes a row and its binding;
+    `replace_row` rewrites a row's statement in its place, keeping with the prefix its parameters'
+    ids and fitted values, and its bindings, giving its own anew if it gives one; `rebind` gives
+    the binding of its key (a row's prefix, or ``r1+r2`` joining rows, which an ``add_row``
+    without a binding of its own may join), the others as they were; `unbind` takes the binding
+    of its key away; `remove_row` takes a row away with every binding naming it. A seed is
+    keyed by its name (by
     default its form's, :func:`seed_name`), as :func:`statements_to_antimony` names it. Edits
     apply in order and an edit that names nothing raises, so the batch applies whole or not at all;
-    so does a second edit of one row, seed, amount or readout, which would undo the first.
+    so does a second edit of one row, binding, seed, amount or readout, which would undo the first,
+    and a row left with no binding.
     """
     from . import notation
+    from .statements import JOIN
 
     def fail(i: int, edit: dict, why: str, cause: str = "statement_edit") -> OperationError:
         return OperationError(
@@ -1838,12 +1945,24 @@ def apply_statement_edits(
     readouts = dict(record.get("readouts") or {})
     summary = []
     edited: dict[tuple[str, Any], int] = {}
+    # Rows `add_row` gave no binding, each with its edit: refused unless a `rebind` joins it.
+    unbound_added: dict[str, tuple[int, dict]] = {}
+    # The rows of each binding an edit took away, with that edit and the binding: refused where
+    # the batch leaves one with no binding.
+    dissolved: dict[str, tuple[int, dict, str]] = {}
+
+    def unbind(i: int, edit: dict, keys) -> None:
+        for key in keys:
+            del bindings[key]
+            for part in str(key).split(JOIN):
+                dissolved.setdefault(part, (i, edit, key))
 
     def once(i: int, edit: dict, kind: str, name) -> None:
         if (first := edited.setdefault((kind, name), i)) != i:
             raise fail(i, edit, f"`statement_edits[{first}]` edits {kind} {name!r} already, and "
                        f"this edit would undo it: one edit per {kind}"
-                       + (", `replace_row` with a `binding` to change both" if kind == "row" else ""))
+                       + (", `replace_row` with a `binding` to change both, or without one to keep "
+                          "a joint binding" if kind == "row" else ""))
 
     for i, edit in enumerate(edits):
         op = edit.get("op")
@@ -1875,28 +1994,37 @@ def apply_statement_edits(
                 if op == "replace_row" and prefix not in rows:
                     raise fail(i, edit, no_row(prefix))
                 if op == "add_row" and not edit.get("binding"):
-                    raise fail(i, edit, "a new row needs its `binding`, its policy and parameter "
-                               "bindings: `<policy> <kind>=<binding> ...`")
+                    unbound_added[prefix] = (i, edit)
                 rows[prefix] = row
                 if edit.get("binding"):
+                    once(i, edit, "binding", prefix)
                     bindings[prefix] = edit["binding"]
                 summary.append(f"{op} {prefix}")
-            elif op == "rebind":
+            elif op in ("rebind", "unbind"):
                 prefix = edit.get("prefix")
-                once(i, edit, "row", prefix)
-                if prefix not in rows:
-                    raise fail(i, edit, no_row(prefix))
-                if not edit.get("binding"):
-                    raise fail(i, edit, "`binding` is the row's policy and parameter bindings, "
-                               "`<policy> <kind>=<binding> ...`")
-                bindings[prefix] = edit["binding"]
-                summary.append(f"rebind {prefix}")
+                once(i, edit, "binding", prefix)
+                for part in str(prefix).split(JOIN):
+                    if part not in rows:
+                        raise fail(i, edit, no_row(part))
+                if op == "unbind":
+                    if prefix not in bindings:
+                        raise fail(i, edit, f"no binding {prefix!r}; the bindings are "
+                                   f"{sorted(bindings)}")
+                    unbind(i, edit, [prefix])
+                else:
+                    if not edit.get("binding"):
+                        raise fail(i, edit, "`binding` is the row's policy and parameter "
+                                   "bindings, `<policy> <kind>=<binding> ...`")
+                    for part in str(prefix).split(JOIN):
+                        unbound_added.pop(part, None)
+                    bindings[prefix] = edit["binding"]
+                summary.append(f"{op} {prefix}")
             elif op == "remove_row":
                 once(i, edit, "row", edit.get("prefix"))
                 if edit.get("prefix") not in rows:
                     raise fail(i, edit, no_row(edit.get("prefix")))
                 del rows[edit["prefix"]]
-                bindings.pop(edit["prefix"], None)
+                unbind(i, edit, [k for k in bindings if edit["prefix"] in str(k).split(JOIN)])
                 summary.append(f"remove_row {edit['prefix']}")
             elif op == "set_seed":
                 if edit.get("agent") is None or edit.get("amount") is None:
@@ -1934,6 +2062,15 @@ def apply_statement_edits(
             raise fail(i, edit, exc.advice(op), cause="inline_binding") from exc
         except notation.NotationError as exc:
             raise fail(i, edit, str(exc)) from exc
+    bound = {p for key in bindings for p in str(key).split(JOIN)}
+    for prefix, (i, edit, key) in dissolved.items():
+        if prefix in rows and prefix not in bound:
+            raise fail(i, edit, f"it takes binding `{key}` away, which leaves `{prefix}` unbound: "
+                       "`rebind` it in this batch, alone or joined", cause="unbound_row")
+    for prefix, (i, edit) in unbound_added.items():
+        raise fail(i, edit, "a new row needs its `binding`, its policy and parameter bindings: "
+                   "`<policy> <kind>=<binding> ...`, or a `rebind` in this batch joining it "
+                   f"to others (`{{\"op\": \"rebind\", \"prefix\": \"r1{JOIN}{prefix}\", ...}}`)")
     if not rows:
         raise OperationError(
             "make_changes: `statement_edits` remove every row, which leaves no model. NOTHING "

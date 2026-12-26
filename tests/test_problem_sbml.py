@@ -7,9 +7,12 @@ import libsbml
 import pytest
 import sympy
 from indra.statements import (
+    Activation,
+    ActivityCondition,
     Agent,
     BoundCondition,
     Dephosphorylation,
+    Inhibition,
     ModCondition,
     Phosphorylation,
     Translocation,
@@ -163,20 +166,18 @@ def test_a_blinded_readout_stays_a_rule():
 
 def test_a_rate_may_read_time():
     """PySB lists `time` in a rate as a modifier species, which no species is, so every model
-    whose written rate read `time` was unreadable SBML."""
+    whose rate read `time` was unreadable SBML."""
     library = dict(M.REGISTRY)
     library[("PopulationTransition", "waning")] = M.written(
         {
             "statement_type": "PopulationTransition",
             "policy": "waning",
-            "based_on": "mass_action",
-            "rate": "k*exp(-time)",
+            "scheme": "source() >> target() @ k*exp(-time)",
             "parameters": ["k"],
         },
-        library,
     )
     antimony, _ = PS.to_antimony([(_TRANSITION, "waning", "r1")], {}, library)
-    assert "r1_rate := r1_k/exp(time);" in antimony
+    assert "r1_rate0_0 := r1_k/exp(time);" in antimony
     sbml = SbmlModel.from_antimony(antimony).sbml_model
     assert [r.getNumModifiers() for r in sbml.getListOfReactions()] == [0]
 
@@ -191,30 +192,28 @@ def test_a_rate_may_switch_with_piecewise():
         {
             "statement_type": "PopulationTransition",
             "policy": "stepped",
-            "based_on": "mass_action",
-            "rate": "piecewise(k_0, time < t_1, k_1)",
+            "scheme": "source() >> target() @ piecewise(k_0, time < t_1, k_1)",
             "parameters": ["k_0", "k_1", "t_1"],
         },
-        library,
     )
-    library[("PopulationTransition", "while_dosed")] = M.written(
+    library[("Activation+PopulationTransition", "while_dosed")] = M.written(
         {
-            "statement_type": "PopulationTransition",
+            "statement_type": "Activation+PopulationTransition",
             "policy": "while_dosed",
-            "based_on": "mass_action",
-            "rate": "k*piecewise(1, modulated_by > 0, 0)",
+            "scheme": "obj() >> target() @ k*piecewise(1, amount(subj) > 0, 0)",
             "parameters": ["k"],
         },
-        library,
     )
     rows = [
         (_TRANSITION, "stepped", "r1"),
-        (PopulationTransition(Agent("A"), Agent("B")), "while_dosed", "r2", None,
-         {"modulated_by": [Agent("D")]}),
+        (Activation(Agent("D"), Agent("A")), "while_dosed", "d", None, "d+r2"),
+        (PopulationTransition(
+            Agent("A", activity=ActivityCondition("activity", True)), Agent("B")),
+         "while_dosed", "r2", None, "d+r2"),
     ]
     antimony, _ = PS.to_antimony(rows, {}, library)
     sbml = SbmlModel.from_antimony(antimony).sbml_model
-    for rate in ("r1_rate", "r2_rate"):
+    for rate in ("r1_rate0_0", "d_r2_rate"):
         math = sbml.getAssignmentRuleByVariable(rate).getMath()
         assert "piecewise" in libsbml.formulaToL3String(math), rate
 
@@ -222,17 +221,16 @@ def test_a_rate_may_switch_with_piecewise():
 def test_a_piecewise_condition_must_compare():
     """A condition that is no comparison, or a comparison outside `piecewise`, is refused with how
     to write one, rather than read as sympy's truth value of a symbol."""
-    for rate in ("k*piecewise(1, modulated_by, 0)", "k*(time < t_1)"):
-        with pytest.raises(M.MechanismError, match="compare only in a piecewise condition"):
+    for rate in ("k*piecewise(1, amount(subj), 0)", "k*(time < t_1)"):
+        with pytest.raises(M.MechanismError, match="condition one comparison|"
+                           "compare only in a piecewise|is not allowed"):
             M.written(
                 {
-                    "statement_type": "PopulationTransition",
+                    "statement_type": "Activation+PopulationTransition",
                     "policy": "bad",
-                    "based_on": "mass_action",
-                    "rate": rate,
+                    "scheme": f"source() >> target() @ {rate}",
                     "parameters": ["k", "t_1"] if "t_1" in rate else ["k"],
                 },
-                dict(M.REGISTRY),
             )
 
 
@@ -306,7 +304,6 @@ def _read_at(rate: str, *rows, seeds=None, reduce=True):
     library[("Phosphorylation", "s")] = M.written(
         {"statement_type": "Phosphorylation", "policy": "s", "parameters": ["kc"],
          "scheme": f"enz() + sub(mod='off') >> enz() + sub(mod='on') @ {rate}"},
-        library,
     )
     erk = Phosphorylation(Agent("MEK"), Agent("ERK"), "T", "202")
     return PS.to_antimony([(erk, "s", "p"), *rows], {}, library, seeds=seeds, reduce=reduce)
@@ -315,13 +312,6 @@ def _read_at(rate: str, *rows, seeds=None, reduce=True):
 @pytest.mark.parametrize(
     "rate, match",
     [
-        # INDRA's monomer pass gives ERK every site the row notation names, in both states, so a
-        # site no row gives it, or a slip of its T202, was built unmodified and never formed.
-        ("kc*amount(ERK{pY187})",
-         r"reads `amount\(ERK\{pY187\}\)`, but nothing in the model forms it, so that amount is 0 "
-         r"throughout: no row but this one gives ERK the site Y187. Read a form the rows make, on "
-         r"the sites they give \(ERK's sites are T202 \['u', 'p'\]\), add the statement that forms "
-         r"this one, or declare it present in `seeds`"),
         ("kc*amount(ERK{pT20})", r"no row but this one gives ERK the site T20\. .*T202 \['u', 'p'\]"),
         # Written as a pattern, the same reads were already refused, before any expansion.
         ("kc*amount(sub(Y187='p'))", "adds site 'Y187' to ERK with the one state 'p'"),
@@ -438,6 +428,29 @@ def test_two_seeds_of_one_species_are_refused_naming_both():
             [(_PHOSPHO, INDRA_DEFAULT, "r1")], {},
             seeds=[("S0", Agent("ERK"), 1), ("S1", u_erk, 2)],
         )
+
+
+def test_a_seed_named_as_another_molecule_is_refused():
+    """Round thirty-two: its `MEK_init` met the one the server mints for MEK, PySB's duplicate."""
+    with pytest.raises(ModelUpdateError, match=r"seed 'MEK' seeds ERK under the name of molecule"):
+        PS.to_antimony([(_PHOSPHO, INDRA_DEFAULT, "r1")], {}, seeds=[("MEK", Agent("ERK"), 1)])
+
+
+def test_a_seed_reading_a_readout_is_refused():
+    """Round thirty-two: the readout is an assignment over the species the seed starts."""
+    with pytest.raises(ModelUpdateError, match=r"seed 'ERK' starts at `pERK`, which reads `pERK`"):
+        PS.to_antimony(
+            [(_PHOSPHO, INDRA_DEFAULT, "r1")],
+            {"pERK": Agent("ERK", mods=[ModCondition("phosphorylation", "T", "185")])},
+            seeds=[("ERK", Agent("ERK"), "pERK")],
+        )
+
+
+def test_a_negative_seed_is_a_seed():
+    """Round thirty-two: PySB's nonnegative parameter refused it with a crash; a voltage is one."""
+    antimony, _ = PS.to_antimony([(_PHOSPHO, INDRA_DEFAULT, "r1")], {},
+                                 seeds=[("ERK", Agent("ERK"), -2)])
+    assert SbmlModel.from_antimony(antimony).sbml_model.getParameter("ERK_init").getValue() == -2
 
 
 @pytest.mark.parametrize("name", ["EGF", "EGF-1"])
@@ -676,16 +689,15 @@ def test_a_conversion_makes_its_products_in_the_states_they_write():
     assert reaction == (["A()", "A()"], ["D(Y1='p')"])
 
 
-def test_a_release_frees_the_partner_it_was_bound_to():
-    """An internalised ligand is degraded and its receptor recycles; INDRA's degradation
-    deletes the whole complex, receptor included."""
+def test_a_degradation_frees_the_partner_it_was_bound_to():
+    """An internalised ligand is degraded and its receptor recycles."""
     from indra.statements import Complex, DecreaseAmount
 
     bound = Agent("L", bound_conditions=[BoundCondition(Agent("R"))])
     reactions = _reactions(
         [
             (Complex([Agent("L"), Agent("R")]), INDRA_DEFAULT, "bind"),
-            (DecreaseAmount(None, bound), "release", "deg"),
+            (DecreaseAmount(None, bound), INDRA_DEFAULT, "deg"),
         ],
         {"R": Agent("R"), "L": Agent("L")},
     )
@@ -780,6 +792,52 @@ def test_a_nondepleting_ligand_occupies_without_being_used_up():
     assert "L(r=None)" in occupy[0] and "L(r=None)" in occupy[1]
     vacate = next(r for r in reactions if len(r[0]) == 1)
     assert vacate[1] == ["R(l=None)"]
+
+
+def test_a_degraded_receptor_takes_its_nondepleting_ligands_with_it():
+    """The copy an occupied receptor holds never joins the free ligand."""
+    from indra.statements import Complex, DecreaseAmount
+
+    reactions = _reactions(
+        [(Complex([Agent("R"), Agent("L")]), "nondepleting", "b"),
+         (Complex([Agent("R"), Agent("M")]), "nondepleting", "c"),
+         (DecreaseAmount(None, Agent("R")), "indra_default", "d")],
+        {name: Agent(name) for name in "RLM"},
+    )
+    lost = [taken for taken, made in reactions if not made]
+    assert sorted(len(species.split("._br_")) for (species,) in lost) == [1, 2, 2, 3]
+    assert all(sum(s.startswith(f"{x}(r=None") for s in made)
+               == sum(s.startswith(f"{x}(r=None") for s in taken)
+               for taken, made in reactions for x in "LM")
+
+
+def test_a_written_scheme_binding_a_copy_builds_what_the_library_entry_does():
+    """`nondepleting`'s own text, written as another mechanism."""
+    from indra.statements import Complex, DecreaseAmount
+    from petab_mcp import schemes
+
+    library = dict(M.REGISTRY)
+    library["Complex", "excess"] = M.written(
+        {"statement_type": "Complex", "policy": "excess", "parameters": ["kf", "kr"],
+         "scheme": schemes.describe("Complex", "nondepleting", library)})
+    rules = [[str(rx) for rx in PS.to_antimony(
+        [(Complex([Agent("R"), Agent("L")]), policy, "b"),
+         (DecreaseAmount(None, Agent("R")), "indra_default", "d")],
+        {}, library)[0].splitlines() if "->" in rx] for policy in ("nondepleting", "excess")]
+    assert rules[0] == rules[1]
+
+
+def test_a_state_a_conversion_makes_beside_a_row_binding_it_is_taken_in_the_other():
+    """BioNetGen refuses a molecule made short of a site (`X -> X{pS1}` beside `Y binds X`)."""
+    from indra.statements import Complex, Conversion
+
+    pS1 = Agent("X", mods=[ModCondition("phosphorylation", "S", "1")])
+    reactions = _reactions(
+        [(Conversion(None, [Agent("X")], [pS1]), "mass_action", "b"),
+         (Complex([Agent("Y"), Agent("X")]), "indra_default", "a")],
+        {"X": Agent("X"), "Y": Agent("Y")},
+    )
+    assert (["X(S1='u', y=None)"], ["X(S1='p', y=None)"]) in reactions
 
 
 def test_a_processive_step_sets_every_listed_site():
@@ -878,31 +936,28 @@ def _odes(antimony: str) -> dict[str, sympy.Expr]:
     return {k: sympy.simplify(v) for k, v in odes.items() if sympy.simplify(v) != 0}
 
 
-def test_a_stated_inhibitor_builds_the_modifier_odes():
-    """PEtab-MCP#122: fiedler's sorafenib factor, its statement now "RAF phosphorylates MEK,
-    inhibited by sorafenib", builds the ODEs main's modifier route built for the row that named
+def test_an_inhibitor_joined_to_its_row_builds_the_modifier_odes():
+    """PEtab-MCP#122: fiedler's sorafenib factor, now "sorafenib inhibits RAF" joined to "RAF
+    phosphorylates MEK", builds the ODEs main's modifier route built for the row that named
     sorafenib only in its modifier (cdc68cc): `k3*K_2/(K_2 + sorafenib)` times RAF{pS338} and MEK,
-    sorafenib held to its condition."""
+    sorafenib held to its condition. RAF, folded out of the rule, is read in the rate."""
     library = dict(M.REGISTRY)
-    library[("Phosphorylation", "divisive_inhibition")] = M.written(
+    library[("Inhibition+Phosphorylation", "divisive_inhibition")] = M.written(
         {
-            "statement_type": "Phosphorylation",
+            "statement_type": "Inhibition+Phosphorylation",
             "policy": "divisive_inhibition",
-            "rate": "k*Ki/(Ki + inhibited_by)",
+            "scheme": "enz() + sub(mod_1='off') >> enz() + sub(mod_1='on') @ "
+                      "k*Ki/(Ki + amount(subj))",
             "parameters": ["k", "Ki"],
         },
-        library,
     )
     raf = Agent("RAF", mods=[ModCondition("phosphorylation", "S", "338")])
     rows = [
         (Phosphorylation(None, Agent("RAF"), "S", "338"), "basal", "r1", {"k": "k1"}),
-        (
-            Phosphorylation(raf, Agent("MEK"), "S", "217"),
-            "divisive_inhibition",
-            "r3",
-            {"k": "k3", "Ki": "K_2"},
-            {"inhibited_by": [Agent("sorafenib")]},
-        ),
+        (Inhibition(Agent("sorafenib"), Agent("RAF"), "kinase"), "divisive_inhibition", "s",
+         {"k": "k3", "Ki": "K_2"}, "s+r3"),
+        (Phosphorylation(raf, Agent("MEK"), "S", "217"), "divisive_inhibition", "r3",
+         {"k": "k3", "Ki": "K_2"}, "s+r3"),
     ]
     antimony, _ = PS.to_antimony(
         rows, {"sorafenib": Agent("sorafenib")}, library, targets=frozenset({"sorafenib"})
@@ -926,28 +981,30 @@ def test_a_stated_inhibitor_builds_the_modifier_odes():
 @pytest.mark.parametrize(
     "rate",
     [
-        "k*Ki/(Ki + {kind}_by)",  # upgraded from modulated, reversed from activated
-        "(k + Ki*{kind}_by)/(1 + {kind}_by)",  # downgraded from inhibited or activated
+        "k*Ki/(Ki + amount(subj))",  # inhibited, so reversed from activated
+        "(k + Ki*amount(subj))/(1 + amount(subj))",  # signed neither way
     ],
 )
 def test_the_kind_a_rate_records_leaves_the_odes_as_they_are(rate):
-    """Recording a regulator as the kind its rate shows reads the model, never changes it: the
-    row builds the same ODEs whichever kind it states."""
+    """Recording an input as the kind its rate shows reads the model, never changes it: the chain
+    builds the same ODEs whichever kind its row implies."""
     library = dict(M.REGISTRY)
-    kinds = ("inhibited", "activated", "modulated")
-    for kind in kinds:
-        library[("PopulationTransition", kind)] = M.written(
-            {"statement_type": "PopulationTransition", "policy": kind, "based_on": "mass_action",
-             "rate": rate.format(kind=kind), "parameters": ["k", "Ki"]},
-            library,
+    for cls in (Inhibition, Activation):
+        stype = f"{cls.__name__}+PopulationTransition"
+        library[(stype, "fold")] = M.written(
+            {"statement_type": stype, "policy": "fold", "parameters": ["k", "Ki"],
+             "scheme": f"obj() >> target() @ {rate}"},
         )
+    active = PopulationTransition(
+        Agent("naive", activity=ActivityCondition("activity", True)), Agent("effector"))
     odes = [
         _odes(PS.to_antimony(
-            [(_TRANSITION, kind, "r1", None, {f"{kind}_by": [Agent("drug")]})], {}, library
+            [(cls(Agent("drug"), Agent("naive")), "fold", "d", None, "d+r1"),
+             (active, "fold", "r1", None, "d+r1")], {}, library
         )[0])
-        for kind in kinds
+        for cls in (Inhibition, Activation)
     ]
-    assert odes[0] == odes[1] == odes[2]
+    assert odes[0] == odes[1]
 
 
 def test_a_written_rate_leaves_no_unread_rules():
@@ -958,11 +1015,9 @@ def test_a_written_rate_leaves_no_unread_rules():
         {
             "statement_type": "PopulationTransition",
             "policy": "sat",
-            "based_on": "mass_action",
-            "rate": "vmax / (K + source)",
+            "scheme": "source() >> target() @ vmax / (K + amount(source))",
             "parameters": ["vmax", "K"],
         },
-        library,
     )
     antimony, _ = PS.to_antimony([(_TRANSITION, "sat", "r1")], {"naive": Agent("naive")}, library)
     assert "__obs" not in antimony

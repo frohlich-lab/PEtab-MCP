@@ -60,6 +60,9 @@ def test_a_missing_field_is_named_with_what_it_takes():
     assert problem.startswith("`sub.mods[0]` has no `mod_type`, one of ['acetylation', ")
     (problem,) = S.problems({"type": "Phosphorylation", "enz": {"name": "MEK"}})
     assert problem == 'Phosphorylation needs `sub`, an agent: {"name": "A"}'
+    (problem,) = S.problems({"type": "Phosphorylation", "enz": {"name": "MEK"},
+                             "sub": {"name": "ERK"}, "inhibited_by": [{"name": "X"}]})
+    assert problem.startswith("a statement states no regulator (`inhibited_by`): write it as a row")
 
 
 def test_a_regulated_activity_defaults_as_its_constructor_does():
@@ -105,68 +108,10 @@ def test_ungrounded_ignores_reader_text():
     assert S.ungrounded(stmt) == ["x"]
 
 
-def test_a_statement_states_its_regulators_and_says_them_in_english():
-    """PEtab-MCP#122: "RAF phosphorylates MEK" read as a reaction nothing slows while its rate
-    read sorafenib. The regulator is the statement's, so its English says it; INDRA reads the
-    rest."""
-    stmt = {
-        "type": "Phosphorylation", "enz": {"name": "RAF"}, "sub": {"name": "MEK"},
-        "residue": "S", "position": "217",
-        "inhibited_by": [{"name": "sorafenib"}],
-        "activated_by": [{"name": "ERK", "mods": [{"mod_type": "phosphorylation",
-                                                    "residue": "T", "position": "202"}]}],
-    }
-    assert S.problems(stmt) == []
-    assert S.english(stmt) == (
-        "RAF phosphorylates MEK on S217, inhibited by sorafenib, activated by ERK phosphorylated "
-        "on T202."
-    )
-    assert set(S.regulators(stmt)) == {"inhibited_by", "activated_by"}
-    assert "inhibited_by" not in S.indra_part(stmt)
-    transition = {"type": "PopulationTransition", "source": {"name": "A"},
-                  "target": {"name": "B"}, "modulated_by": [{"name": "Ca"}]}
-    assert S.english(transition) == "A becomes B, modulated by Ca."
-    assert S.problems({**transition, "modulated_by": {"name": "Ca"}}) == [
-        '`modulated_by` is a list of agents: [{"name": "A"}, ...]'
-    ]
-
-
-def _projected(row: str, groundings: dict | None = None) -> list[str]:
-    from petab_mcp import notation
-
-    return [str(stmt) for stmt in S.as_indra(notation.parse(row, groundings)["statement"])[1:]]
-
-
-def test_a_regulator_is_projected_onto_what_indra_can_read():
-    """A causal graph assembled from INDRA statements drops the regulator fields, which INDRA has
-    no reading for: each signed one becomes the INDRA statement nearest its claim."""
-    # A catalysed reaction: its catalyst's activity there.
-    assert _projected("r: RAF{pS338} phosphorylates MEK at S217, inhibited by sorafenib") == [
-        "Inhibition(sorafenib(), RAF(mods: (phosphorylation, S, 338)), kinase)"
-    ]
-    assert _projected("r: A -> B by E{kinase:on}, activated by X") == [
-        "Activation(X(), E(kinase), kinase)"
-    ]
-    # Without a catalyst: what it makes, signed by the claim and what the reaction does to it.
-    assert _projected("r: SKI is produced, inhibited by X") == ["DecreaseAmount(X(), SKI())"]
-    assert _projected("r: SKI is degraded, inhibited by X") == ["IncreaseAmount(X(), SKI())"]
-    assert _projected("r: A becomes B, activated by X") == ["IncreaseAmount(X(), B())"]
-    assert _projected("r: MEK is dephosphorylated at S217, activated by X") == [
-        "IncreaseAmount(X(), MEK(mods: (phosphorylation, S, 217, False)))"
-    ]
-    # A self-modification changes its own enzyme: the form it makes.
-    assert _projected("r: EGFR autophosphorylates at Y1068, activated by X") == [
-        "IncreaseAmount(X(), EGFR(mods: (phosphorylation, Y, 1068)))"
-    ]
-    # No direction, no INDRA statement.
-    assert _projected("r: A becomes B, modulated by Ca") == []
-
-
 def test_agents_sharing_a_grounding_are_two():
     """The model builds a monomer per name, and two may share a grounding: bachmann's SOCS3_nRNA1
     and SOCS3_nRNA2 are both HGNC 19391. INDRA's `Agent.matches` keys on grounding, so the
-    conversion between them gave back what it took and made nothing, and its regulator projected
-    onto nothing (#137)."""
+    conversion between them gave back what it took and made nothing (#137)."""
     from indra.statements import Conversion
 
     socs3 = ', "db_refs": {"HGNC": "19391"}'
@@ -176,66 +121,5 @@ def test_agents_sharing_a_grounding_are_two():
         ["SOCS3_nRNA1"],
         [("SOCS3_nRNA2", 1)],
     )
-    groundings = {"SOCS3_nRNA1": {"HGNC": "19391"}, "SOCS3_nRNA2": {"HGNC": "19391"}}
-    assert _projected("r: SOCS3_nRNA1 -> SOCS3_nRNA2, activated by X", groundings) == [
-        "IncreaseAmount(X(), SOCS3_nRNA2())"
-    ]
     # And one name is one agent, grounded or not.
     assert S.name_key(_agent("AKT", ', "db_refs": {"HGNC": "391"}')) == S.name_key(_agent("AKT"))
-
-
-def test_a_projection_keeps_the_claim_it_comes_from_in_a_signed_graph():
-    """INDRA's signed graph keeps the projected edge, and its evidence names the reaction it
-    regulates. The scorer gives the row's evidence source the priors INDRA's belief engine has
-    only for its own readers and databases."""
-    from indra.assemblers.indranet import IndraNetAssembler
-    from indra.belief import SimpleScorer
-
-    from petab_mcp import notation
-
-    row = "r: RAF phosphorylates MEK at S217, inhibited by sorafenib # [paper] text"
-    stmts = S.as_indra(notation.parse(row)["statement"])
-    scorer = SimpleScorer({"rand": {"paper": 0.1}, "syst": {"paper": 0.05}})
-    graph = IndraNetAssembler(stmts).make_model(graph_type="signed", belief_scorer=scorer)
-    assert ("sorafenib", "RAF", 1) in graph.edges(keys=True)  # key 1: a negative edge
-    (evidence,) = stmts[1].evidence
-    assert (evidence.source_api, evidence.text) == ("paper", "text")
-    assert evidence.annotations["regulates"] == (
-        "RAF phosphorylates MEK on S217, inhibited by sorafenib."
-    )
-
-
-def test_a_modulator_says_the_direction_its_rate_proves_as_derived():
-    """A regulator stated `modulated_by` whose rate proves a direction reads as that kind, marked
-    as the rate's, in English and in the INDRA projection; one it cannot sign stays unsigned."""
-    from petab_mcp import notation
-
-    statement = notation.parse(
-        "r: RAF phosphorylates MEK at S217, modulated by sorafenib and Ca"
-    )["statement"]
-    derived = {"modulated_by_0": "inhibited_by"}
-    assert S.english(statement, derived) == (
-        "RAF phosphorylates MEK on S217, inhibited by sorafenib (from its rate), modulated by Ca."
-    )
-    projected = S.as_indra(statement, derived)[1:]
-    assert [str(p) for p in projected] == ["Inhibition(sorafenib(), RAF(), kinase)"]
-    assert projected[0].evidence[0].annotations["from_rate"] is True
-    assert S.as_indra(statement)[1:] == []
-
-
-def test_a_claim_its_rate_reverses_or_cannot_sign_reads_as_the_rate_shows():
-    """A reversed claim reads and projects as the kind its rate shows; a downgraded one reads as
-    unsigned and projects to nothing."""
-    from petab_mcp import notation
-
-    statement = notation.parse(
-        "r: RAF phosphorylates MEK at S217, inhibited by sorafenib and Ca"
-    )["statement"]
-    derived = {"inhibited_by_0": "activated_by", "inhibited_by_1": "modulated_by"}
-    assert S.english(statement, derived) == (
-        "RAF phosphorylates MEK on S217, activated by sorafenib (from its rate), modulated by Ca "
-        "(from its rate)."
-    )
-    assert [str(p) for p in S.as_indra(statement, derived)[1:]] == [
-        "Activation(sorafenib(), RAF(), kinase)"
-    ]

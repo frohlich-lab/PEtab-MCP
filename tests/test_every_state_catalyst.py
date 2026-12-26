@@ -8,8 +8,11 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from indra.statements import Activation, Agent, Dephosphorylation, IncreaseAmount, Phosphorylation
+from indra.statements import (
+    Activation, Agent, Dephosphorylation, IncreaseAmount, ModCondition, Phosphorylation,
+)
 
+from petab_mcp import mechanisms as M
 from petab_mcp import problem_sbml as PS
 from petab_mcp.mechanisms import INDRA_DEFAULT
 from petab_mcp.references import StubReferenceResolver
@@ -192,6 +195,23 @@ def test_a_readout_no_input_reaches_is_named(rows, seeds, reached):
     assert any("No input reaches the readouts `B`" in n for n in notes) is not reached
 
 
+def test_a_row_folded_into_another_binding_turns_no_state_of_a_catalyst():
+    """RAF's row is a step of ERK's: no MEK{p} is in the model for JNK's row to name."""
+    library = dict(M.REGISTRY)
+    library["Phosphorylation+Phosphorylation", "fold"] = M.written(
+        {"statement_type": "Phosphorylation+Phosphorylation", "policy": "fold",
+         "scheme": "sub_1(mod_1='off') >> sub_1(mod_1='on') @ k*amount(enz_0)",
+         "parameters": ["k"]})
+    p_mek = Agent("MEK", mods=[ModCondition("phosphorylation")])
+    chain = [(Phosphorylation(Agent("RAF"), Agent("MEK")), "r"),
+             (Phosphorylation(p_mek, Agent("ERK")), "m")]
+    notes: list[str] = []
+    PS.to_antimony([*((s, "fold", prefix, None, "r+m") for s, prefix in chain),
+                    (Phosphorylation(Agent("MEK"), Agent("JNK")), "indra_default", "n")],
+                   {}, library, notes=notes)
+    assert not [n for n in notes if "catalyst" in n]
+
+
 def test_a_problem_without_inputs_names_no_readout():
     """Where no experiment sets anything, every readout reads no input, and saying so tells
     nothing: every toy test without conditions would carry the note."""
@@ -200,3 +220,15 @@ def test_a_problem_without_inputs_names_no_readout():
         [(Phosphorylation(None, Agent("S")), "basal", "r2"), _SUB], {"B": _P_S}, notes=notes
     )
     assert not [n for n in notes if "No input" in n]
+
+
+def test_an_enzyme_written_free_names_its_state(tmp_path, empty_yaml):
+    """`K{~L}` catalyses unbound only: no other form of it does."""
+    out = _call(_server(tmp_path, empty_yaml), "make_changes", {
+        "justification": "L holds K back",
+        "statements": ["r1: K binds L", "r2: K{~L} phosphorylates S", "r3: S is dephosphorylated"],
+        "bindings": {"r1": "default", "r2": "default", "r3": "basal"},
+        "n_starts": 2,
+    })
+    assert out["applied"] is True, out.get("error")
+    assert "names no state of K" not in " ".join(m["message"] for m in out["messages"])

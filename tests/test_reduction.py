@@ -25,6 +25,7 @@ from indra.statements import (
     Dephosphorylation,
     Gef,
     IncreaseAmount,
+    Inhibition,
     ModCondition,
     Phosphorylation,
 )
@@ -213,7 +214,7 @@ def test_a_kinase_context_becomes_a_rate_factor():
                 (IncreaseAmount(_p("E", "Y1"), Agent("X")), INDRA_DEFAULT, "syn"),
                 (IncreaseAmount(_p("E", "S2"), Agent("Y")), "mass_action", "syn2"),
                 (DecreaseAmount(_p("E", "Y1"), Agent("X")), INDRA_DEFAULT, "deg"),
-                (DecreaseAmount(_p("E", "S2"), Agent("Y")), "release", "deg2"),
+                (DecreaseAmount(_p("E", "S2"), Agent("Y")), INDRA_DEFAULT, "deg2"),
                 (Phosphorylation(Agent("K"), Agent("E"), "Y", "1"), INDRA_DEFAULT, "y1"),
                 (Phosphorylation(Agent("K"), Agent("E"), "S", "2"), INDRA_DEFAULT, "s2"),
             ],
@@ -306,26 +307,22 @@ def test_every_one_step_shape_reduces_exactly(rows, entities):
 
 
 def test_a_written_rate_keeps_its_regulator_and_its_catalyst():
-    """A rate the agent wrote, reading a regulator the statement states, is multiplied by the
-    catalyst's amount."""
+    """A rate the agent wrote reads its row's catalyst and an input joined to it (I inhibiting the
+    substrate), each at its amount."""
     library = dict(M.REGISTRY)
-    library[("Phosphorylation", "inhibited")] = M.written(
+    library[("Inhibition+Phosphorylation", "inhibited")] = M.written(
         {
-            "statement_type": "Phosphorylation",
+            "statement_type": "Inhibition+Phosphorylation",
             "policy": "inhibited",
-            "rate": "kc / (1 + inhibited_by / Ki)",
+            "scheme": "enz() + obj(mod_1='off') >> enz() + obj(mod_1='on') @ "
+                      "kc / (1 + amount(subj) / Ki)",
             "parameters": ["kc", "Ki"],
         },
-        library,
     )
     rows = [
-        (
-            Phosphorylation(_p("E", "Y1"), Agent("S"), "S", "2"),
-            "inhibited",
-            "s2",
-            None,
-            {"inhibited_by": [Agent("I")]},
-        ),
+        (Inhibition(Agent("I"), Agent("S")), "inhibited", "i", None, "i+s2"),
+        (Phosphorylation(_p("E", "Y1"), Agent("S", activity=ActivityCondition("activity", True)),
+                         "S", "2"), "inhibited", "s2", None, "i+s2"),
         (Phosphorylation(Agent("K"), Agent("E"), "Y", "1"), INDRA_DEFAULT, "y1"),
         (Phosphorylation(Agent("K"), Agent("E"), "S", "3"), INDRA_DEFAULT, "s3"),
         (Phosphorylation(Agent("K"), Agent("I"), "S", "4"), INDRA_DEFAULT, "i4"),
