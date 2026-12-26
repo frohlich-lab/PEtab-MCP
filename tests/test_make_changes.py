@@ -2811,8 +2811,8 @@ def test_a_rate_that_reverses_its_chain_is_refused(tmp_path):
         },
     )
     assert out["applied"] is False and out["error_cause"] == "malformed_mechanism"
-    assert ("binding 'x+conv': its rows support only `inhibited by C`: every path from C's row to "
-            "its reaction lowers it, but its rate never falls as C rises") in out["error"]
+    assert ("binding 'x+conv': its rows support only `inhibited by C`: by them, C lowers the "
+            "reaction, but its rate never falls as C rises") in out["error"]
 
 
 def test_a_regulator_enters_through_a_row_of_its_own(tmp_path):
@@ -3603,8 +3603,8 @@ def test_a_chain_folded_into_a_rate_keeps_its_signs(tmp_path):
     for binding in ("fold", "fold k=k_on"):
         out = make("k*amount(subj_0)", "k", binding=binding)
         assert out["applied"] is False and out["error_cause"] == "malformed_mechanism"
-        assert ("binding 'r1+r2': its rows support only `inhibited by S`: every path from S's row "
-                "to its reaction lowers it, but its rate never falls as S rises") in out["error"]
+        assert ("binding 'r1+r2': its rows support only `inhibited by S`: by them, S lowers the "
+                "reaction, but its rate never falls as S rises") in out["error"]
     out = make("k/(1 + amount(subj_0)/K)", "k", "K")
     assert out["applied"] is True, out.get("error")
     assert "Row `r2` names no state of E" not in " ".join(m["message"] for m in out["messages"])

@@ -1588,7 +1588,7 @@ def _statements_base(session, rebuilt: bool) -> dict | None:
 
 
 def refuse_reversed_chains(record: dict) -> None:
-    """Refuse a binding whose rate moves the way no path of its rows does
+    """Refuse a binding whose rate moves against what its rows do
     (:attr:`mechanisms.Emission.implied`, :class:`influence.Network`), or whose reactions move
     against its chain on the version's bounds (:func:`regulation._taken`). A direction the rate
     cannot show stays ``modulated by``."""
@@ -1619,10 +1619,10 @@ def refuse_reversed_chains(record: dict) -> None:
                 r, agent = role(emission, agent), _agent_said(agent)
                 raise MechanismError(
                     f"binding {'+'.join(emission['joint'])!r}: its rows support only "
-                    f"`{REGULATORS[kind]} {agent}`: every path from {agent}'s row to its reaction "
-                    f"{'lowers' if kind == 'inhibited_by' else 'raises'} it, but its rate never "
-                    f"{'falls' if kind == 'inhibited_by' else 'rises'} as {agent} rises. "
-                    "Rewrite the rate "
+                    f"`{REGULATORS[kind]} {agent}`: by them, {agent} "
+                    f"{'lowers' if kind == 'inhibited_by' else 'raises'} the reaction, but its "
+                    f"rate never {'falls' if kind == 'inhibited_by' else 'rises'} as {agent} "
+                    "rises. Rewrite the rate "
                     + (f"so it falls as the input rises (`k/(1 + amount({r})/K)`)"
                        if kind == "inhibited_by" else
                        f"so it rises as the input rises (`k*amount({r})/(K + amount({r}))`)")

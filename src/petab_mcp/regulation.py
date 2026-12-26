@@ -120,13 +120,14 @@ def net_rate(model: pysb.Model, rules, stmt,
         amounts[i] = held(i) * sympy.Mul(*(symbol for symbol, free in raising if i in free))
 
     def input_read(o: pysb.Observable) -> sympy.Expr | None:
-        """The input the reaction takes whose molecules ``o`` counts, free among them (S, bound to
+        """The input whose molecules the reaction takes ``o`` counts, free among them (S, bound to
         the enzyme or not), products aside: one amount, whatever its forms, beside each other form
         it counts (S{uS5} of all S, the input S{pS5}). Of two, the one it counts more of, else the
         narrower (S{pS5} beside S)."""
         counted = set(o.species)
         symbol, found = max(((len(found & counted), -len(found), symbol, found)
-                             for symbol, free, found in inputs.values() if free & counted),
+                             for symbol, free, found in inputs.values()
+                             if free & counted and found & counted & used),
                             key=lambda at: at[:2], default=(None, None))[-2:]
         return symbol and symbol + sympy.Add(*(
             c * amounts.get(i, 0) for i, c in zip(o.species, o.coefficients) if i not in found))
@@ -406,18 +407,23 @@ def _taken(own: pysb.Model, emission) -> list[tuple[str, dict, tuple[set[int], s
     what the rate reads beside is theirs to sign."""
     from .mechanisms import _agent_said
 
-    out, binding = [], JOIN.join(emission.joint)
+    binding, inputs = JOIN.join(emission.joint), {}
     rules = [rx for rx in own.reactions if set(rx["rule"]) & set(emission.rules)]
     for driver in emission.drivers:
-        agent, want = Agent._from_json(driver["agent"]), driver["sign"]
+        agent = Agent._from_json(driver["agent"])
         holding = _containing(own, [agent])
         if any(rx["reactants"].count(i) > rx["products"].count(i) for rx in rules for i in holding):
-            said = _agent_said(agent)
-            out.append((f"c{len(out)}", {
-                "want": want, "binding": binding, "agent": said,
-                "says": f"by row {', '.join(map(repr, driver['rows']))}, {said} "
-                        f"{'raises' if want == 1 else 'lowers'} its reaction"},
-                (_containing(own, [agent], alone=True), holding, want == 1)))
+            free = _containing(own, [agent], alone=True)
+            inputs.setdefault((*map(frozenset, (free, holding)),), []).append((agent, driver))
+    out = []
+    for (free, holding), of in inputs.items():  # one input, whichever way its rows write it
+        (agent, driver), signs = of[0], {driver["sign"] for _, driver in of}
+        want, said = signs.pop() if len(signs) == 1 else None, _agent_said(agent)
+        out.append((f"c{len(out)}", {
+            "want": want, "binding": binding, "agent": said,
+            "says": f"by row {', '.join(map(repr, driver['rows']))}, {said} "
+                    f"{'raises' if want == 1 else 'lowers'} its reaction"},
+            ({*free}, {*holding}, want == 1)))
     return out
 
 

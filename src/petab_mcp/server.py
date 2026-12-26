@@ -308,8 +308,8 @@ class MechanismDef(BaseModel):
         "not add up to is refused, naming the nearest. Each amount is read by its role alone. "
         "Each input the rate reads is recorded as the kind it shows for every value of its names "
         "(sympy, within the parameters' bounds): inhibited where the rate never rises with it, "
-        "activated where it never falls, else modulated; one moving the way no path of the rows "
-        "does is refused.",
+        "activated where it never falls, else modulated; one moving against what the rows do is "
+        "refused.",
     )
     parameters: list[str] = Field(
         default_factory=list,
@@ -1497,8 +1497,7 @@ def _make_changes_statements_doc(bound: bool = True, held: dict[str, Any] | None
         "slows it). The scheme writes the one reaction the other rows add up to (`A "
         "-> C` for `A -> B` and `B -> C`): nothing forms B, for another row or a readout. Each "
         "input is recorded as the kind the rate shows within its parameters' bounds, again "
-        "whenever a row or a bound changes, and one moving the way no path of the rows does is "
-        "refused. "
+        "whenever a row or a bound changes, and one moving against what the rows do is refused. "
         + (
             "The species the observables read are bound by the problem's entity map: name agents "
             "as it does. " + _HELD_INPUTS + " "
