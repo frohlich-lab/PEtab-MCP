@@ -94,8 +94,8 @@ ZERO_SHOT_MODEL_ID = "zero_shot_problem"
 #
 # It covers the grammar ONLY. The other family of unusable ids — MathML's reserved constants
 # (`time`, `pi`, `avogadro`, `exponentiale`, `true`/`false`, `inf`/`nan`) — is NOT listed here
-# because :func:`_declarable_id` asks libSBML about those instead of keeping a second list that
-# could drift out of step with the first.
+# because :func:`_declarable_id` asks libSBML about those (Antimony's other spellings of them are
+# :data:`_CONSTANT_SPELLINGS`) instead of keeping a second list that could drift out of step.
 _ANTIMONY_RESERVED = frozenset(
     {
         "DNA",
@@ -125,6 +125,31 @@ _ANTIMONY_RESERVED = frozenset(
 )
 
 
+#: Formulas are read as PEtab math, Antimony and a written rate read them: ``log`` is the natural
+#: log, and an id ``Pi`` or ``Time`` is a name. libSBML's defaults read log10 and the constants.
+_FORMULA_MATH = libsbml.L3ParserSettings()
+_FORMULA_MATH.setParseLog(libsbml.L3P_PARSE_LOG_AS_LN)
+_FORMULA_MATH.setComparisonCaseSensitivity(libsbml.L3P_COMPARE_BUILTINS_CASE_SENSITIVE)
+#: The other spellings Antimony reserves for a constant. Read as a name, one became a parameter.
+_CONSTANT_SPELLINGS = re.compile(r"(?<![\w.])(?:TRUE|True|FALSE|False|INF|NAN|NaN)\b")
+
+
+def parse_formula(formula: str):
+    """``formula`` as libSBML math (:data:`_FORMULA_MATH`), ``None`` if it does not read. Python's
+    ``**`` is read as the parser's ``^``, which binds and associates as ``**`` does (``-a^2`` is
+    ``-(a^2)``, ``a^b^c`` is ``a^(b^c)``), so the formula means what it says in Python."""
+    text = _CONSTANT_SPELLINGS.sub(lambda m: m[0].lower(), formula.replace("**", "^"))
+    return libsbml.parseL3FormulaWithSettings(text, _FORMULA_MATH)
+
+
+def takes_log_base(math) -> bool:
+    """Whether ``math`` calls ``log(x, b)``, whose base libSBML reads first and PEtab math and
+    sympy last. ``log10(x)`` is a node of the same type, by its own name."""
+    return any(
+        n.getType() == libsbml.AST_FUNCTION_LOG and n.getName() == "log" for n in _ast_nodes(math)
+    )
+
+
 def _declarable_id(sid: str) -> bool:
     """Whether ``sid`` can be DECLARED as a model entity in the seed.
 
@@ -145,25 +170,22 @@ def _declarable_id(sid: str) -> bool:
     """
     if not sid.isidentifier() or sid in _ANTIMONY_RESERVED:
         return False
-    ast = libsbml.parseL3Formula(sid)
+    ast = parse_formula(sid)
     return ast is not None and ast.getType() == libsbml.AST_NAME
 
 
 # -- symbol helpers --------------------------------------------------------
-def _ast_names(math) -> set[str]:
-    names: set[str] = set()
-    if math is None:
-        return names
+def _ast_nodes(math):
+    """Every node of ``math``, each before its children; none of ``None``."""
     stack = [math]
     while stack:
-        node = stack.pop()
-        if node is None:
-            continue
-        if node.getType() == libsbml.AST_NAME:
-            names.add(node.getName())
-        for i in range(node.getNumChildren()):
-            stack.append(node.getChild(i))
-    return names
+        if (node := stack.pop()) is not None:
+            yield node
+            stack.extend(node.getChild(i) for i in reversed(range(node.getNumChildren())))
+
+
+def _ast_names(math) -> set[str]:
+    return {n.getName() for n in _ast_nodes(math) if n.getType() == libsbml.AST_NAME}
 
 
 def _exponent_symbols(sm) -> set[str]:
@@ -286,7 +308,7 @@ def formula_identifiers(formula: Any) -> set[str]:
         if not formula_symbols(formula):  # non-string, non-finite cell -> nothing to parse
             return set()
         text = str(formula)
-    ast = libsbml.parseL3Formula(text)
+    ast = parse_formula(text)
     if ast is None:
         return formula_symbols(formula)
     return _ast_names(ast)
@@ -564,7 +586,7 @@ def _set_parametric_ic(sm, sid: str, value: float, scale: tuple[str, str] | None
     ia = sm.createInitialAssignment()
     ia.setSymbol(sid)
     formula = init_id if scale is None else f"{init_id} {scale[0]} {scale[1]}"
-    ia.setMath(libsbml.parseL3Formula(formula))
+    ia.setMath(parse_formula(formula))
     return init_id
 
 
@@ -1729,42 +1751,6 @@ def _noise_expr_and_observable(problem, pid: str, rows):
         return None
 
 
-def _sympify_real(formula: str):
-    """``sympify(formula)`` with every free SYMBOL declared real, or ``None`` if it will not parse.
-
-    petab builds its formulas with ``real=True`` assumptions and ``Symbol(x) != Symbol(x, real=True)``,
-    so an assumption-free parse silently fails to cancel against the noise expression — which is why
-    a gain the observable formula names DIRECTLY was never detected.
-
-    Binding names via ``locals`` must skip anything sympy resolves as a CALLABLE:
-    :func:`formula_symbols` is a bare identifier regex, so ``scale * exp(-k*t)`` yields ``exp`` too,
-    and binding ``exp -> Symbol('exp')`` makes the parse raise ``'Symbol' object is not callable``.
-    Swallowed by the caller's ``except``, that turned every observable whose formula uses ``exp`` /
-    ``log`` / ``sqrt`` / ``piecewise`` into "no amplitude", losing gain normalisation entirely and
-    judging its sigma in the un-normalised coordinate — the same wrong-coordinate verdict the
-    real=True change was made to fix. None of the problems this was measured on has a call in an
-    observableFormula, so none of them covers it; an agent-authored model will.
-    """
-    try:
-        import sympy as sp
-
-        # Skip by CALL SYNTAX, not by sympy's namespace. `callable(getattr(sp, name, None))`
-        # catches `exp`/`log`/`sqrt` but misses `log10`, which sympy has no attribute for and
-        # PEtab uses freely — binding it as a Symbol raises exactly the same way. An identifier
-        # immediately followed by `(` is a call whatever sympy knows about it; sympify then
-        # builds an undefined Function for it, which is fine here since only the multiplicative
-        # structure matters.
-        called = set(re.findall(r"(?<![\w.])([A-Za-z_]\w*)\s*\(", formula))
-        names = {
-            n
-            for n in formula_symbols(formula)
-            if n not in called and not callable(getattr(sp, n, None))
-        }
-        return sp.sympify(formula, locals={n: sp.Symbol(n, real=True) for n in names})
-    except Exception:  # noqa: BLE001 - advisory scale only; caller fails open
-        return None
-
-
 def _observable_amplitude(problem, observable_id: str, noise_expr):
     """The multiplicative AMPLITUDE of ``observable_id`` — a factor appearing in BOTH the observable
     formula and the noise formula (a per-gel ``s_gel1``) — as a sympy
@@ -1806,14 +1792,9 @@ def _observable_amplitude(problem, observable_id: str, noise_expr):
         # truth fails.
         # The per-candidate tests below are exactly the ones this function already applied to a
         # lone candidate, so nothing that was not a pure dual-role gain becomes one.
-        # real=True on every symbol, matching how petab builds its formulas. A bare `sympify`
-        # yields assumption-free symbols, and `Symbol(x) != Symbol(x, real=True)`, so
-        # `simplify(obs_expr / candidate)` would not cancel and `_is_pure_gain` would reject a
-        # gain the formula names DIRECTLY — a readout `s_A * (...)` with noise `s_A * rho_A` is
-        # exactly that case.
-        obs_expr = _sympify_real(str(odf.loc[observable_id, OBSERVABLE_FORMULA]))
-        if obs_expr is None:
-            return None
+        # petab's reader, not a bare `sympify`: its symbols are real, as the noise expression's
+        # are, so a gain the formula names directly (`s_A*(...)`, noise `s_A*rho_A`) cancels.
+        obs_expr = sympify_petab(odf.loc[observable_id, OBSERVABLE_FORMULA])
         obs_expr = _resolve_observable_parameters(problem, observable_id, obs_expr)
         gains = [c for c in candidates if _is_pure_gain(c, noise_expr, obs_expr)]
         if not gains:
@@ -1857,16 +1838,11 @@ def _resolve_observable_parameters(problem, observable_id: str, obs_expr):
         )
         if len(cells) != 1:
             return obs_expr
-        # Symbols are matched BY NAME: petab builds its formulas with `real=True` assumptions while
-        # a plain `sympify` does not, and `Symbol(x) != Symbol(x, real=True)`, so identity matching
-        # silently no-ops the substitution and reports "no amplitude" for every observable with one.
-        by_name = {str(s): s for s in obs_expr.free_symbols}
         names = placeholders(problem.observable_df, observable_id, "observable")
         return obs_expr.subs(
             {
-                by_name[key]: (sp.Symbol(str(v), real=True) if isinstance(v, str) else v)
-                for key, v in zip(names, split_overrides(next(iter(cells))))
-                if key in by_name
+                sp.Symbol(name, real=True): sp.Symbol(v, real=True) if isinstance(v, str) else v
+                for name, v in zip(names, split_overrides(next(iter(cells))))
             }
         )
     except Exception:  # noqa: BLE001 - advisory scale only
@@ -1898,8 +1874,7 @@ def _is_pure_gain(candidate, noise_expr, obs_expr) -> bool:
         # `noiseFormula = noiseParameter1_o*x` is proportional noise, where `expr / y` already
         # removes it and there is no separate assay gain to normalise the DATA by. Accepting it
         # returns a SPECIES as the amplitude, which `_amplitude_value` cannot reduce to a number,
-        # so `sigma_data_std` goes None and the sigma becomes unassessable. Before the real=True
-        # fix above this was masked by the symbol-assumption mismatch rather than excluded.
+        # so `sigma_data_std` goes None and the sigma becomes unassessable.
         return bool(quotient.free_symbols)
     except Exception:  # noqa: BLE001 - advisory scale only
         return False

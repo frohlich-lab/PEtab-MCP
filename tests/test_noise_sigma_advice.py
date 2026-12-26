@@ -1026,19 +1026,20 @@ def test_a_partial_amplitude_overlap_does_not_divide():
     assert {a} <= (a * sigma).free_symbols  # bare Symbol still works
 
 
-def test_observable_formulas_with_function_calls_still_parse():
-    """`formula_symbols` is a bare identifier regex, so it reports `exp`/`log10` as symbols.
-    Binding those through `sympify(locals=...)` raises "'Symbol' object is not callable", which
-    the caller swallows into "no amplitude" — silently losing gain normalisation for every
-    observable whose formula uses a function, and judging its sigma in the un-normalised
-    coordinate. `log10` is the case a sympy-namespace check misses: sympy has no such attribute."""
-    from petab_mcp.reconcile import _sympify_real
+@pytest.mark.parametrize(
+    "formula",
+    ["g*exp(-k*t)", "log10(y)*g", "piecewise(a, t > 1, b)*g", "g*(2*A_2 + x)", "g*S", "g*N",
+     "g*beta", "g*lambda"],
+)
+def test_a_gain_is_found_whatever_else_its_formula_reads(formula):
+    """A formula with a model id sympy or Python holds something else by had no amplitude, so its
+    sigma was judged in the un-normalised coordinate."""
+    import sympy as sp
 
-    for formula in ("scale * exp(-k*t) + offset", "log10(y)*s", "piecewise(a, t > 1, b)*gain"):
-        assert _sympify_real(formula) is not None, formula
-    # and the plain case the real=True binding exists for still resolves
-    expr = _sympify_real("s_A * (2*A_2 + x)")
-    assert expr is not None and all(sym.is_real for sym in expr.free_symbols)
+    p, R = _form_case("g*rho", [1.0], observable_formula=formula)
+    assert R._formula_roles(formula, {"g"}) == {"g": R.INNER_TYPE_SCALING}
+    g, rho = sp.symbols("g rho", real=True)
+    assert R._observable_amplitude(p, "o", g * rho) == g
 
 
 # --- a scale the noise formula names, behind an offset (isensee) ----------------------------

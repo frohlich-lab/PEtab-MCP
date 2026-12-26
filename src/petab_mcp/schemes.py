@@ -393,12 +393,27 @@ def _notation_amounts(text: str) -> tuple[str, tuple[str, ...]]:
     return "".join(out), tuple(agents)
 
 
+class _SpeltFloats(ast.NodeTransformer):
+    """Each float of the parsed ``text`` as it is spelt there: written out from its value,
+    `1e-400` is 0."""
+
+    def __init__(self, text: str):
+        self.text = text
+
+    def visit_Constant(self, node):
+        spelt = ast.get_source_segment(self.text, node)
+        return ast.Name(spelt) if isinstance(node.value, float) else node
+
+
 def _rate(text: str) -> _Rate:
-    """A rate's parameters (its names outside ``amount()``) and its ``amount()`` patterns."""
+    """A rate's parameters (its names outside ``amount()``) and its ``amount()`` patterns. Its
+    ``text`` is the tree checked here, written out: in the agent's spelling a pattern
+    (`amount( sub )`) was not found again, and sympy evaluated it."""
     written = text
     text, agents = _notation_amounts(text)
+    python = text.replace("^", "**")
     try:
-        tree = ast.parse(text, mode="eval").body
+        tree = ast.parse(python, mode="eval").body
     except SyntaxError:
         raise MechanismError(
             f"rate {written!r} does not read: an expression over the rate's parameters, `time`, "
@@ -451,7 +466,8 @@ def _rate(text: str) -> _Rate:
             raise MechanismError(f"rate {text!r}: {ast.unparse(node)!r} is not allowed")
 
     visit(tree)
-    return _Rate(tuple(sorted(set(names))), tuple(amounts), text, agents, tuple(regulators))
+    checked = ast.unparse(_SpeltFloats(python).visit(tree))
+    return _Rate(tuple(sorted(set(names))), tuple(amounts), checked, agents, tuple(regulators))
 
 
 def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
@@ -735,8 +751,7 @@ def _rate_value(stmt, model, rate: _Rate, params, agents, name, regulators, amou
 
     from .mechanisms import _add
 
-    if (not rate.amounts and not rate.agents and not rate.regulators
-            and re.fullmatch(r"[A-Za-z_]\w*", rate.text)):
+    if rate.text in params:
         return params[rate.text]
     observables = {}
     text = _REGULATOR_AMOUNT.sub(r"\1", rate.text)

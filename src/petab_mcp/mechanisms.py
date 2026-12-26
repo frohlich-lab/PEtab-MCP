@@ -471,7 +471,8 @@ def bind(
     return replace(emission, parameters=tuple(parameters), bound=dict(binding))
 
 
-_IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
+#: A name a rate or a binding reads, or a mechanism declares: ASCII, as SBML ids are.
+_IDENTIFIER = re.compile(r"[A-Za-z_]\w*", re.ASCII)
 
 
 def _not_a_parameter(
@@ -568,24 +569,17 @@ def _bound_expression(
     species=frozenset(),
     inputs=frozenset(),
 ):
-    """``text`` as an Expression over shared ids, named after the parameter it replaces. Read
-    over placeholder symbols first: sympy raised on `kcat Km` and `2kcat`, and PySB on `kcat,Km`
-    (a tuple), out of make_changes unexplained."""
-    tokens = _RATE_TOKENS.findall(text)
-    names = sorted({t for t in tokens if _IDENTIFIER.fullmatch(t)} - set(_RATE_FUNCTIONS))
+    """``text`` as an Expression over shared ids, named after the parameter it replaces."""
     try:
-        trial = sympy.sympify(
-            text.replace("^", "**"),
-            locals={**{n: sympy.Symbol(n) for n in names}, **_RATE_FUNCTIONS},
-        )
-    except (sympy.SympifyError, SyntaxError, TypeError, ValueError):
-        trial = None
-    if "".join(tokens) != text or not isinstance(trial, sympy.Expr):
+        trial = parse_rate(text)
+    except MechanismError:
         raise MechanismError(
             f"row {prefix!r} binds {name!r} to {text!r}, which is no expression: a binding is a "
             "shared id (`k_on`), a number, or arithmetic over ids and numbers with "
             "exp/log/sqrt/piecewise (`KD*kf_on`)"
-        )
+        ) from None
+    tokens = _RATE_TOKENS.findall(text)
+    names = sorted({t for t in tokens if _IDENTIFIER.fullmatch(t)} - set(_RATE_FUNCTIONS))
     for n in names:
         _not_a_parameter(model, n, prefix, name, species, inputs)
     value = over(trial, {n: _shared(model, n, merged) for n in names})
@@ -612,9 +606,10 @@ def _redirect(model: pysb.Model, old, new) -> None:
 #: What a written rate may contain besides names: numbers, arithmetic, parentheses, commas, and
 #: the comparisons a ``piecewise`` condition makes. A rate is parsed by sympy, which evaluates
 #: text, so it is checked against this first and every name in it against the ones the mechanism
-#: allows.
+#: allows. ASCII only: Python reads a name by its NFKC form, so `chr` with a full-width letter
+#: passed as a name of its own and called the builtin.
 _RATE_TOKENS = re.compile(
-    r"\s+|(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|[A-Za-z_]\w*|[<>]=?|[-+*/^(),]"
+    r"\s+|(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|[A-Za-z_]\w*|[<>]=?|[-+*/^(),]", re.ASCII
 )
 
 
@@ -732,8 +727,6 @@ def refuse_rate_names(
     raise MechanismError(" ".join(s for s in sentences if s))
 
 
-#: A name a written mechanism's own parameter may take: ASCII, as SBML ids are.
-_PARAMETER_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 #: Names a written mechanism's parameter may not take: what a rate reads otherwise, and the
 #: components the mechanism builds beside its parameters (``<prefix>_rate``, the base entry's
 #: ``<prefix>_base_<kind>``; a scheme's rules ``<prefix>_r<i>`` and rates ``<prefix>_rate<i>_<j>``).
@@ -746,7 +739,7 @@ def refuse_declared(policy: str, declared, roles) -> None:
     """Refuse ``declared`` parameters that cannot be new constants: a name no SBML id takes, or
     one the rate reads otherwise (a role, a list role by position) or a component the mechanism
     builds takes."""
-    bad = sorted(n for n in declared if not _PARAMETER_NAME.fullmatch(n) or keyword.iskeyword(n))
+    bad = sorted(n for n in declared if not _IDENTIFIER.fullmatch(n) or keyword.iskeyword(n))
     if bad:
         raise MechanismError(
             f"{policy!r} declares {bad} in `parameters`: a parameter is named by ASCII letters, "

@@ -634,6 +634,20 @@ def test_a_binding_reads_as_an_expression_over_parameters_or_is_refused():
             M.assemble([(_TRANSITION, "mass_action", "r1", {"k": text})])
 
 
+@pytest.mark.parametrize("text", [
+    "().__class__.__base__.__subclasses__().__len__()",
+    "c\uff48r(95) + c\uff48r(96)",  # a full-width h: Python reads the name as `chr`
+])
+def test_text_that_is_no_rate_is_never_evaluated(monkeypatch, text):
+    """sympy evaluates what it reads, and the text is an agent's: a binding was checked only after
+    that, and a name's non-ASCII letters passed the check a rate gets first."""
+    monkeypatch.setattr(M.sympy, "sympify", lambda *_, **__: pytest.fail("evaluated"))
+    with pytest.raises(MechanismError, match="which is no expression"):
+        M.assemble([(_PHOSPHO, "indra_default", "p", {"kf": text})])
+    with pytest.raises(MechanismError, match="holds characters no rate takes"):
+        M.parse_rate(text)
+
+
 def test_a_written_mechanism_binds_like_any_entry():
     """A written rate over a constant the reference shares binds like any entry's."""
     library = dict(M.REGISTRY)

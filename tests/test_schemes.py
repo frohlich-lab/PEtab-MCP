@@ -377,6 +377,33 @@ def _assemble_written(scheme, entities=None):
     return M.assemble([(_PHOSPHO(), "w", "r1")], entities or {}, library)
 
 
+@pytest.mark.parametrize(
+    ("rate", "read"),
+    [
+        # in any spelling but `ast.unparse`'s an amount was not found again, and raised TypeError
+        ("kf^(2*amount( sub ))", "r1_kf**(2*r1_rate0_0_amount0)"),
+        ('kf^(2*amount(sub(mod = "off")))', "r1_kf**(2*r1_rate0_0_amount0)"),
+        ("(time)", "time"),  # raised KeyError, as a parameter's bare name
+        ("kf*sqrt(1e-400)", "1.0e-200*r1_kf"),  # 0 as a Python float
+    ],
+)
+def test_a_rate_reads_as_written_however_it_is_spelt(rate, read):
+    model, _ = _assemble_written(
+        f"sub(mod='off') >> sub(mod='on') @ {rate}\nsub(mod='on') >> sub(mod='off') @ kf"
+    )
+    (expression,) = model.expressions
+    assert str(expression.expr) == read
+
+
+def test_a_scheme_rate_calls_no_builtin(tmp_path):
+    """Python reads a name by its NFKC form, so a full-width `p` called `open`."""
+    made = tmp_path / "made"
+    with pytest.raises(MechanismError):
+        _assemble_written("enz() + sub(mod='off') >> enz() + sub(mod='on') "
+                          f"@ kf*amount( o\uff50en(file='{made}', mode='w') )")
+    assert not made.exists()
+
+
 def test_numbered_sites_a_scheme_adds_are_not_slips_of_each_other():
     """`dom1` and `dom2` differ by one character but are two sites, not a slip of one name."""
     model, _ = _assemble_written(

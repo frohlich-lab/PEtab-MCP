@@ -67,6 +67,7 @@ def test_an_input_names_only_condition_targets_and_time(tmp_path):
     [
         (f"EGF\t{_RAMP}\tEGF_0;EGF_rate", "but the formula reads EGF_0;EGF_end;EGF_rate"),
         ("EGF\tpiecewise(EGF_0, time <\tEGF_0", "is no PEtab math"),
+        ("EGF\tlog(time, EGF_0)\tEGF_0", "write the log of x to base b as `log(x)/log(b)`"),
         ("INS\tEGF_0\tEGF_0", "does not change within a period; set it in the condition table"),
         (f"EGF\t{_RAMP}\tEGF_0;EGF_rate;EGF_end\nEGF\t{_RAMP}\tEGF_0;EGF_rate;EGF_end", "twice"),
     ],
@@ -90,10 +91,12 @@ def _held(item: Pr.Input) -> libsbml.SBMLDocument:
 
 
 def test_a_held_input_follows_its_rule_in_petab_math():
-    """libSBML's default parser reads `log` as log10, where PEtab's `log` is the natural log."""
-    document = _held(Pr.Input("S", "log(dose)*time", ("dose",)))
+    """libSBML's default parser reads `log` as log10, where PEtab's `log` is the natural log, and
+    a target `Pi` as the constant."""
+    document = _held(Pr.Input("S", "log(dose)*time*Pi", ("dose", "Pi")))
     model = document.getModel()
     rule = model.getAssignmentRuleByVariable("S")
-    assert libsbml.formulaToL3String(rule.getMath()) == "ln(dose) * time"
+    assert libsbml.formulaToL3String(rule.getMath()) == "ln(dose) * time * Pi"
+    assert "<pi/>" not in libsbml.writeMathMLToString(rule.getMath())
     assert model.getParameter("dose") is not None
     assert model.getSpecies("S").getBoundaryCondition()

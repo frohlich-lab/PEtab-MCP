@@ -210,20 +210,22 @@ def test_the_seed_survives_a_parameters_only_edit(tmp_path, add_condition):
 # -- which ids can actually be declared ---------------------------------------
 
 
-def test_a_legal_id_python_reserves_is_still_seeded(tmp_path):
+@pytest.mark.parametrize("sid", ["lambda", "Pi", "Time"])
+def test_a_legal_id_another_language_reserves_is_still_seeded(tmp_path, sid):
     """`lambda` is a perfectly good SBML/Antimony id. The filter used to be
     `keyword.iskeyword` — the wrong language's reserved list — so an observable naming it made
-    the seed omit the species, fail to lint, and silently fall back to the broken skeleton."""
+    the seed omit the species, fail to lint, and silently fall back to the broken skeleton.
+    `Pi` and `Time` libSBML reads as its constants unless told: the problem did not open."""
     yaml_path = _model_less_problem(tmp_path)
     obs = yaml_path.parent / "observables.tsv"
-    obs.write_text(obs.read_text().replace("\tB\t", "\tlambda\t"), encoding="utf-8")
+    obs.write_text(obs.read_text().replace("\tB\t", f"\t{sid}\t"), encoding="utf-8")
     params = yaml_path.parent / "parameters.tsv"
-    params.write_text(params.read_text().replace("\nB_init\t", "\nlambda_init\t"), encoding="utf-8")
+    params.write_text(params.read_text().replace("\nB_init\t", f"\n{sid}_init\t"), encoding="utf-8")
 
     session = PetabSession(
         str(yaml_path), provenance_dir=str(tmp_path / "prov"), resolver=StubReferenceResolver()
     )
-    assert "lambda" in R.species_ids(session.model.sbml_model)
+    assert R.species_ids(session.model.sbml_model) == {sid}
     assert validate_problem(session.problem)["valid"]
 
 
@@ -249,8 +251,10 @@ def test_the_reserved_word_list_matches_libantimony():
         R._ANTIMONY_RESERVED
         # MathML reserved constants: libSBML's job, not the list's.
         | {"time", "pi", "avogadro", "exponentiale", "true", "false", "inf", "nan"}
+        | {"TRUE", "True", "FALSE", "False", "INF", "NAN", "NaN"}
         # ...and ids that must stay usable, including the one the old filter wrongly rejected.
         | {"B", "S_dose", "lambda", "encodes", "identity", "part", "default", "x2"}
+        | {"Pi", "Time", "Avogadro", "Inf"}
     )
     disagree = [sid for sid in probes if R._declarable_id(sid) != _antimony_accepts(sid)]
     assert not disagree, f"filter disagrees with libantimony on: {disagree}"
