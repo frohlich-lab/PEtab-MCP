@@ -367,6 +367,38 @@ def test_a_conversion_to_nothing_under_indra_default_is_refused_not_crashed():
         M.assemble([(Conversion(None, [Agent("A")], []), M.INDRA_DEFAULT, "r1")])
 
 
+@pytest.mark.parametrize("written, made", [
+    pytest.param({"mods": [ModCondition("phosphorylation", "S", "1")]},
+                 "RAC1(S1='p', S2='u', gtpbound='inactive')", id="modified"),
+    pytest.param({"activity": ActivityCondition("gtpbound", True)},
+                 "RAC1(gtpbound='active', S2='u')", id="active"),
+    pytest.param(
+        {"bound_conditions": [
+            BoundCondition(Agent("GDI", mods=[ModCondition("phosphorylation", "S", "9")]))
+        ]},
+        "RAC1(gdi=1, S2='u', gtpbound='inactive') % GDI(S9='p', rac1=1)", id="bound",
+    ),
+])
+@pytest.mark.parametrize("policy, statement", [
+    (M.INDRA_DEFAULT, lambda made: Conversion(None, [Agent("X")], [made])),
+    (M.INDRA_DEFAULT, lambda made: Conversion(Agent("E"), [Agent("X")], [Agent("Y"), made])),
+    (M.INDRA_DEFAULT, lambda made: IncreaseAmount(None, made)),
+    (M.INDRA_DEFAULT, lambda made: IncreaseAmount(Agent("E"), made)),
+    ("indra_hill", lambda made: IncreaseAmount(Agent("E"), made)),
+])
+def test_indra_makes_a_product_in_the_state_its_row_writes(policy, statement, written, made):
+    """INDRA makes what a Conversion or an IncreaseAmount produces in its base state: under
+    `indra_default`, `X -> RAC1{pS1}` made unphosphorylated RAC1 without a word, and a row that
+    read `RAC1{pS1}` was refused as one nothing forms."""
+    model, (emission, *_) = M.assemble([
+        (statement(Agent("RAC1", **written)), policy, "v"),
+        (Phosphorylation(Agent("K"), Agent("RAC1"), "S", "2"), M.INDRA_DEFAULT, "p"),
+        (Gef(Agent("SOS1"), Agent("RAC1")), M.INDRA_DEFAULT, "g"),
+    ])
+    (rule,) = emission.rules
+    assert str(model.rules[rule].product_pattern.complex_patterns[-1]) == made
+
+
 def test_reregistering_an_entry_raises():
     """A silent override builds whichever policy imported last. A programming error, not a
     refusal: no agent call reaches it."""
