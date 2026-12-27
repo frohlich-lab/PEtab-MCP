@@ -215,8 +215,12 @@ def to_antimony(
         _n(a.name) for (stmt, _, prefix, *_), e in zip(rows, emissions)
         if e.joint for a in M.named_agents(stmt)
     } - ruled - {_n(a.name) for a in entities.values()} - set(declared) - set(held)
-    # Nor is what only folded rows make (B of A -> B -> C, ES of E + S -> ES -> E + P).
-    folded_only |= {name for e in emissions for name in e.folded} - set(held)
+    # Nor is what only folded rows make (B of A -> B -> C, ES of E + S -> ES -> E + P), but where
+    # a joint rate reads it: it starts as any molecule no rule makes does.
+    folded_only |= {name for e in emissions for name in e.folded} - set(held) - {
+        mp.monomer.name for e in emissions if e.joint for r in e.rules
+        for o in regulation._observables(model.rules[r].rate_forward)
+        for cp in o.reaction_pattern.complex_patterns for mp in cp.monomer_patterns}
     _seed(
         model,
         [m for m in model.monomers if (m.name not in made or m.name in held)
@@ -374,8 +378,7 @@ def to_antimony(
             )
         )
     # An amount a rate reads that nothing forms is 0 throughout: a scheme's `amount(...)`, a role a
-    # written rate reads, or an input a chain implies, whether or not its net rate can be read. What
-    # a joint binding's rows make is folded away: its own rule forms only what its reaction makes.
+    # written rate reads, or an input a chain implies, whether or not its net rate can be read.
     whole_of = {part: amount for amount, of in reduced.amounts.items()  # of a molecule split by
                 for part in {*of.factors.values()} - {*of.split.totals}}  # its sites
     for e in emissions:
@@ -387,21 +390,10 @@ def to_antimony(
                                      key=lambda o: o.name):
                 amount = whole_of.get(observable, observable)
                 form = reduced.amounts.get(amount, amount)
-                if reduction.reads(form, present) and (
-                        not e.joint or amount.name in e.feedback
-                        or reduction.formed_beside(model, reduced, form, present, e.rules)):
+                if reduction.reads(form, present):
                     continue
-                if not e.joint:
-                    raise MechanismError(_unformed(e, observable, e.amounts.get(
-                        observable.name, str(observable.reaction_pattern))))
-                read = " and ".join(map(M._agent_said, M._as_agents(
-                    tuple(claims[p] for p in e.joint),
-                    amount.reaction_pattern.complex_patterns)))
-                raise MechanismError(
-                    f"binding {JOIN.join(e.joint)!r}: its rate reads `{read}`, which nothing "
-                    "outside the binding forms: read what the reaction takes, by the role of the "
-                    "row taking it, bind a row that forms it apart, or declare it present in "
-                    "`seeds`")
+                raise MechanismError(_unformed(e, observable, e.amounts.get(
+                    observable.name, str(observable.reaction_pattern))))
     if notes is not None:
         # On the reduced rules' expansion, where a catalyst is its amount (:mod:`reduction`).
         constant = {
@@ -956,8 +948,11 @@ def _unformed(emission: M.Emission, observable: pysb.Observable, written: str) -
         sites = [s for s in mp.monomer.sites if s not in added]
         held.append(_sites_text(mp.monomer.name, sites, mp.monomer.site_states))
     return (
-        f"row {emission.prefix!r}: its rate reads `amount({written})`, but nothing in the model "
-        "forms it, so that amount is 0 throughout"
+        ("binding" if emission.joint else "row")
+        + f" {M.JOIN.join(emission.joint or [emission.prefix])!r}: its rate reads "
+        f"`amount({written})`, but nothing in the model forms it"
+        + (", its own rows folded into its rate" if emission.joint else "")
+        + ", so that amount is 0 throughout"
         + (f": no row but this one gives {', '.join(alone)}" if alone else "")
         + f". Read a form the rows make, on the sites they give ({'; '.join(dict.fromkeys(held))}), "
         "add the statement that forms this one, or declare it present in `seeds`."

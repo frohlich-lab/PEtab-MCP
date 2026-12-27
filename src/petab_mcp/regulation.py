@@ -103,9 +103,9 @@ def net_rate(model: pysb.Model, rules, stmt,
     used = {i for rx in reactions for i in rx["reactants"]}
     observed = {i for rate in _all_observables(model, rules) for i in rate.species}
     agents = {_n(agent.name) for agent in stmt.real_agent_list()}
-    products = _containing(model, [a for a, e in _products(stmt) if e > 0], alone=True) | {
-        i for i in made - used
-        if {mp.monomer.name for mp in model.species[i].monomer_patterns} & agents}
+    products = (_containing(model, [a for a, e in _products(stmt) if e > 0], alone=True) | {
+        i for i in made
+        if {mp.monomer.name for mp in model.species[i].monomer_patterns} & agents}) - used
     regulators = {i for observables in read.values() for o in observables for i in o.species}
 
     def held(i: int) -> sympy.Symbol:

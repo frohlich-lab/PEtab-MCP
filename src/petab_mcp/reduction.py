@@ -435,20 +435,6 @@ def reached(model: pysb.Model, reduction: Reduction) -> set[int]:
         waiting -= fire
 
 
-def formed_beside(model: pysb.Model, reduction: Reduction, amount, present: set[int],
-                  rules: Iterable[str]) -> bool:
-    """Whether ``amount`` (:func:`reads`) is there at the start, or another rule than ``rules``
-    makes it of the ``present`` species, more of it than it takes: of a molecule split by its
-    sites, any one block, the rule turning it on what is there of the others."""
-    start = present & {model.get_species_index(initial.pattern) for initial in model.initials}
-    beside = [rx for rx in model.reactions
-              if not {*rx["rule"]} <= {*rules} and _enabled(rx, reduction, present)]
-    of = [*_multiplied(amount)]
-    return all(not start.isdisjoint(o.species) for o in of) or any(
-        sum(i in o.species for i in rx["products"]) > sum(i in o.species for i in rx["reactants"])
-        for rx in beside for o in of)
-
-
 def fired(model: pysb.Model, reduction: Reduction, present: set[int]) -> set[str]:
     """The rules with a reaction among the ``present`` species (:func:`reached`)."""
     return {

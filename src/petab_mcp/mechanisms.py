@@ -159,8 +159,6 @@ class Emission:
     reaction: dict = field(default_factory=dict)
     #: For that row, the molecules only its binding's rows make, by name (:func:`_folded`).
     folded: tuple[str, ...] = ()
-    #: For that row, the amounts its rate reads only what its reaction makes in, by observable.
-    feedback: tuple[str, ...] = ()
 
 
 Policy = Callable[[Statement, pysb.Model, str], Emission]
@@ -918,13 +916,14 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
         stated: dict[str, list[Agent]] = {}
         taken, formed = ({i for x in xs for i in net.forms(x)} for xs in (
             takes, [m for m, e in composed.makes if e > 0]))
+
         for agent, _, sign in drivers:
             if not taken & net.forms(agent) and name_key(agent) in read_by:
                 stated.setdefault(RECORDED[sign], []).append(agent)
         # A row beside the steps lies on a path to the reaction from what acts, read in the rate,
         # but, that not used up, by none making it as it acts; one giving back what goes round,
         # beside one taking it; one acting by nothing, beside one making what it takes, or, only
-        # turned back or another way through, for the constant.
+        # turned back or another way through, for the constant, or beside a read of what it takes.
         def passes(x: Agent) -> set[int]:
             """The rows ``x`` acts in, or, of one in none and not in the reaction, what it becomes,
             and those on the paths from them."""
@@ -937,9 +936,10 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
 
         def shown(xs: Iterable[Agent]) -> set[int]:
             led = set().union(*map(passes, xs))
-            while grew := {k for k, of in enumerate(acts) if net.gives(k, led) and not _subjects(
-                    chain[k]) or not of and any(
-                    net.fed(x, k) & led for x in taken_and_made(chain[k])[0])} - led:
+            while grew := {k for k, of in enumerate(acts) if not _subjects(chain[k]) and net.gives(
+                    k, led, xs) or not of and any(net.fed(t, k) & led or any(
+                        net.forms(x) & net.forms(t) for x in xs)
+                    for t in taken_and_made(chain[k])[0])} - led:
                 led |= grew
             return led
 
@@ -950,21 +950,14 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
         led = shown(read := [agents[s.name] for s in value.free_symbols if s.name in agents])
         if apart := [k for k, of in enumerate(acts) if k not in steps | led and (
                 of or k not in constant)]:
-            def showing(k: int) -> list[Agent]:
-                """What would show row ``k``, there without the rows that make it."""
-                return [x for x, j in {name_key(x): (x, j) for x, j in [
-                    *((x, k) for x in acts[k]), *((x, None) for x in agents.values() if all(
-                        name_key(x) != name_key(y) for y in acts[k]))]}.values() if (
-                    net.forms(x) & formed or _n(x.name) not in folded
-                    and not net.fed(x, j, undone)) and k in shown([*read, x])]
-
-            k, of = next(((k, of) for k in apart if (of := showing(k))), (apart[0], []))
+            k, of = next(((k, of) for k in apart if (of := [
+                x for x in {name_key(x): x for x in [*acts[k], *agents.values()]}.values()
+                if k in shown([*read, x])])), (apart[0], []))
             raise MechanismError(
                 f"binding {prefix!r}: row {rows[k]!r} folds into its rate with nothing carrying "
                 "its effect: "
                 + (f"{_agent_said(of[0])}, an input of it, is read nowhere: " + by_role(of[0], of)
-                   if of else "it acts by nothing there from outside: read what it acts by, "
-                   "declared present in `seeds`, or bind it "
+                   if of else "it acts by nothing a rate reads: bind it "
                    + "".join(f"and the rows making or taking {x.name} " for x in acts[k][:1])
                    + "apart"))
         if idle := next((x for s in value.free_symbols if (x := agents.get(s.name)) and not (
@@ -1012,8 +1005,6 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
             steps=tuple(rows[i] for i in sorted(steps)),
             reaction=composed.to_json(),
             folded=tuple(sorted(folded)),
-            feedback=tuple(o.name for name, o in (*amounts.items(), *zip(joint.given, turned)) if (
-                net.forms(agents[name]) & net.there <= formed)),
         )
 
     policy_fn.indra_policy = "default"
@@ -1200,7 +1191,7 @@ def _emit(
                 emission, prefix=rows[i][2], roles=emitted_roles(rows[i][0]),
                 joint=tuple(prefix.split(JOIN)),
                 **({} if i == at[-1] else {"implied": {}, "steps": (), "reaction": {},
-                                           "folded": (), "feedback": ()}),
+                                           "folded": ()}),
             )
     return model, _with_copies(model, emissions), agents, added
 
@@ -1362,6 +1353,21 @@ def _coarse_grained(
     def scheme(m: pysb.Model) -> str:
         """Add the scheme's rule to ``m``, its rows' own network."""
         left, right = joint_sides(over, m, joint)
+        # A molecule it makes new, its activity unwritten, is as the rows make it.
+        def more(r: pysb.Rule, name: str, **written) -> bool:
+            """Whether ``r`` makes more of ``name``, so ``written``, than it takes."""
+            took, made = (
+                sum(x.monomer.name == name and written.items() <= x.site_conditions.items()
+                    for cp in side.complex_patterns if cp is not None for x in cp.monomer_patterns)
+                for side in (r.reactant_pattern, r.product_pattern))
+            return made > took
+
+        for mp, said in ((x, y) for cp, of in zip(right, joint_sides(over, m, joint, full=False)[1])
+                         for x, y in zip(cp.monomer_patterns, of.monomer_patterns)):
+            mp.site_conditions |= {
+                site: "active" for site in mp.site_conditions.keys() - said.site_conditions.keys()
+                if any(more(r, mp.monomer.name) and more(r, mp.monomer.name, **{site: "active"})
+                       for r in m.rules)}
         k = pysb.Parameter("scheme__k", 1.0, _export=False)
         rule = pysb.Rule("scheme__", RuleExpression(
             ReactionPattern(left), ReactionPattern(right), False), k,
