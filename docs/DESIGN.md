@@ -95,7 +95,9 @@ Principles to hold onto when extending this package.
   activity (an activation, an inhibition, a GEF, a GAP), its state left off, of the reaction's
   enzyme, or of what the reaction takes where its row writes it (`C{activity:on} -> B`; `F inhibits
   C` changes nothing for `C -> B`), activated as its activators write it: `X activates K{pS5}`
-  leaves `K{pS5}`; a way back, a row the reaction turns without, of a loop: the least rows whose
+  leaves `K{pS5}`, and else as its conversion would (`X activates A` beside `A{activity:off} + ATP
+  -> A{activity:on} + ADP by K` is another way through it);
+  a way back, a row the reaction turns without, of a loop: the least rows whose
   reactions, all they hand each other balanced, each lead on round it, whatever else they spend that
   no other row makes, or give off that none takes (a phosphatase beside its kinase, in one row or
   two, in states or in names; `C -> A` beside `A -> B`, `B -> C` before `C -> P`; PTEN beside PI3K,
@@ -118,12 +120,17 @@ Principles to hold onto when extending this package.
   + ATP -> G6P + ADP` beside `G6P -> GLC by G6PC` spends ATP, which no rate of `G6P -> GLC` shows;
   so are PTEN's `PIP3 + H2O -> PIP2 + PI` and PKM's `PEP + ADP -> PYR + ATP` beside a kinase whose
   reaction spends ATP, and ADAM17's `EGFR -> ICD`, which frees GRB2, beside `GRB2 binds EGFR`; and
-  rows making what it takes out of nothing they do not hand back, in one row or two (`P -> P + S`,
-  or `F + P -> FP`, `FP -> F + P + S`, beside `S -> P`). What
+  rows making what it takes out of nothing, or another molecule, and handing back what of the
+  product they use, in one row or two (`P -> P + S`, `P + X -> S + P`, or `F + P -> FP`, `FP -> F +
+  P + S`, or `J increases P` with `P -> S`, beside `S -> P`). What
   the rows of the binding turn off, none turning it on nor a step making it off, starts on (C of `F
   inhibits C` before `C{activity:on} -> B`). A form a chain folds away, or only a way back of it
-  makes, its rate may read or not (VAMP2 of `VAMP2 + STX1A + VES -> CIS + FUSED`, `CIS + ATP ->
-  VAMP2 + STX1A + ADP by NSF`, and CIS): what the model holds of it, as what else makes, takes or
+  makes, its rate may read or not, signed as any input (VAMP2 of
+  `VAMP2 + STX1A + VES -> CIS + FUSED`, `CIS + ATP ->
+  VAMP2 + STX1A + ADP by NSF`, and CIS), but not one its steps make of nothing, to which they then
+  add nothing (CKS1 of `SKP2 + CKS1 -> SC` beside `E2F1 increases CKS1`: a rate of `SKP2 -> SC`
+  reads E2F1, or `SKP2 + CKS1 -> SC` takes it, E2F1's row bound apart): what the model holds of
+  it, as what else makes, takes or
   reads one, or does with an enzyme the rate leaves out, is no claim of the binding's, which answers
   alike whatever stands beside it. Only a state nothing in the model forms is refused, as one row's
   rate reading it is (SPRY{pY55}, no row marking SPRY). A scheme writes each state its rows take
@@ -134,7 +141,8 @@ Principles to hold onto when extending this package.
   ERK reads RAF, a way back is read beside whichever step is (G6PC of `G6P -> GLC by G6PC` beside
   HK1 or GPI), `X activates E` and `X increases K` read X. One that uses up or makes what the
   reaction is made through is read itself, no other doing the same standing for it (each of two
-  drains of the product; a phosphatase of an intermediate and a drain of it). One input a row needs,
+  drains of the product, or a drain and a copy of it, `P -> P + P by G`; a phosphatase of an
+  intermediate and a drain of it). One input a row needs,
   however many it has, that a path leads on from (HK or ATP of `HK{-pH1} + ATP -> HK{pH1} + ADP`,
   and then the `HK{pH1} + RR{-pD1} -> HK{-pH1} + RR{pD1}` it leads into; K, not C, of `K
   dephosphorylates C at S1` beside `C{-pS1} -> A`); a step needs none, being no influence on the
@@ -179,9 +187,13 @@ Principles to hold onto when extending this package.
   (LPIN1 of `PA -> DAG by LPIN1` beside `PA activates PLCG1`, `PC -> DAG by PLCG1`; CS of `2 ACCOA
   -> OAA`, which runs through `OAA + ACCOA -> CIT by CS`). A row beside using up what the reaction
   makes works against it (PP2A, and FBXW7 of `FBXW7 decreases CCNE1{pT380}`, beside `CDK2
-  phosphorylates CCNE1 at T380`; G of `P + G -> PG` beside `S -> P by E`), one making it for it; an
+  phosphorylates CCNE1 at T380`; G of `P + G -> PG` beside `S -> P by E`), one making it, all it
+  makes but by-products, for it (J of `J increases P` beside `S -> P by E`, not `S -> P + Q by
+  E`, which a drain of
+  P alone still works against: more of one product is no more of the reaction); an
   enzyme that rows beside alone hold and give back is told by all its round does (NS5B of `NS5B +
-  RNA -> RC`, `RC -> NS5B + RNA + RNA` beside `DNA -> RNA by POLR2A`, an activator); of
+  RNA -> RC`, `RC -> NS5B + RNA + RNA` beside `DNA -> RNA by POLR2A`, an activator, whether RC may
+  also come apart or not); of
   those doing neither, one that, of what the product is made of on the way, runs steps back and uses
   things up works against it (LDH, the NADH of GAPDH and MDH1; PPP2CA, one mark of a FOXO3 three
   kinases mark), one that runs steps on and makes things for it (XFP of `X5P -> G3P + ACP by XFP`
@@ -193,7 +205,9 @@ Principles to hold onto when extending this package.
   takes, but where the rest is both. An input acting by no such row is signed, along each path its
   changes take, by what the rows on it, turned faster or slower, change between them of what the
   reaction makes (SOCS3, slowing the JAK2 that marks the STAT3 a move takes, whatever the move then
-  makes less of); one the reaction holds, by the rows it acts in; one working both ways is unsigned
+  makes less of); one the reaction holds, in whatever complex (STAT3{!RAF1} of `STAT3{!RAF1}
+  inhibits AKT1` beside `STAT3 -> SY by AKT1`), by the rows it acts in; one working both ways is
+  unsigned
   (K of `K phosphorylates S at S1` beside `K{-pT5} dephosphorylates S at S1`; AKT of `AKT
   phosphorylates GSK3B at S9`, `GSK3B{pS9} activates GSK3B` before `GSK3B{-pS9} phosphorylates GYS1
   at S641`; RHOA of `RHOA activates DGKA`, `PA inhibits ITPKA` for `PIP2 -> PA + IP4`, though DGKA,
@@ -201,11 +215,15 @@ Principles to hold onto when extending this package.
   Beside something else, what it takes and leaves inactive (K of `K{activity:on} +
   C{activity:off} -> K{activity:off} + C{activity:on}`) is not what the reaction makes, nor what
   some of the rows make without another of these, and not that without it, leaving all its steps and
-  their ways back hand each other as it was (the ADP of two kinases, which compete for ATP, or of
+  their ways back hand each other as it was, by no source of it nor drain of that one (not the GOLP
+  of `FBP -> DHAP + G3P`, `DHAP -> GOLP`, for all that GAPDH uses up the G3P)
+  (the ADP of two kinases, which compete for ATP, or of
   PFKL's `F6P + ATP -> FBP + ADP`: ALDOA's `FBP -> DHAP + G3P`, a step on every way through, is an
   activator, FBP1's way back `FBP -> F6P + PI` an inhibitor; the BPG GAPDH makes with LDH, and no
   MAL), but for the rows that lead to nothing else (BTRC, using up the IKBAP of `NI -> NFKB + IKBAP
-  by IKBKB`, an inhibitor); a reaction making nothing is asked for its last steps, those leading on
+  by IKBKB`, an inhibitor), and the inputs of these rows alone (not X of `X inhibits IKBKB` and
+  `IKBUB -> IKBAP by X`, an inhibitor); a reaction making nothing is asked
+  for its last steps, those leading on
   to no other (`CS ->
   SKP2` after `CDKN1B + SKP2 -> CS`; `K decreases A{pS1}` drives no loss of A{-pS1}). A change
   coming back round a loop to itself tells nothing more (M of `K phosphorylates M at S1`, `M{pS1}
@@ -239,9 +257,8 @@ Principles to hold onto when extending this package.
   phosphorylates S`, read in any step as an amount apart from the S taken; an input of several rows
   by the signs of all; what only steps feed, S of `S -> I by E`, `I -> B by K`, claims none); a row
   putting back what another makes (a phosphatase beside its kinase, an inhibitor beside an
-  activator) acts on the substrate, and only the states it does not put back count. An intermediate
-  need not be read, but is signed as an input is where the rate reads it (MEK, the A of `A -> B by
-  U`, the RAF a drug binds). Where that rate cannot be read, nothing is claimed: each input is
+  activator) acts on the substrate, and only the states it does not put back count. Where that
+  rate cannot be read, nothing is claimed: each input is
   unsigned, and the warning says why. Every sign is read on the expanded reactions, mass action
   BioNetGen's; each such reading is kept and signed again on every version's bounds, a reversal
   refused and a sign that cannot be shown said. Each input is recorded as the kind the reaction's

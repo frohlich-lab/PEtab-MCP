@@ -954,7 +954,7 @@ def _unformed(emission: M.Emission, observable: pysb.Observable, written: str) -
         + (", its own rows folded into its rate" if emission.joint else "")
         + ", so that amount is 0 throughout"
         + (f": no row but this one gives {', '.join(alone)}" if alone else "")
-        + f". Read a form the rows make, on the sites they give ({'; '.join(dict.fromkeys(held))}), "
+        + f". Read another form, on the sites the rows give ({'; '.join(dict.fromkeys(held))}), "
         "add the statement that forms this one, or declare it present in `seeds`."
     )
 

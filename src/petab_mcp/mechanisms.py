@@ -921,9 +921,9 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
             if not taken & net.forms(agent) and name_key(agent) in read_by:
                 stated.setdefault(RECORDED[sign], []).append(agent)
         # A row beside the steps lies on a path to the reaction from what acts, read in the rate,
-        # but, that not used up, by none making it as it acts; one giving back what goes round,
-        # beside one taking it; one acting by nothing, beside one making what it takes, or, only
-        # turned back or another way through, for the constant, or beside a read of what it takes.
+        # but, that not used up, by none making it as it acts; one acting by nothing, beside one
+        # making what it takes, or, only turned back or another way through, for the constant, or
+        # beside a read of what it takes.
         def passes(x: Agent) -> set[int]:
             """The rows ``x`` acts in, or, of one in none and not in the reaction, what it becomes,
             and those on the paths from them."""
@@ -932,13 +932,12 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                 (k, y) for k, of in enumerate(acts) for y in of if net.forms(y, k) & its])), [])
             return {i for k, y in by for on in [net.stands_for(y).get(k, () if any(
                 k in net.stands_for(z) for z in acts[k]) else {k})] for i in on if i == k or not (
-                _subjects(chain[k]) and i in net.fed(y, k)) and net.carried(i, on, acts[i])}
+                _subjects(chain[k]) and i in net.fed(y, k)) and net.carried(i, k, on, acts[i])}
 
         def shown(xs: Iterable[Agent]) -> set[int]:
             led = set().union(*map(passes, xs))
-            while grew := {k for k, of in enumerate(acts) if not _subjects(chain[k]) and net.gives(
-                    k, led, xs) or not of and any(net.fed(t, k) & led or any(
-                        net.forms(x) & net.forms(t) for x in xs)
+            while grew := {k for k, of in enumerate(acts) if not of and any(
+                    net.fed(t, k) & led or any(net.forms(x) & net.forms(t) for x in xs)
                     for t in taken_and_made(chain[k])[0])} - led:
                 led |= grew
             return led
@@ -948,6 +947,12 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                            for t in [*taken_and_made(row)[0], *_subjects(row)]
                            if not net.fed(t, k)}
         led = shown(read := [agents[s.name] for s in value.free_symbols if s.name in agents])
+        for x, i in ((x, i) for x in read for i in sorted(net.forms(x) - taken - formed)):
+            if made := net.made_of_nothing(i):
+                raise MechanismError(
+                    f"binding {prefix!r}: its rate reads {_agent_said(x)}, which "
+                    f"{sorted(rows[j] for j in made)} make of nothing, so they add nothing to it: "
+                    "write it in the reaction and bind them apart, or read what makes it instead")
         if apart := [k for k, of in enumerate(acts) if k not in steps | led and (
                 of or k not in constant)]:
             k, of = next(((k, of) for k in apart if (of := [
@@ -1271,9 +1276,7 @@ def _units(rows: list[tuple]) -> list[tuple]:
     return units
 
 
-#: The statements a chain reads as control: each changes an activity, which drives the row after it
-#: as an input of that row's rate. Any other statement a chain folds is a conversion, a step of the
-#: reaction it feeds.
+#: The statements that change an activity alone, their object written without it.
 _CONTROL = (RegulateActivity, Gef, Gap)
 
 
@@ -1334,11 +1337,11 @@ def _coarse_grained(
            dict[int, set[int]], tuple[list[list[Agent]], set[int]], Network, tuple[list, list]]:
     """The rows ``over`` of joint binding ``prefix`` under its scheme ``joint``: those whose
     reactions the scheme's adds up its steps (:meth:`influence.Reactions.add_up`), the rest driving
-    it, a control row (:data:`_CONTROL`) by its subject, a row changing a catalyst folded away with
-    it (MEK of RAF -> MEK -> ERK). Returns the drivers, ``(agent, rows, sign)``, each with the rows
-    it drives the reaction by and the sign it does (:meth:`influence.Network.sign`; None where
-    both); the scheme's reaction; the molecules folded away (:func:`_folded`); the steps; the
-    ways back (:meth:`influence.Reactions.ways_back`); what each row acts by (:func:`_acts`); the
+    it, a row changing a catalyst folded away with it (MEK of RAF -> MEK -> ERK). Returns the
+    drivers, ``(agent, rows, sign)``, each with the rows it drives the reaction by and the sign it
+    does (:meth:`influence.Network.sign`; None where both); the scheme's reaction; the
+    molecules folded away (:func:`_folded`); the steps; the ways back
+    (:meth:`influence.Reactions.ways_back`); what each row acts by (:func:`_acts`); the
     rows' network; and the reaction's two sides. Refused: a conversion half written
     (:func:`_refuse_half_written`), a molecule made where the chain does not place it
     (:func:`_refuse_placed_apart`), a site written on one side only (:func:`_refuse_unpaired`), a
@@ -1396,19 +1399,21 @@ def _coarse_grained(
             f"binding {prefix!r}: each of its rows is a step of its scheme's reaction, "
             f"`{joint.line.text}`, or drives it, but no path leads from {loose} to what that "
             "makes: each row built alone, no rule of theirs leaves what a rule on the way to it "
-            "reads, but by undoing it. Write what one row makes and another takes or acts by in "
-            "one form, every state of it (`C{activity:on}`, not `C`), or bind them apart")
+            "reads, but by undoing it or making part of it. Write what one row makes and another "
+            "takes or acts by in one form, every state of it (`C{activity:on}`, not `C`), or bind "
+            "them apart")
     folded = _folded(over, back, composed, kept, net)
 
     # What drives the reaction, each by the rows it acts in as they write it, else under its name,
     # and those beside the steps naming it alike, else by any; what the reaction holds, only by
     # those it acts in.
-    has = {i for x in _molecules([*composed.takes, *(x for x, _ in composed.makes)])
-           for i in net.forms(x)}
+    has, uses = ({(x.name, i) for x in _molecules(xs) for i in net.holds(x) - but} for xs, but in (
+        ([*composed.takes, *(x for x, _ in composed.makes)], set()), (composed.takes, kept)))
     used = {i for x in composed.takes for i in net.forms(x)} - kept
     (acts, constant), drivers = _acts(over, net, back, steps, through, composed.takes), []
     for form, x in {name_key(a): a for s in over for a in named_agents(s)}.items():
-        inside = not has.isdisjoint(of := net.forms(x))
+        of = net.forms(x)
+        inside = not has.isdisjoint(mine := {(x.name, i) for i in of})
         on = {j for j in net.stands_for(x) if j not in steps or of & kept or any(
             c.name == x.name for c in _subjects(over[j])) or not inside}
         its = [(j, y) for j in on for y in acts[j] if y.name == x.name]
@@ -1420,7 +1425,7 @@ def _coarse_grained(
         if ways := by | alike or (set() if inside else on):
             acting = {j for j in ways if any(net.forms(c) & of for c in _subjects(over[j]))}
             drivers.append((x, [rows[j] for j in sorted(ways)], net.sign(
-                x, ways if not used.isdisjoint(of) else inside and acting or None)))
+                x, ways if not uses.isdisjoint(mine) else inside and acting or None)))
     return drivers, composed, folded, steps, back, (acts, constant), net, sides
 
 
@@ -1813,9 +1818,10 @@ def _composed(over: tuple[Statement, ...], left: list, right: list) -> Composed:
     return Composed(takes, [(a, 1) for a in makes] or [(a, -1) for a in takes])
 
 
-def _said_reaction(over: tuple[Statement, ...], taken: list, made: list) -> str:
+def _said_reaction(over: tuple[Statement, ...], taken: list, made: list,
+                   full: bool = False) -> str:
     """A reaction of the rows ``over`` as their notation writes it, ``taken`` and ``made`` each
-    ``(species, how many)``, in the states they are in but their start."""
+    ``(species, how many)``, in the states they are in but, not ``full``, their start."""
     def plainly(a: Agent) -> Agent:
         a.mods = [m for m in a.mods if m.is_modified]
         a.activity = a.activity if a.activity is not None and a.activity.is_active else None
@@ -1825,7 +1831,7 @@ def _said_reaction(over: tuple[Statement, ...], taken: list, made: list) -> str:
         return a
 
     return " -> ".join(" + ".join(
-        (f"{n:.3g} " if abs(n - 1) > 1e-6 else "") + _agent_said(plainly(a))
+        (f"{n:.3g} " if abs(n - 1) > 1e-6 else "") + _agent_said(a if full else plainly(a))
         for (_, n), a in zip(side, _as_agents(over, [x for x, _ in side]))) or "nothing"
         for side in (taken, made))
 

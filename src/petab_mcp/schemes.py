@@ -633,14 +633,14 @@ def joint_scheme(definition: dict, known_roles: list[str],
     (line,), ((rate,),) = lines, rates
 
     def role(mols: tuple[Molecule, ...], said: str) -> str:
-        if len(mols) > 1 or mols[0].sites:
-            raise MechanismError(
-                f"{policy!r}: {said} is read as its row writes it: write the role alone "
-                f"(`{mols[0].name}`), its states and partners in the row")
         if re.sub(r"(_\d+){1,2}$", "", mols[0].name) not in known_roles:
             raise MechanismError(
                 f"{policy!r}: {said} is no role: a scheme over joined rows reads an amount by its "
                 f"role ({', '.join(known_roles)})")
+        if len(mols) > 1 or mols[0].sites:
+            raise MechanismError(
+                f"{policy!r}: {said} is read as its row writes it: write the role alone "
+                f"(`{mols[0].name}`), its states and partners in the row")
         return mols[0].name
 
     if rate.agents:
@@ -948,7 +948,7 @@ def _pattern_side(over, model, side, agents, fresh, whole=False, full=True):
                         if v == list(_ACTIVITY) and x not in given), None)):
                 raise MechanismError(
                     f"`{mol.name}` makes {agent.name} new and leaves out its {site}, which a row "
-                    f"of its binding reads: write `{site}='active'` or `{site}='inactive'` on it")
+                    f"of its binding writes: write `{site}='active'` or `{site}='inactive'` on it")
             if fresh is None and (other := next((site for site, value in given.items()
                                                  if isinstance(value, str) and isinstance(
                                                      stated.get(site), str)
