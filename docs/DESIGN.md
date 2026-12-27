@@ -44,7 +44,10 @@ Principles to hold onto when extending this package.
   `activated_by` or `modulated_by` ("RAF phosphorylates MEK, inhibited by sorafenib"). A scheme
   reads one by its kind, in a rate or as a molecule its rules bind (sorafenib sequestering RAF),
   on sites named after each other, so the complex is the one the partner notation writes
-  (`RAF{!sorafenib}`) and the claim stays on the statement. Each is
+  (`RAF{!sorafenib}`) and the claim stays on the statement. The maths holds every state the
+  statement writes on those agents in turn: a row bound to a mechanism whose rules drop one (INDRA's
+  policies read `RAF{!SRC{pY419}}` as RAF bound to any SRC) is refused, naming the state and the
+  entries that hold it. Each regulator is
   recorded as the kind the reaction's rate shows for every value of its names within their
   bounds: inhibited where it never rises with it, activated where it never falls, modulated where
   neither can be shown. That rate is the row's net rate as the model builds it, read off the

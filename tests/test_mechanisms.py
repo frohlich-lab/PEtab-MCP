@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pysb
 import pytest
@@ -21,17 +22,21 @@ from indra.statements import (
     Inhibition,
     ModCondition,
     Modification,
+    MutCondition,
     Phosphorylation,
     RegulateActivity,
     RemoveModification,
     Translocation,
     Transphosphorylation,
     get_statement_by_name,
+    stmts_from_json,
 )
 
 from petab_mcp import mechanisms as M
+from petab_mcp import notation
 from petab_mcp.errors import MechanismError
-from petab_mcp.statements import PopulationTransition, ungrounded
+from petab_mcp.schemes import placeholder, role_agents
+from petab_mcp.statements import PopulationTransition, ungrounded, with_defaults
 
 _PHOSPHO = Phosphorylation(Agent("MEK", db_refs={"HGNC": "6840"}), Agent("ERK"), "T", "185")
 _TRANSITION = PopulationTransition(Agent("naive"), Agent("effector"))
@@ -94,11 +99,12 @@ def test_a_malformed_request_is_not_a_library_gap():
     assert exc.value.cause == "malformed_mechanism"
 
 
-def test_basal_refuses_a_statement_that_names_an_enzyme():
-    """`PTEN dephosphorylates AKT1` bound to `basal` built a rule without PTEN."""
+@pytest.mark.parametrize("policy", [M.BASAL, M.DISSOCIATIVE])
+def test_an_entry_with_no_enzyme_refuses_a_statement_that_names_one(policy):
+    """`PTEN dephosphorylates AKT1` bound to `basal` or `dissociative` built a rule without PTEN."""
     stmt = Dephosphorylation(Agent("PTEN"), Agent("AKT1"), "S", "473")
-    with pytest.raises(MechanismError, match="names PTEN, which it would leave out") as exc:
-        M.assemble([(stmt, M.BASAL, "r1")])
+    with pytest.raises(MechanismError, match=f"`{policy}` is.* names PTEN, which it would leave") as exc:
+        M.assemble([(stmt, policy, "r1")])
     assert exc.value.cause == "malformed_mechanism"
 
 
@@ -237,7 +243,7 @@ def _written_in(cls: type, policy: str, from_state: bool):
     """A statement of ``cls`` whose agent is written in the state the rule takes it from (or to),
     or None for a type that changes no state of an agent."""
     if issubclass(cls, Modification):
-        enz = None if policy in (M.BASAL, "dissociative") else Agent("E")
+        enz = None if policy in (M.BASAL, M.DISSOCIATIVE) else Agent("E")
         stmt = cls(enz, Agent("S"))
         mc = stmt._get_mod_condition()
         on = issubclass(cls, RemoveModification) == from_state
@@ -284,7 +290,9 @@ def test_no_entry_builds_a_rule_that_changes_nothing(stmt_type, policy, from_sta
     try:
         model, _ = M.assemble([(stmt, policy, "r1")])
     except MechanismError as exc:
-        assert "which changes nothing" in str(exc)
+        # A binding alone reads no state, the written one included.
+        refusal = "no rule that holds" if policy == "indra_interactions_only" else "changes nothing"
+        assert refusal in str(exc)
         return
     assert model.rules
     for rule in model.rules:
@@ -397,6 +405,140 @@ def test_indra_makes_a_product_in_the_state_its_row_writes(policy, statement, wr
     ])
     (rule,) = emission.rules
     assert str(model.rules[rule].product_pattern.complex_patterns[-1]) == made
+
+
+def _said(line: str):
+    """The statement ``line`` writes in the row notation."""
+    return stmts_from_json([with_defaults(notation.parse(f"r: {line}")["statement"])])[0]
+
+
+@pytest.mark.parametrize("line, policy, dropped, instead", [
+    ("E{!Q{pS9}} phosphorylates B at S1", "indra_default", "E{!Q{pS9}}",
+     r"No other library entry .* `E\(q=1\) % Q\(S9='p', e=1\)`"),
+    ("A -> B by E{!Q{pS9}}", "indra_default", "E{!Q{pS9}}", "by `mass_action`: "),
+    # What the row makes holds the partner's state, what it takes did not.
+    ("A{!Q{pS9}} -> A{!Q{pS9}, pS1}", "indra_default", "A{!Q{pS9}}", "by `mass_action`: "),
+    ("A{-pS9} binds B", "indra_multi_way", "A{-pS9}",
+     "by `assembly`, `indra_default`, `nondepleting`, `stated`: "),
+    ("A{!Q} binds B", "assembly", "A{!Q}", "by `indra_default`, `nondepleting`, `stated`: "),
+    ("B{!Q} is dephosphorylated at S1", "dissociative", "B{!Q}", "by `basal`: "),
+    ("E{pS9, @nucleus} phosphorylates B at S1", "indra_interactions_only",
+     "E{pS9}`, `E{@nucleus}", "by `indra_default`, "),
+    ("AKT1{@membrane} moves from cytoplasm to nucleus", "indra_default", "AKT1{@membrane}", "No other"),
+])
+def test_a_state_no_rule_holds_is_refused(line, policy, dropped, instead):
+    """`E{!Q{pS9}} phosphorylates B` built `E(q=ANY) + ...`, so E bound to any Q acted, and said
+    nothing. The refusal names the state and the entries that hold every state of the row."""
+    with pytest.raises(MechanismError) as exc:
+        M.assemble([(_said(line), policy, "r1")])
+    assert "row 'r1': " in str(exc.value) and f"no rule that holds `{dropped}`, " in str(exc.value)
+    assert re.search(instead, str(exc.value))
+
+
+def test_multi_way_refuses_a_member_written_bound():
+    """INDRA's rule for it raised PySB's DanglingBondError out of `assemble`."""
+    with pytest.raises(MechanismError, match="builds no rule.* `indra_default`, `nondepleting`, `stated`"):
+        M.assemble([(_said("A{!Q} binds B"), "indra_multi_way", "r1")])
+
+
+@pytest.mark.parametrize("line, policy", [
+    ("PTEN dephosphorylates AKT1{pS473} at S473", "indra_default"),
+    ("KRAS{activity:on} activates RAF1{activity:on}", "indra_default"),
+    ("AKT1{@nucleus} moves from cytoplasm to nucleus", "indra_default"),
+    ("X -> A{!Q{pS9}}", "indra_default"),
+    ("A{!Q{pS9, !R}} -> B", "mass_action"),
+    ("E{!Q, pS9, mut:V600E} phosphorylates B{~R, @nucleus} at S1", "indra_two_step"),
+])
+def test_a_row_whose_states_its_rules_hold_builds(line, policy):
+    """A state the statement sets is on either side of its rule, one on what it makes in the
+    products."""
+    assert M.assemble([(_said(line), policy, "r1")])[1][0].rules
+
+
+def test_a_transphosphorylated_partner_holds_its_state_beside_the_bond():
+    """INDRA writes the substrate beside the enzyme's open bond (`EGFR(egfr=ANY) % EGFR(Y99='p')`)."""
+    partner = Agent("EGFR", mods=[ModCondition("phosphorylation", "Y", "99")])
+    stmt = Transphosphorylation(Agent("EGFR", bound_conditions=[BoundCondition(partner)]), "Y", "1068")
+    assert M.assemble([(stmt, M.INDRA_DEFAULT, "r1")])[1][0].rules
+
+
+#: One state each, and how a rule writes it.
+_ONE_STATE = {
+    "pS9": ({"mods": [ModCondition("phosphorylation", "S", "9")]}, r"S9=\(?'p'"),
+    "-pS9": ({"mods": [ModCondition("phosphorylation", "S", "9", False)]}, r"S9=\(?'u'"),
+    "catalytic:on": ({"activity": ActivityCondition("catalytic", True)}, "catalytic='active'"),
+    "@membrane": ({"location": "membrane"}, "loc='membrane'"),
+    "mut:V600E": ({"mutations": [MutCondition("600", "V", "E")]}, "V600='E'"),
+    "!Q": ({"bound_conditions": [BoundCondition(Agent("Q"))]}, r"\bq=(ANY|\d)"),
+    "~Q": ({"bound_conditions": [BoundCondition(Agent("Q"), False)]}, r"\bq=None"),
+    "!Q{pS9}": (
+        {"bound_conditions": [
+            BoundCondition(Agent("Q", mods=[ModCondition("phosphorylation", "S", "9")]))
+        ]},
+        r"Q\([^)]*S9=\(?'p'",
+    ),
+}
+_HELD = sorted(
+    (t, p) for t, p in M.REGISTRY
+    if t in {"Phosphorylation", "Dephosphorylation", "Activation", "Gef", "Translocation", "Complex",
+             "Conversion", "IncreaseAmount", "DecreaseAmount", "PopulationTransition"}
+)
+
+
+@pytest.mark.parametrize("stmt_type, policy", _HELD)
+def test_an_entry_holds_a_written_state_or_refuses_it(stmt_type, policy):
+    """Each entry, one state at a time on each role: it builds just where the rules' own text
+    writes the state, on the side the role is on."""
+    enzyme = policy not in (M.BASAL, M.DISSOCIATIVE)
+    for role in role_agents(placeholder(stmt_type, enzyme)):
+        for written, (state, held) in _ONE_STATE.items():
+            stmt = placeholder(stmt_type, enzyme)
+            for name, value in state.items():
+                setattr(role_agents(stmt)[role], name, value)
+            model, (emission,), *_ = M._emit([(stmt, policy, "r1", None, None)], {}, M.REGISTRY)
+            made = role.startswith("obj_to") or (stmt_type, role) in {
+                ("IncreaseAmount", "obj"), ("PopulationTransition", "target")}
+            text = " ".join(
+                str(model.rules[r].product_pattern if made else model.rules[r].reactant_pattern)
+                for r in emission.rules
+            )
+            try:
+                M.assemble([(stmt, policy, "r1")])
+                builds = True
+            except MechanismError:
+                builds = False
+            assert builds == bool(re.search(held, text)), f"{role}{{{written}}}: {text}"
+
+
+def _scheme(scheme: str):
+    """The library with ``scheme`` as Phosphorylation's `w`."""
+    return {**M.REGISTRY, ("Phosphorylation", "w"): M.written(
+        {"statement_type": "Phosphorylation", "policy": "w", "scheme": scheme, "parameters": ["k"]},
+        M.REGISTRY,
+    )}
+
+
+@pytest.mark.parametrize("line, scheme, builds", [
+    ("E{!Q} phosphorylates B at S1", "enz() + sub(mod='off') >> enz() + sub(mod='on') @ k", False),
+    ("E{!Q} phosphorylates B at S1", "enz(q=ANY) + sub(mod='off') >> enz(q=ANY) + sub(mod='on') @ k", True),
+    # The complex the refusal writes.
+    ("E{!Q{pS9}} phosphorylates B at S1", "E(q=1) % Q(S9='p', e=1) + sub(mod='off') >> "
+     "E(q=1) % Q(S9='p', e=1) + sub(mod='on') @ k", True),
+    ("E{!Q{pS9}} phosphorylates B at S1", "sub(mod='off') >> sub(mod='on') @ k*amount(enz)", False),
+    ("E{!Q{pS9}} phosphorylates B at S1",
+     "sub(mod='off') >> sub(mod='on') @ k*amount(enz(q=1) % Q(e=1))", True),
+    # An enzyme left out is no state dropped, a substrate of its name beside it or not.
+    ("E{!Q{pS9}} phosphorylates B at S1", "sub(mod='off') >> sub(mod='on') @ k", True),
+    ("K{pS9} phosphorylates K at S1", "sub(mod='off') >> sub(mod='on') @ k", True),
+])
+def test_a_scheme_holds_the_states_of_the_molecules_it_writes(line, scheme, builds):
+    """`enz()` is E whatever it is bound to, so a scheme writing it for `E{!Q}` dropped the bond."""
+    rows = [(_said(line), "w", "r1")]
+    if builds:
+        assert M.assemble(rows, {}, _scheme(scheme))[1][0].rules
+    else:
+        with pytest.raises(MechanismError, match=r"no rule that holds `E\{!Q"):
+            M.assemble(rows, {}, _scheme(scheme))
 
 
 def test_reregistering_an_entry_raises():

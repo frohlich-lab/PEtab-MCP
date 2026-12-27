@@ -632,6 +632,9 @@ def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
     policy_fn.regulators = frozenset(read)
     policy_fn.scheme_sites = scheme_sites
     policy_fn.scheme = definition["scheme"]
+    policy_fn.molecules = frozenset(m.name for m in patterns) | {
+        _n(_notation_agent(a).name) for rs in rates for r in rs for a in r.agents
+    }
     return policy_fn
 
 
