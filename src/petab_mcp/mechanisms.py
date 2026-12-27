@@ -1426,8 +1426,7 @@ def _conversion(policy: str, delete_molecules: bool) -> Policy:
     def apply(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
         """``k·[subj]·Π[obj_from]``: the reactants, each the complex its agent writes, become the
         products in the states theirs write; ``subj`` catalyses. INDRA's own Conversion takes one
-        reactant and makes products in their base state, so a homodimerisation (2 A -> A:A), a
-        cleavage into two products, or a product made in a stated form had no route."""
+        reactant, so a homodimerisation (2 A -> A:A) had no route."""
         if not stmt.obj_from:
             raise MechanismError(f"row {prefix!r}: a Conversion needs obj_from")
         catalyst = [stmt.subj] if stmt.subj is not None else []
@@ -1467,8 +1466,7 @@ def _removal(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
 @mechanism(IncreaseAmount, MASS_ACTION)
 def _synthesis(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
     """``k·[subj]``: obj is made, from nothing or catalysed by ``subj``, in the state the
-    statement writes — INDRA's own IncreaseAmount makes it in its base state, so a protein made
-    at a location or in a modified form had no route."""
+    statement writes."""
     catalyst = [stmt.subj] if stmt.subj is not None else []
     return _one_rule(
         stmt,
@@ -1779,10 +1777,11 @@ def _indra(name: str) -> Policy:
     """INDRA's own ``name`` policy for a statement; what it added is read off the model, before
     against after. Its parameters are renamed ``<prefix>_<kind>`` (``kf``, ``kr``, ``Km``...):
     INDRA's own names (``kf_ar_phosphorylation_1``) say neither which row minted them nor which
-    statement, and an agent widening a bound had to look each one up. A Conversion with no product
-    builds nothing, as INDRA's own does with several reactants: INDRA names its constant after the
-    first product, and indexed past the end of none (:func:`_refuse_ruleless` names the entries
-    that build it)."""
+    statement, and an agent widening a bound had to look each one up. What a Conversion or an
+    IncreaseAmount makes is in the states the row writes, which INDRA drops, and its other sites
+    in their default (:func:`default_state`). A Conversion with no product builds nothing, as
+    INDRA's own does with several reactants: INDRA names its constant after the first product, and
+    indexed past the end of none (:func:`_refuse_ruleless` names the entries that build it)."""
     entry = INDRA_DEFAULT if name == "default" else f"indra_{name}"
 
     def apply(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
@@ -1806,11 +1805,19 @@ def _indra(name: str) -> Policy:
                 if renamed not in model.parameters.keys()
                 else f"{renamed}_{parameter.name}"
             )
+        rules = [c for c in added if isinstance(c, pysb.Rule)]
+        if isinstance(stmt, (Conversion, IncreaseAmount)) and name != "interactions_only":
+            products = stmt.obj_to if isinstance(stmt, Conversion) else [stmt.obj]
+            for rule in rules:
+                rule.product_pattern.complex_patterns[-len(products):] = [
+                    pysb.ComplexPattern(agent_pattern(model, a, fresh=lambda _: True), None)
+                    for a in products
+                ]
         return Emission(
             (type(stmt).__name__, entry),
             prefix,
             {role: _role_names(getattr(stmt, role)) for role in stmt._agent_order},
-            rules=tuple(c.name for c in added if isinstance(c, pysb.Rule)),
+            rules=tuple(rule.name for rule in rules),
             parameters=tuple(c.name for c in added if isinstance(c, pysb.Parameter)),
         )
 
