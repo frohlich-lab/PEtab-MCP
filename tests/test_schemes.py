@@ -98,7 +98,7 @@ def test_the_library_is_describable_but_for_abstract_types():
 @pytest.mark.parametrize("key", _DESCRIBABLE, ids=["/".join(k) for k in _DESCRIBABLE])
 def test_every_entry_round_trips_on_its_placeholder(key):
     text, original, compiled = _round_trip(
-        lambda: S.placeholder(key[0], enzyme=key[1] != M.BASAL), *key
+        lambda: S.placeholder(key[0], enzyme=key[1] not in (M.BASAL, M.DISSOCIATIVE)), *key
     )
     assert compiled == original, text
 
@@ -110,11 +110,12 @@ _REAL = [
     for p in ("indra_two_step", "indra_default", "indra_michaelis_menten", "processive",
               "indra_interactions_only")
 ] + [
-    (_DEPHOSPHO, p) for p in ("indra_two_step", "dissociative", "indra_default")
+    (_DEPHOSPHO, p) for p in ("indra_two_step", "indra_default")
 ] + [
-    # `basal` refuses a statement that names an enzyme.
+    # `basal` and `dissociative` refuse a statement that names an enzyme.
     (lambda: Phosphorylation(None, Agent("AKT1"), "S", "473"), "basal"),
     (lambda: Dephosphorylation(None, Agent("AKT1"), "S", "473"), "basal"),
+    (lambda: Dephosphorylation(None, Agent("AKT1"), "S", "473"), "dissociative"),
 ] + [
     (lambda: Complex([Agent("EGF"), Agent("EGFR")]), p)
     for p in ("indra_default", "stated", "assembly", "nondepleting")

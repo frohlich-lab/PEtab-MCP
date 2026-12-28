@@ -396,7 +396,8 @@ def test_a_stopped_start_reaches_the_result_the_version_and_the_de_dup(fit_sessi
 
     assert out["committed"] is True and out["neg_log_likelihood"] is not None
     assert out["n_starts"] == 3 and out["n_starts_killed"] == 1
-    assert "Starts stopped past the 42s per-start cap: 1 of 3" in out["warnings"][-1]
+    # Not always the last: a fresh start that misses the optimum adds a warning after it.
+    assert any("Starts stopped past the 42s per-start cap: 1 of 3" in w for w in out["warnings"])
     assert fit_session.provenance.get_meta(out["version"])["n_starts_killed"] == 1
     stored = fit_session.provenance.get_version(out["version"])["optimization"]
     assert stored["n_starts"] == 3 and stored["n_starts_killed"] == 1
