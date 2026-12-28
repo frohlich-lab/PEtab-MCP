@@ -742,9 +742,24 @@ def _reactions(rows, entities):
     ]
 
 
+def test_a_default_conversion_feeds_a_row_that_reads_its_product():
+    """INDRA made the product unphosphorylated, so `RAC1{pS1} -> Y` was refused as a rule that
+    never fires, beside the row that forms `RAC1{pS1}`."""
+    from indra.statements import Conversion
+
+    active = Agent("RAC1", mods=[ModCondition("phosphorylation", "S", "1")])
+    assert _reactions(
+        [
+            (Conversion(None, [Agent("X")], [active]), INDRA_DEFAULT, "v"),
+            (Conversion(None, [active], [Agent("Y")]), INDRA_DEFAULT, "g"),
+        ],
+        {},
+    ) == [(["X()"], ["RAC1(S1='p')"]), (["RAC1(S1='p')"], ["Y()"])]
+
+
 def test_a_conversion_makes_its_products_in_the_states_they_write():
     """Two reactants into one stated product, a phosphorylation-and-dimerisation step, which
-    INDRA's Conversion (one reactant, base-state products) could not build."""
+    INDRA's Conversion (one reactant) could not build."""
     from indra.statements import Conversion
 
     p_dimer = Agent._from_json(

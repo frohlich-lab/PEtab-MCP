@@ -104,7 +104,7 @@ def test_the_library_is_describable_but_for_abstract_types():
 @pytest.mark.parametrize("key", _DESCRIBABLE, ids=["/".join(k) for k in _DESCRIBABLE])
 def test_every_entry_round_trips_on_its_placeholder(key):
     text, original, compiled = _round_trip(
-        lambda: S.placeholder(key[0], enzyme=key[1] != M.BASAL), *key
+        lambda: S.placeholder(key[0], enzyme=key[1] not in (M.BASAL, M.DISSOCIATIVE)), *key
     )
     assert compiled == original, text
 
@@ -116,11 +116,12 @@ _REAL = [
     for p in ("indra_two_step", "indra_default", "indra_michaelis_menten", "processive",
               "indra_interactions_only")
 ] + [
-    (_DEPHOSPHO, p) for p in ("indra_two_step", "dissociative", "indra_default")
+    (_DEPHOSPHO, p) for p in ("indra_two_step", "indra_default")
 ] + [
-    # `basal` refuses a statement that names an enzyme.
+    # `basal` and `dissociative` refuse a statement that names an enzyme.
     (lambda: Phosphorylation(None, Agent("AKT1"), "S", "473"), "basal"),
     (lambda: Dephosphorylation(None, Agent("AKT1"), "S", "473"), "basal"),
+    (lambda: Dephosphorylation(None, Agent("AKT1"), "S", "473"), "dissociative"),
 ] + [
     (lambda: Complex([Agent("EGF"), Agent("EGFR")]), p)
     for p in ("indra_default", "stated", "assembly", "nondepleting")
@@ -486,6 +487,7 @@ def test_a_declared_parameter_may_not_take_a_problem_id():
 
 _DIMER = Agent("M", mods=[ModCondition("phosphorylation", "S", "1", False)])
 _DIMER.bound_conditions = [BoundCondition(deepcopy(_DIMER), True)]
+_DIMER_OF_ANY = Agent("M", mods=_DIMER.mods, bound_conditions=[BoundCondition(Agent("M"), True)])
 _DIMER_ON = Agent("M", mods=[ModCondition("phosphorylation", "S", "1")])
 _DIMER_ON.bound_conditions = [BoundCondition(deepcopy(_DIMER_ON), True)]
 _M_FREE = Agent("M", mods=[ModCondition("phosphorylation", "S", "1", False)],
@@ -495,7 +497,7 @@ _M_FREE = Agent("M", mods=[ModCondition("phosphorylation", "S", "1", False)],
 @pytest.mark.parametrize("row, scheme, base", [
     (Conversion(None, [_DIMER], [_DIMER_ON]), "obj_from() >> obj_to() @ k", "mass_action"),
     (Conversion(None, [_DIMER], []), "obj_from() >> None @ k", "mass_action"),
-    (Conversion(None, [_DIMER], []), "obj_from() >> None @ k delete_molecules", "release"),
+    (Conversion(None, [_DIMER_OF_ANY], []), "obj_from() >> None @ k delete_molecules", "release"),
     (Conversion(None, [_DIMER], [_M_FREE, _M_FREE]), "obj_from() >> obj_to_0() + obj_to_1() @ k",
      "mass_action"),
     (Conversion(Agent("E"), [_M_FREE, _M_FREE], [_DIMER]),

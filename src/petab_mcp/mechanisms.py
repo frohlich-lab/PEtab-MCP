@@ -84,10 +84,13 @@ from indra.assemblers.pysb.sites import get_binding_site_name
 from pysb import ANY
 from pysb.core import (
     ComponentDuplicateNameError,
+    DanglingBondError,
     ReactionPattern,
     RuleExpression,
+    as_complex_pattern,
     time,
 )
+from pysb.pattern import match_complex_pattern
 
 from .errors import MechanismError
 from .influence import (
@@ -1079,6 +1082,7 @@ def assemble(
     model, emissions, agents, added = _emit(rows, entities, library)
     _refuse_ruleless(rows, emissions, library, model)
     _refuse_unchanging(rows, emissions, model)
+    _refuse_dropped(rows, emissions, library, model)
     # Bound once every row has minted its own: bound as each row was built, a row sharing a LATER
     # row's `back_k` made it a new shared id, and that row's own `back_k` then clashed with it.
     merged: dict[str, object] = {}
@@ -1454,10 +1458,10 @@ def _acts(over: tuple[Statement, ...], net: Network, back: dict[int, set[int]], 
     return out, constant
 
 
-def _bare(agent: Agent) -> Agent:
-    """``agent`` in no state, bound to nothing: its name and its identifiers, which INDRA names a
-    binding site after."""
-    return Agent(agent.name, db_refs=agent.db_refs)
+def _bare(agent: Agent, **state) -> Agent:
+    """``agent`` in no state but ``state``, bound to nothing: its name and its identifiers, which
+    INDRA names a binding site after."""
+    return Agent(agent.name, db_refs=agent.db_refs, **state)
 
 
 def _facets(agent: Agent) -> dict[tuple, object]:
@@ -1871,10 +1875,10 @@ def _refuse_ruleless(
     The same statement is the same by name (:func:`statements.name_key`), as INDRA names its rules:
     one agent grounded in one row and not in the other was told to take a policy that builds one.
     Any other is told the rows that build its rules' names already, where alone it builds them,
-    and which other entries of ``library`` build a rule for its statement. So is a row that built
-    only some of them, met by a constant it minted that no rate reads: INDRA names a dissociation
-    by its agents alone, so ``A binds B{pS1}`` beside ``A binds B`` built no ``A_B_dissociate``,
-    and its ``kr`` was fitted to nothing."""
+    and which other entries of ``library`` build its statement (:func:`_holding`). So is a row that
+    built only some of them, met by a constant it minted that no rate reads: INDRA names a
+    dissociation by its agents alone, so ``A binds B{pS1}`` beside ``A binds B`` built no
+    ``A_B_dissociate``, and its ``kr`` was fitted to nothing."""
     rates = [r for rule in model.rules for r in (rule.rate_forward, rule.rate_reverse)]
     read = {
         s.name
@@ -1899,12 +1903,11 @@ def _refuse_ruleless(
         if emission.rules and not clash:
             continue
         stmt_type = type(stmt).__name__
-        others = [f"`{p}`" for t, p in sorted(library) if t == stmt_type and p != policy
-                  and alone(stmt, p, prefix, library)]
+        others = _holding(stmt, policy, library)
         instead = (
             f"{', '.join(others)} build one for it: bind one, or write a mechanism with "
-            "`mechanisms`" if others else "No other library entry builds one for it: write one "
-            "with `mechanisms`, a `scheme` of its own rules"
+            "`mechanisms`" if others else "No other library entry builds one in every state it "
+            "writes: write one with `mechanisms`, a `scheme` of its own rules"
         )
         if clash:
             raise MechanismError(
@@ -1919,26 +1922,140 @@ def _refuse_ruleless(
         )
 
 
+def _holding(stmt: Statement, policy: str, library) -> list[str]:
+    """The entries of ``library`` other than ``policy`` that build a rule for ``stmt`` and hold
+    every state it writes (:func:`_dropped`), each quoted for a refusal."""
+    holding = []
+    for key in sorted(library):
+        if key[0] != type(stmt).__name__ or key[1] == policy:
+            continue
+        try:
+            model, (emission,), *_ = _emit([(stmt, key[1], "r", None, None)], {}, library)
+        except MechanismError:
+            continue
+        if emission.rules and not _dropped(stmt, library[key], emission, model):
+            holding.append(f"`{key[1]}`")
+    return holding
+
+
+def _refuse_dropped(
+    rows: list[tuple], emissions: list[Emission], library, model: pysb.Model
+) -> None:
+    """Refuse a row that writes a state none of its rules holds, naming the state and the entries
+    that hold it: ``E{!Q{pS9}} phosphorylates B`` under INDRA's policies built ``E(q=ANY)``, so E
+    bound to any Q acted, without a word."""
+    for row, emission in zip(rows, emissions):
+        stmt, policy, prefix = row[:3]
+        if row[4]:  # its scheme's molecules are its rows' own (:func:`schemes.joint_sides`)
+            continue
+        entry = library[type(stmt).__name__, policy]
+        if not (dropped := _dropped(stmt, entry, emission, model)):
+            continue
+        others = _holding(stmt, policy, library)
+        states = dict.fromkeys(f"`{_agent_said(state)}`" for state in dropped)
+        patterns = dict.fromkeys(f"`{_complex(model, state)}`" for state in dropped)
+        raise MechanismError(
+            f"row {prefix!r}: {type(stmt).__name__} under {policy!r} builds no rule that holds "
+            f"{', '.join(states)}, so the model would leave out what the row writes. "
+            + (f"Every state it writes is held by {', '.join(others)}: bind one, or write"
+               if others else "No other library entry holds every state it writes: write")
+            + f" a mechanism with `mechanisms`, a `scheme` that writes {', '.join(patterns)}, or "
+            "leave the state off the row"
+        )
+
+
+def _dropped(stmt: Statement, entry: Policy, emission: Emission, model: pysb.Model) -> list[Agent]:
+    """The states ``stmt`` writes that no rule of its row holds, each alone on its agent
+    (:func:`_each_state`): on what the statement makes, looked for in the rules' products; on any
+    other agent in their reactants and the amounts their rates read, a state the statement changes
+    (:func:`_state_unwritten`) on either side. An agent the row's own scheme leaves out drops
+    nothing: a step may leave its enzyme unread. INDRA's transphosphorylation writes its substrate
+    beside the enzyme's open bond (``E(s=ANY) % S(Y99='p')``), so the two are looked for apart."""
+    from .schemes import role_agents
+
+    molecules = getattr(entry, "molecules", None)
+
+    def agents(stmt: Statement) -> dict[str, Agent]:
+        found = role_agents(stmt)
+        if molecules is None and isinstance(stmt, Transphosphorylation):
+            first, *rest = stmt.enz.bound_conditions
+            found["sub"] = first.agent
+            found["enz"] = copy(stmt.enz)
+            found["enz"].bound_conditions = [BoundCondition(_bare(first.agent)), *rest]
+        return found
+
+    sides = [
+        side for rule in (model.rules[name] for name in emission.rules)
+        for side in [(rule.reactant_pattern, rule.product_pattern),
+                     (rule.product_pattern, rule.reactant_pattern)][: 1 + rule.is_reversible]
+    ]
+    taken = [cp for before, _ in sides for cp in before.complex_patterns if cp is not None]
+    taken += [cp for name in emission.amounts
+              for cp in model.observables[name].reaction_pattern.complex_patterns]
+    made = [cp for _, after in sides for cp in after.complex_patterns if cp is not None]
+    makes = isinstance(stmt, (Conversion, IncreaseAmount, PopulationTransition))
+    unwritten = agents(_state_unwritten(stmt))
+    dropped = []
+    for role, agent in agents(stmt).items():
+        if molecules is not None and molecules.isdisjoint({role, _n(agent.name)}):
+            continue
+        kept = {state.matches_key() for state in _each_state(unwritten[role])}
+        for state in _each_state(agent):
+            if makes and role.startswith(stmt._agent_order[-1]):
+                held = made
+            else:
+                held = taken if state.matches_key() in kept else taken + made
+            pattern = _pattern(model, state)
+            if not any(match_complex_pattern(pattern, cp) for cp in held):
+                dropped.append(state)
+    return dropped
+
+
+def _each_state(agent: Agent) -> Iterator[Agent]:
+    """``agent`` once for each state it writes, with that state alone, a partner's own states in
+    their bond: ``E{pS1, !Q{pS9}}`` as ``E{pS1}`` and ``E{!Q{pS9}}``."""
+    yield from (_bare(agent, mods=[mod]) for mod in agent.mods)
+    yield from (_bare(agent, mutations=[mutation]) for mutation in agent.mutations)
+    if agent.activity is not None:
+        yield _bare(agent, activity=agent.activity)
+    if agent.location is not None:
+        yield _bare(agent, location=agent.location)
+    for condition in agent.bound_conditions:
+        partner = condition.agent
+        for state in (condition.is_bound and [*_each_state(partner)]) or [_bare(partner)]:
+            yield _bare(agent, bound_conditions=[BoundCondition(state, condition.is_bound)])
+
+
+def _complex(model: pysb.Model, state: Agent) -> pysb.ComplexPattern:
+    """One of :func:`_each_state` as a scheme writes it: a partner of no state of its own as
+    ``q=ANY``."""
+    stated = any(next(_each_state(c.agent), None) for c in state.bound_conditions)
+    return pysb.ComplexPattern(agent_pattern(model, state, partners=stated), None)
+
+
+def _pattern(model: pysb.Model, state: Agent) -> pysb.ComplexPattern:
+    """One of :func:`_each_state` as any rule holds it, whatever the modified site is bound to, as
+    INDRA writes it (``S9=('p', WILD)``)."""
+    if state.mods:
+        return as_complex_pattern(get_monomer_pattern(model, state))
+    return _complex(model, state)
+
+
 def _refuse_unchanging(rows: list[tuple], emissions: list[Emission], model: pysb.Model) -> None:
     """Refuse a row that built a rule whose two sides are the same: the model would not contain
     what the row asserts, and the rule's constant would be fitted to nothing. A state written on
     an agent holds on both sides of a rule that sets it (:func:`_state_unwritten`), so the
     message names the agents' written states."""
-    from .notation import agent_text
-
     for row, emission in zip(rows, emissions):
         stmt, policy, prefix = row[:3]
         for name in emission.rules:
             rule = model.rules[name]
             if not _unchanging(rule):
                 continue
-            written = []
-            for agent in stmt.real_agent_list():
-                if agent.mods or agent.activity or agent.location or agent.bound_conditions:
-                    try:
-                        written.append(agent_text(agent.to_json()))
-                    except ValueError:
-                        written.append(str(agent))
+            written = [
+                _agent_said(a) for a in stmt.real_agent_list()
+                if a.mods or a.activity or a.location or a.bound_conditions
+            ]
             raise MechanismError(
                 f"row {prefix!r}: {type(stmt).__name__} under {policy!r} builds "
                 f"`{rule.rule_expression}`, which changes nothing"
@@ -1966,7 +2083,7 @@ def _agent_said(agent: Agent) -> str:
     try:
         return agent_text(agent.to_json())
     except ValueError:  # what the notation cannot write
-        return agent.name
+        return str(agent)
 
 
 def _unchanging(rule: pysb.Rule) -> bool:
@@ -2118,6 +2235,8 @@ def _transition(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
 
 #: The policy of a modification lost at a steady rate, with no named enzyme.
 BASAL = "basal"
+#: The same, which also takes apart the complexes the modification held together.
+DISSOCIATIVE = "dissociative"
 
 
 def _state_unwritten(stmt: Statement) -> Statement:
@@ -2166,13 +2285,16 @@ def _without_activity(agent: Agent, activity: str) -> Agent:
     return agent
 
 
-def _no_enzyme(stmt: Statement, prefix: str) -> None:
-    """Refuse a `basal` row whose statement names an enzyme: the rule has no place for one, so the
-    enzyme the row asserts would be left out of the model without a word."""
+def _no_enzyme(stmt: Statement, prefix: str, policy: str) -> None:
+    """Refuse a row under ``policy``, `basal` or `dissociative`, whose statement names an enzyme: the
+    rule has no place for one, so the enzyme the row asserts would be left out of the model without a
+    word."""
     if stmt.enz is not None:
-        others = sorted(p for c, p in REGISTRY if c == type(stmt).__name__ and p != BASAL)
+        others = sorted(
+            p for c, p in REGISTRY if c == type(stmt).__name__ and p not in (BASAL, DISSOCIATIVE)
+        )
         raise MechanismError(
-            f"row {prefix!r}: `{BASAL}` is a modification with no enzyme, and this statement names "
+            f"row {prefix!r}: `{policy}` is a modification with no enzyme, and this statement names "
             f"{stmt.enz.name}, which it would leave out of the model. Drop the enzyme from the "
             f"statement, or give the row a policy that uses it: {others}"
         )
@@ -2182,7 +2304,7 @@ def _basal_removal(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
     """``k·[modified]``: the modification comes off at a steady rate. INDRA's own default builds
     nothing for a removal with no enzyme, so without this a modification can only accumulate —
     and a transient modification could never decay."""
-    _no_enzyme(stmt, prefix)
+    _no_enzyme(stmt, prefix, BASAL)
     mod = stmt._get_mod_condition()
     site = get_mod_site_name(mod)
     unmod, modified = states[mod.mod_type]
@@ -2205,8 +2327,7 @@ def _conversion(policy: str, delete_molecules: bool) -> Policy:
     def apply(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
         """``k·[subj]·Π[obj_from]``: the reactants, each the complex its agent writes, become the
         products in the states theirs write; ``subj`` catalyses. INDRA's own Conversion takes one
-        reactant and makes products in their base state, so a homodimerisation (2 A -> A:A), a
-        cleavage into two products, or a product made in a stated form had no route."""
+        reactant, so a homodimerisation (2 A -> A:A) had no route."""
         if not stmt.obj_from:
             raise MechanismError(f"row {prefix!r}: a Conversion needs obj_from")
         _refuse_half_written((stmt,), [prefix])
@@ -2229,8 +2350,7 @@ def _conversion(policy: str, delete_molecules: bool) -> Policy:
 @mechanism(IncreaseAmount, MASS_ACTION)
 def _synthesis(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
     """``k·[subj]``: obj is made, from nothing or catalysed by ``subj``, in the state the
-    statement writes — INDRA's own IncreaseAmount makes it in its base state, so a protein made
-    at a location or in a modified form had no route."""
+    statement writes."""
     catalyst = [stmt.subj] if stmt.subj is not None else []
     return _one_rule(
         stmt,
@@ -2269,7 +2389,7 @@ def _self_renewal(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
 def _basal_addition(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
     """``k·[unmodified]``: the modification goes on at a steady rate, with no named enzyme — a
     basal, ligand-independent modification. The counterpart of :func:`_basal_removal`."""
-    _no_enzyme(stmt, prefix)
+    _no_enzyme(stmt, prefix, BASAL)
     mod = stmt._get_mod_condition()
     site = get_mod_site_name(mod)
     unmod, modified = states[mod.mod_type]
@@ -2466,6 +2586,7 @@ def _dissociative(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
     row forms around it, which then falls apart into its free members: a modified complex that
     comes apart once the modification is removed. Only complexes earlier rows have built
     are seen, so list this row after them."""
+    _no_enzyme(stmt, prefix, DISSOCIATIVE)
     mod = stmt._get_mod_condition()
     site = get_mod_site_name(mod)
     unmod, modified = states[mod.mod_type]
@@ -2515,7 +2636,7 @@ def _dissociative(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
                 )
     _add(model, *rules)
     return Emission(
-        (type(stmt).__name__, "dissociative"),
+        (type(stmt).__name__, DISSOCIATIVE),
         prefix,
         {"sub": stmt.sub.name},
         rules=tuple(r.name for r in rules),
@@ -2524,7 +2645,7 @@ def _dissociative(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
 
 
 for _cls in get_all_descendants(RemoveModification):
-    mechanism(_cls, "dissociative")(_dissociative)
+    mechanism(_cls, DISSOCIATIVE)(_dissociative)
 
 for _cls in get_all_descendants(RemoveModification):
     mechanism(_cls, BASAL)(_basal_removal)
@@ -2540,10 +2661,11 @@ def _indra(name: str) -> Policy:
     """INDRA's own ``name`` policy for a statement; what it added is read off the model, before
     against after. Its parameters are renamed ``<prefix>_<kind>`` (``kf``, ``kr``, ``Km``...):
     INDRA's own names (``kf_ar_phosphorylation_1``) say neither which row minted them nor which
-    statement, and an agent widening a bound had to look each one up. A Conversion with no product
-    builds nothing, as INDRA's own does with several reactants: INDRA names its constant after the
-    first product, and indexed past the end of none (:func:`_refuse_ruleless` names the entries
-    that build it)."""
+    statement, and an agent widening a bound had to look each one up. What a Conversion or an
+    IncreaseAmount makes is in the states the row writes, which INDRA drops, and its other sites
+    in their default (:func:`default_state`). A Conversion with no product builds nothing, as
+    INDRA's own does with several reactants: INDRA names its constant after the first product, and
+    indexed past the end of none (:func:`_refuse_ruleless` names the entries that build it)."""
     entry = INDRA_DEFAULT if name == "default" else f"indra_{name}"
 
     def apply(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
@@ -2557,6 +2679,8 @@ def _indra(name: str) -> Policy:
             raise MechanismError(
                 f"INDRA has no {name} assembly for {type(stmt).__name__}", cause="library_gap"
             ) from exc
+        except DanglingBondError:
+            pass  # multi_way, of a member written bound: no rule, which `_refuse_ruleless` refuses
         added = [c for c in model.all_components() if c.name not in before]
         for parameter in (c for c in added if isinstance(c, pysb.Parameter)):
             renamed = f"{prefix}_{parameter.name.split('_')[0]}"
@@ -2567,11 +2691,19 @@ def _indra(name: str) -> Policy:
                 if renamed not in model.parameters.keys()
                 else f"{renamed}_{parameter.name}"
             )
+        rules = [c for c in added if isinstance(c, pysb.Rule)]
+        if isinstance(stmt, (Conversion, IncreaseAmount)) and name != "interactions_only":
+            products = stmt.obj_to if isinstance(stmt, Conversion) else [stmt.obj]
+            for rule in rules:
+                rule.product_pattern.complex_patterns[-len(products):] = [
+                    pysb.ComplexPattern(agent_pattern(model, a, fresh=lambda _: True), None)
+                    for a in products
+                ]
         return Emission(
             (type(stmt).__name__, entry),
             prefix,
             {role: _role_names(getattr(stmt, role)) for role in stmt._agent_order},
-            rules=tuple(c.name for c in added if isinstance(c, pysb.Rule)),
+            rules=tuple(rule.name for rule in rules),
             parameters=tuple(c.name for c in added if isinstance(c, pysb.Parameter)),
         )
 

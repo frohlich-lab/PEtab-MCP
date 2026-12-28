@@ -2243,6 +2243,28 @@ def test_statement_edits_change_the_rows_they_name_and_keep_the_rest(tmp_path):
     assert [s["name"] for s in record["seeds"]] == ["A_start"]
 
 
+def test_a_stored_row_that_drops_a_state_is_refused_once_its_rows_are_edited(tmp_path, monkeypatch):
+    """A version stored before :func:`mechanisms._refuse_dropped` keeps its model and takes new
+    bounds. An edit builds every row again, so it is refused by the row that drops a state until the
+    same call binds that row anew."""
+    from petab_mcp import mechanisms
+
+    with monkeypatch.context() as before:
+        before.setattr(mechanisms, "_refuse_dropped", lambda *args: None)
+        mcp = _built(tmp_path, [_CONV, "c: A{@cytoplasm} binds B"],
+                     {"conv": "mass_action", "c": "indra_multi_way"})
+    out = _call(mcp, "make_changes", {"justification": "a wider rate", "parameters": [
+        {"parameter_id": "conv_k", "upper_bound": 50.0}]})
+    assert out["applied"] is True, out.get("error")
+    seed = {"op": "set_seed", "agent": "A", "amount": 1}
+    out = _call(mcp, "make_changes", {"justification": "a unit pool", "statement_edits": [seed]})
+    assert out["applied"] is False
+    assert "row 'c'" in out["error"] and "no rule that holds `A{@cytoplasm}`" in out["error"]
+    out = _call(mcp, "make_changes", {"justification": "a unit pool", "statement_edits": [
+        seed, {"op": "rebind", "prefix": "c", "binding": "stated"}]})
+    assert out["applied"] is True, out.get("error")
+
+
 def test_rebind_changes_a_rows_binding_and_leaves_its_statement(tmp_path):
     """The maths of a row changes without the claim being stated again."""
     mcp = _built(tmp_path, [_CONV, _BACK], _MASS_ACTION)

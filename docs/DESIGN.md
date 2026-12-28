@@ -40,7 +40,10 @@ Principles to hold onto when extending this package.
   statement, the claim, and its binding the maths behind it, the two given apart under the row's
   prefix (`statements=["r1: RAF phosphorylates MEK"], bindings={"r1": "two_step kf=k_on"}`), so a
   `scheme` reads only the agents the statements name: their roles and the partners they are written
-  bound or not bound to. What drives a reaction without taking part in it is a row of its own,
+  bound or not bound to. The maths holds every state the statement writes on those agents in turn: a
+  row bound to a mechanism whose rules drop one (INDRA's policies read `RAF{!SRC{pY419}}` as RAF
+  bound to any SRC) is refused, naming the state and the entries that hold it.
+  What drives a reaction without taking part in it is a row of its own,
   joined: one binding over rows that link up (`bindings={"s+r1": ...}`) folds them into one
   reaction, the agent's to write: a `scheme` of one `>>` rule (`enz_0() + sub_1(mod_1='off') >>
   enz_0() + sub_1(mod_1='on') @ k/(K + amount(enz_0))`), each role by its row's position, its
