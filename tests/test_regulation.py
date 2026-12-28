@@ -1926,8 +1926,7 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
         (("b: S{pT5} -> S{pS1, -pT5} by K", "c: L phosphorylates S{pS1} at T5"), "k*subj",
          r"takes `S\{pT5, -pS1\}`, which nothing forms: seed it, or in its scheme"),
         (("a: PP2A dephosphorylates NFAT at S1", "b: CN dephosphorylates NFAT{-pS1} at S5"),
-         "k*enz_0", r"takes `NFAT\{pS1, pS5\}`, which nothing forms: seed it, or in its scheme "
-         r"write NFAT as row 'a' takes it"),
+         "k*enz_0", r"takes `NFAT\{pS1, pS5\}`, which nothing forms: seed it\."),
         (("b: L dephosphorylates A{pT5} at S1", "c: A{-pS1, pT5} -> W"), "k*enz",
          r"takes `A\{pT5, pS1\}`, which nothing forms: seed it"),
       ]],
@@ -5194,10 +5193,11 @@ _ANOTHER = "its rows do another way"
     (_PIPS, "PI() + ATP() + ATP() >> PIP2() + ADP() + ADP() @ k/(1+amount(subj_2))", (),
      {"inhibited_by": ["PIP4P1"]}),
     ((*_GSH, "a: GSSG + PSH -> PSSG + GSH by GLRX"),
-     "H2O2() >> GSSG() @ k/(1+amount(subj_2))", (), {"inhibited_by": ["GLRX"]}),
+     "H2O2() >> GSSG() @ k/(1+amount(subj_2))/(1+amount(obj_from_1_2))", (),
+     {"inhibited_by": ["GLRX", "PSH"]}),
     ((*_GSH, "a: GSSG + GLRX -> GLRXSSG", "d: GLRXSSG + PSH -> PSSG + GSH + GLRX"),
-     "H2O2() >> GSSG() @ k/(1+amount(obj_from_1_2))*(1+amount(obj_from_1_3))", (),
-     {"inhibited_by": ["GLRX"], "activated_by": ["PSH"]}),
+     "H2O2() >> GSSG() @ k/(1+amount(obj_from_1_2))/(1+amount(obj_from_1_3))", (),
+     {"inhibited_by": ["GLRX", "PSH"]}),
     # Degrading the product slows it, before what it would have turned back.
     (_CCNE1, "CCNE1(T380='u') >> CCNE1(T380='p') @ k/(1+amount(subj_2))/(1+amount(enz_1))", (),
      {"inhibited_by": ["PP2A", "FBXW7"]}),
@@ -5602,7 +5602,7 @@ def test_a_chain_answers_as_round_fifty_five_found_it_should(rows, scheme, apart
       for row, read in (("P inhibits E", "subj_1"), ("P{activity:on} inhibits E", "subj_1"))],
     # Reading what a row acts by is advised where it helps.
     (("c: I is produced", "b: I -> P by U", "a: I is degraded"), "None >> P() @ k*amount(subj)",
-     (), "row 'a' .*I, an input of it, is read nowhere"),
+     (), "row 'a' .*it acts by nothing a rate reads: bind it apart"),
     # A loss of one form drives nothing beside that of another, in one row or two.
     *[(("a: S -> P by E", "c: F phosphorylates P at S1", *lost),
        "S() >> P(S1='u') @ k*amount(subj)/(1+amount(enz))", (), f"no path leads from {left}")
@@ -5818,7 +5818,8 @@ _GOL = ("a: FBP -> DHAP + G3P by ALDOA", "b: DHAP -> GOLP by GPD1", "c: GOLP -> 
     # whatever drains that.
     *[(("a: DNA + NTP -> RNA + PPI by POLR2A", *rows),
        f"DNA() + NTP() >> RNA() + PPI() @ k*(1+amount({n})){rate}", (), "no path leads from "
-       + re.escape(str([x[0] for x in rows if x[0] != "f"]))) for rows, n, rate in (
+       + re.escape(str([x[0] for x in rows if x != "d: RC -> NS5B + RNA" and x[0] != "f"])))
+      for rows, n, rate in (
         (("b: RNA -> RNA + RNA by NS5B",), "subj_1", ""),
         (("b: NS5B + RNA -> RC", "c: RC -> NS5B + RNA + RNA"), "obj_from_0_1", ""),
         (("b: NS5B + RNA -> RC", "c: RC -> NS5B + RNA + RNA", "d: RC -> NS5B + RNA"),
@@ -5843,9 +5844,10 @@ _GOL = ("a: FBP -> DHAP + G3P by ALDOA", "b: DHAP -> GOLP by GPD1", "c: GOLP -> 
         ((), "", {"inhibited_by": ["GPD2"]}),
         (("d: G3P -> BPG by GAPDH",), "/(1+amount(subj_3))", {"inhibited_by": ["GPD2", "GAPDH"]}),
         (("d: GAPDH decreases G3P",), "/(1+amount(subj_3))", {"inhibited_by": ["GPD2", "GAPDH"]}),
-        (("d: J increases DHAP",), "*(1+amount(subj_3))",
-         {"inhibited_by": ["GPD2"], "activated_by": ["J"]}),
-        (("d: J increases GOLP",), "*(1+amount(subj_3))", r"no path leads from \['d'\]"))],
+        # GPD1 makes GOLP alone, but only ALDOA G3P, with DHAP.
+        *[((f"d: J increases {x}",), "*(1+amount(subj_3))",
+           {"inhibited_by": ["GPD2"], "activated_by": ["J"]}) for x in ("DHAP", "GOLP")],
+        (("d: J increases G3P",), "*(1+amount(subj_3))", r"no path leads from \['d'\]"))],
     # A round of an enzyme's, what it only lets go of again beside it.
     *[(("a: GLC + ATP -> G6P + ADP by HK1", "b: PKM + ADP + PEP -> PKC",
         "c: PKC -> PKM + ATP + PYR", *rows),
@@ -5914,6 +5916,170 @@ _GOL = ("a: FBP -> DHAP + G3P by ALDOA", "b: DHAP -> GOLP by GPD1", "c: GOLP -> 
 ])
 def test_a_chain_answers_as_round_fifty_seven_found_it_should(rows, scheme, apart, verdict):
     """Round fifty-seven."""
+    _answers(rows, scheme, apart, verdict)
+
+
+_PFK = "a: F6P + ATP -> FBP + ADP by PFKL"
+_PFK_LAW = "F6P() + ATP() >> FBP() + ADP() @ k*amount(subj_0)"
+_ALDO = ("a: FBP -> DHAP + G3P by ALDOA", "b: DHAP + G3P -> FBP by ALDOB")
+_ALDO_LAW = "FBP() >> DHAP() + G3P() @ k*amount(subj_0)/(1+amount(subj_1))"
+_TRI = ("a: FBP -> DHAP + G3P by ALDOA", "b: DHAP -> GOLP by GPD1", "c: G3P -> BPG by GAPDH")
+_HK = ("h: HK1 + GLC + ATP -> HGA", "i: HGA -> HK1 + G6P + ADP")
+_ACS = ("a: PYR -> ACETATE by POXB", "b: ACETATE -> ACCOA by ACSS2")
+_ACS_LAW = "PYR() >> ACCOA() @ k*amount(subj_0)*amount(subj_1)"
+_ACKA = "c: ACETATE + ATP -> ACP + ADP by ACKA"
+_PKM, _GPT = "a: PEP + ADP -> PYR + ATP by PKM", "b: PYR -> ALA by GPT"
+_CLP = ("a: PRE -> PLUS + MINUS by CLP", "b: PLUS + MINUS -> DS by HYB")
+
+
+@pytest.mark.parametrize("rows, scheme, apart, verdict", [
+    # A complex taken apart again changes nothing its round says: HK1 spends PFKL's ATP.
+    *[((_PFK, *rows), f"{_PFK_LAW}/(1+amount({read}))", (),
+       {"activated_by": ["PFKL"], "inhibited_by": ["HK1"]}) for rows, read in (
+        (("h: GLC + ATP -> G6P + ADP by HK1",), "subj_1"), (_HK, "obj_from_0_1"),
+        ((*_HK, "j: HGA -> HK1 + GLC + ATP"), "obj_from_0_1"),
+        (("h: HK1 + GLC -> HG", "i: HG + ATP -> HGA", "l: HGA -> HK1 + G6P + ADP",
+          "m: HG -> HK1 + GLC", "n: HGA -> HG + ATP"), "obj_from_0_1"))],
+    *[((_PFK, *_HK, *rows, "t: MYC increases FBP"),
+       f"{_PFK_LAW}/(1+amount(obj_from_0_1))*(1+amount(subj_{3 + len(rows)}))", (),
+       {"activated_by": ["PFKL", "MYC"], "inhibited_by": ["HK1"]})
+      for rows in ((), ("j: HGA -> HK1 + GLC + ATP",))],
+    *[((_PFK, *rows), f"{_PFK_LAW}*(1+amount({read}))", (), "takes `F6P`, which row") for rows, read
+      in ((("h: FRUCTOSE + ATP -> F6P + ADP by HK1",), "subj_1"), *(
+          (("h: HK1 + FRUCTOSE + ATP -> HFA", "i: HFA -> HK1 + F6P + ADP", *more), "obj_from_0_1")
+          for more in ((), ("j: HFA -> HK1 + FRUCTOSE + ATP",))))],
+    # A source of one of two products is one as a round too.
+    *[((*_ALDO, *rows), f"{_ALDO_LAW}/(1+amount({read}))", (),
+       {"activated_by": ["ALDOA"], "inhibited_by": ["ALDOB", "T"]}) for rows, read in (
+        (("c: T increases G3P",), "subj_2"),
+        (("c: T + D -> TD", "d: TD -> T + D + G3P"), "obj_from_0_2"),
+        (("c: T + D -> TD", "d: TD -> T + D + G3P", "e: TD -> T + D"), "obj_from_0_2"))],
+    # But of all that one step makes, or of what that takes, it drives, whatever drains it.
+    *[((*_TRI, *rows), f"FBP() >> GOLP() + BPG() @ k*amount(subj_0){rate}", (), verdict)
+      for rows, rate, verdict in (
+        *[((*drain, f"j: IL6 increases {x}"), "/(1+amount(subj_3))" * len(drain)
+           + f"*(1+amount(subj_{3 + len(drain)}))",
+           {"activated_by": ["ALDOA", "IL6"], "inhibited_by": ["PGP"] * len(drain)})
+          for x in ("BPG", "GOLP", "G3P") for drain in ((), ("f: G3P -> GLYC by PGP",))],
+        (("j: IL6 increases FBPX", "l: FBPX activates ALDOA"), "*(1+amount(subj_3))",
+         {"activated_by": ["ALDOA", "IL6"]}),
+        *[(("w: GOLP + BPG -> LIPID by X", f"j: IL6 increases {x}"),
+           "/(1+amount(subj_3))*(1+amount(subj_4))",
+           {"activated_by": ["ALDOA", "IL6"], "inhibited_by": ["X"]}) for x in ("BPG", "G3P")],
+        (("f: G3P -> GLYC by PGP", "g: GOLP -> DHAP by GPD2"),
+         "/(1+amount(subj_3))/(1+amount(subj_4))",
+         {"activated_by": ["ALDOA"], "inhibited_by": ["PGP", "GPD2"]}))],
+    *[(("a: PRE -> PLUS + MINUS by CLP", "b: MINUS -> MINUS + PLUS by POLA", *rows),
+       f"PRE() >> PLUS() + MINUS() @ k*amount(subj_0)*(1+amount(subj_1))*(1+amount({read}))", (),
+       "no path leads from") for rows, read in (
+        (("c: MINUS -> MINUS + MINUS by POLB",), "subj_2"),
+        (("c: POLB + MINUS -> BM", "d: BM -> POLB + MINUS + MINUS"), "obj_from_0_2"))],
+    # Beside a sink of both, either copies what the sink needs.
+    *[((*_CLP, *rows), "PRE() >> PLUS() + MINUS() @ k*amount(subj_0)/(1+amount(subj_1))"
+       f"/(1+amount({read}))", (), {"activated_by": ["CLP"], "inhibited_by": ["HYB", "POLA"]})
+      for rows, read in ((("c: PLUS -> PLUS + MINUS by POLA",), "subj_2"), (
+          ("c: POLA + PLUS -> AP", "d: AP -> POLA + PLUS + MINUS"), "obj_from_0_2"))],
+    # What uses up a by-product is against it.
+    *[((*_IKBA[1:], *rows, _IKBA[0]), "NI() >> NFKB() + IKBUB() @ k/(1+amount(subj_2))"
+       f"/(1+amount(obj_from_1_{3 + len(rows)})){rate}", (),
+       {"inhibited_by": ["USP15", *names, "IKBA"]}) for rows, rate, names in (
+        ((), "", ()), (("e: PSMD4 decreases IKBUB",), "/(1+amount(subj_3))", ("PSMD4",)))],
+    (("a: PIP2 -> DAG + IP3 by PLCG1", "b: DAG -> PA by DGKA", "c: IP3 -> IP2 by INPP5A",
+      "d: PA -> DAG by PLPP1", "e: IP3 -> IP4 by ITPKA"),
+     "PIP2() >> PA() + IP2() @ k/(1+amount(subj_3))/(1+amount(subj_4))", (),
+     {"inhibited_by": ["PLPP1", "ITPKA"]}),
+    (("a: NI -> NFKB + IKBAP by IKBKB", "b: NFKB + IKBA -> NI", "c: IKBAP -> IKBUB by BTRC",
+      "d: NFKB + IKBAP -> NX by CUL3"), "NI() >> NFKB() + IKBAP() @ k/(1+amount(obj_from_1_1))"
+     "/(1+amount(subj_2))/(1+amount(subj_3))", (), {"inhibited_by": ["IKBA", "BTRC", "CUL3"]}),
+    # MARKK marks FOXO3 as fast, bound to GG or not.
+    (("a: AKT1 phosphorylates FOXO3 at T32", "b: SGK1 phosphorylates FOXO3{pT32} at S253",
+      "s: CDK2 phosphorylates FOXO3{pT32, pS253} at S315",
+      "c: PPP1CA dephosphorylates FOXO3{pS253} at T32", "d: FOXO3{-pT32} binds GG",
+      "e: MARKK phosphorylates FOXO3 at S9"),
+     "FOXO3(S253='u', S315='u', S9='u', T32='u') >> FOXO3(S253='p', S315='p', S9='u', T32='p')"
+     " @ k*amount(enz_0)/(1+amount(enz_3))/(1+amount(enz_5))/(1+amount(members_1_4))", (),
+     r"no path leads from \['d'\]"),
+    # RT stands for the row it acts in bound, which makes no RNA itself.
+    (("a: DNA -> RNA by POLR2A", "c: CDNA -> RNA by RNAP", "b: RT binds RNA",
+      "d: RT{!RNA} -> RT{!RNA} + CDNA"),
+     "DNA() >> RNA() @ k*amount(subj_0)*(1+amount(subj_1))*(1+amount(members_0_2))", (),
+     {"activated_by": ["POLR2A", "RNAP", "RT"]}),
+    # An enzyme's whole round tells, on the way too, not the half that binds.
+    *[(("a: DNA -> RNA by POLR2A", "c: CDNA -> RNA by RNAP", *rows),
+       f"DNA() >> RNA() @ k*(1+amount(subj_1))*(1+amount({read}))", (),
+       {"activated_by": ["RNAP", "RT"]}) for rows, read in (
+        (("b: RNA -> RNA + CDNA by RT",), "subj_2"),
+        (("b: RT + RNA -> RTR", "d: RTR -> RT + RNA + CDNA"), "obj_from_0_2"))],
+    (("a: GLYCEROL3P -> DHAP by GPD1", "b: BPG -> G3P by GAPDH", "c: DHAP + G3P -> FBP by ALDOA",
+      "d: TPI1 + DHAP -> TD", "e: TD -> TPI1 + G3P"),
+     "GLYCEROL3P() + BPG() >> FBP() @ k*(1+amount(obj_from_0_3))", (), {"modulated_by": ["TPI1"]}),
+    *[(("a: FBP -> DHAP + G3P by ALDOA", "b: J + DHAP -> JP", "c: JP -> J + DHAP + DHAP", *rows,
+        "d: DHAP inhibits ALDOA"), "FBP() >> DHAP() + G3P() @ k/(1+amount(obj_from_0_1))"
+       f"/(1+amount(subj_{3 + len(rows)}))", (), {"inhibited_by": ["DHAP", "J"]})
+      for rows in ((), ("e: JP -> J + DHAP",))],
+    # Nor is it a round where its other rows do as much without it, bound or free alike.
+    *[(("p: PARP1 -> CPARP by CASP3{~XIAP}", "x: XIAP binds CASP3", f"b: {held} binds DEC", row),
+       f"PARP1() >> CPARP() @ k*amount(subj_0)/(1+amount(members_0_1)){rate}"
+       "*(1+amount(members_1_2))", (), r"no path leads from \['b'\]")
+      for held in ("XIAP", "XIAP{~CASP3}") for row, rate in (
+        ("m: XIAP -> XC by HTRA2", "*(1+amount(subj_3))"),
+        ("m: HTRA2 decreases XIAP", "*(1+amount(subj_3))"), ("m: XIAP is degraded", ""))],
+    (("p: BAX{~BCL2} + BAX{~BCL2} -> BAX2", "x: BCL2 binds BAX", "d: BCL2 binds BAD",
+      "r: BAD{!BCL2} -> BAD + BCL2 by AKT1", "h: BAX -> GX by HH"),
+     "BAX() + BAX() >> BAX2() @ k/(1+amount(members_0_1))/(1+amount(members_1_2))"
+     "/(1+amount(subj_3))/(1+amount(subj_4))", (), "no path leads from"),
+    # A row is told with those taking on what it makes, itself and on the way, as one row is.
+    *[((*_ACS, *rows), f"{_ACS_LAW}{rate}", (), {"activated_by": ["POXB", "ACSS2", *names[0]],
+                                                "inhibited_by": names[1], "modulated_by": names[2]})
+      for rows, rate, names in (
+        (("c: ACETATE + ATP -> ACCOA + ADP by ACKA",), "*(1+amount(subj_2))", (["ACKA"], [], [])),
+        ((_ACKA, "d: ACP -> ACCOA by PTA"), "*(1+amount(subj_2))*(1+amount(subj_3))",
+         (["ACKA", "PTA"], [], [])),
+        ((_ACKA, "d: ACP -> ACCOA by PTA", "e: SRC activates ACKA"),
+         "*(1+amount(subj_2))*(1+amount(subj_3))*(1+amount(subj_4))",
+         (["ACKA", "PTA", "SRC"], [], [])),
+        ((_ACKA, "d: ACP -> ACY by H", "e: ACY -> ACCOA by PTA"),
+         "*(1+amount(subj_2))*(1+amount(subj_3))*(1+amount(subj_4))",
+         (["ACKA", "H", "PTA"], [], [])),
+        # In one row or two.
+        (("c: ACKA + ACETATE -> AA", "e: AA + ATP -> ACKA + ACP + ADP", "d: ACP -> ACCOA by PTA"),
+         "*(1+amount(obj_from_0_2))*(1+amount(subj_4))", (["ACKA", "PTA"], [], [])),
+        (("c: ACETATE + N -> ACP", "d: ACP -> ACCOA by PTA"),
+         "*(1+amount(obj_from_1_2))*(1+amount(subj_3))", (["N", "PTA"], [], [])),
+        ((_ACKA, "d: ACP -> ACCOA by PTA", "e: ACP -> W by H"),
+         "*(1+amount(subj_2))*(1+amount(subj_3))/(1+amount(subj_4))", (["PTA"], ["H"], ["ACKA"])))],
+    # Giving back what rows beside made it of is no gain by what a molecule does elsewhere.
+    *[((_PKM, *rows),
+       f"PEP() + ADP() >> PYR() + ATP() @ k*amount(subj_0)/(1+amount(subj_1)){rate}", (),
+       {"activated_by": ["PKM", *names[0]], "inhibited_by": names[1]}) for rows, rate, names in (
+        ((_GPT, "c: ALA -> PYR by GPT2", "i: ALA inhibits PKM"),
+         "*(1+amount(subj_2))/(1+amount(subj_3))", (["GPT2"], ["GPT", "ALA"])),
+        ((_GPT, "c: ALA -> ALB by GPT2", "d: ALB -> PYR by GPT3", "i: ALA inhibits PKM"),
+         "*(1+amount(subj_2))*(1+amount(subj_3))/(1+amount(subj_4))",
+         (["GPT2", "GPT3"], ["GPT", "ALA"])),
+        ((_GPT, "c: ALA -> PYR by GPT2", "i: ALA activates PKM"),
+         "*(1+amount(subj_2))*(1+amount(subj_3))", (["ALA", "GPT2"], ["GPT"])),
+        ((_GPT, "c: ALA -> PYR by GPT2"), "*(1+amount(subj_2))*(1+amount(obj_from_0_2))",
+         (["ALA", "GPT2"], ["GPT"])),
+        (("b: PYR + NADH -> LAC + NAD by LDHA", "c: LAC -> PYR by LDHB", "i: LAC inhibits PKM"),
+         "*(1+amount(subj_2))/(1+amount(subj_3))", (["LDHB"], ["LDHA", "LAC"])))],
+    # One claim whatever makes its input anew: only what a row takes or makes itself counts.
+    (("a: ACCOA -> MALCOA by ACACA", "b: ACAT1 + ACCOA -> E1", "c: E1 + ACCOA -> E2",
+      "d: E2 -> ACAT1 + ACACCOA + COA", "e: E1 -> ACAT1 + ACCOA"),
+     "ACCOA() >> MALCOA() @ k/(1+amount(obj_from_0_1))", (), {"inhibited_by": ["ACAT1"]}),
+    # An activity the scheme leaves open, turned either way by its own steps or another's.
+    *[(("a: RAF1{pS338, activity:on} -> B by E", "b: SRC activates RAF1{pS338}",
+        "c: PAK1 phosphorylates RAF1 at S338", "d: PP2A dephosphorylates RAF1 at S338"),
+       f"RAF1(S338='u'{off}) >> B() @ k*amount(subj_1)*amount(enz_2)/(1+amount(enz_3))", (),
+       {"activated_by": ["SRC", "PAK1"], "inhibited_by": ["PP2A"]})
+      for off in ("", ", activity='inactive'")],
+    # What copies itself is made of itself.
+    (("b: RNA -> RNA + RNA by NS5B", "a: CORE + RNA -> VIRION"),
+     "CORE() >> VIRION() @ k*amount(subj)*amount(obj_from_0)", (),
+     {"activated_by": ["NS5B", "RNA"]}),
+])
+def test_a_chain_answers_as_round_fifty_eight_found_it_should(rows, scheme, apart, verdict):
+    """Round fifty-eight."""
     _answers(rows, scheme, apart, verdict)
 
 

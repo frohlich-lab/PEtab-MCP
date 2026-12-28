@@ -950,8 +950,14 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                            for t in [*taken_and_made(row)[0], *_subjects(row)]
                            if not net.fed(t, k)}
         led = shown(read := [agents[s.name] for s in value.free_symbols if s.name in agents])
-        for x, i in ((x, i) for x in read for i in sorted(net.forms(x) - taken - formed)):
-            if made := net.made_of_nothing(i):
+
+        def of_nothing(x: Agent) -> set[int]:
+            """The steps making ``x``, some form of it not the reaction's, of nothing."""
+            return next((by for i in sorted(net.forms(x) - taken - formed)
+                         if (by := net.made_of_nothing(i))), set())
+
+        for x in read:
+            if made := of_nothing(x):
                 raise MechanismError(
                     f"binding {prefix!r}: its rate reads {_agent_said(x)}, which "
                     f"{sorted(rows[j] for j in made)} make of nothing, so they add nothing to it: "
@@ -960,7 +966,7 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                 of or k not in constant)]:
             k, of = next(((k, of) for k in apart if (of := [
                 x for x in {name_key(x): x for x in [*acts[k], *agents.values()]}.values()
-                if k in shown([*read, x])])), (apart[0], []))
+                if k in shown([*read, x]) and not of_nothing(x)])), (apart[0], []))
             raise MechanismError(
                 f"binding {prefix!r}: row {rows[k]!r} folds into its rate with nothing carrying "
                 "its effect: "
@@ -1823,9 +1829,16 @@ def _composed(over: tuple[Statement, ...], left: list, right: list) -> Composed:
 
 
 def _said_reaction(over: tuple[Statement, ...], taken: list, made: list,
-                   full: bool = False) -> str:
+                   but: set[tuple[str, str]] | None = None) -> str:
     """A reaction of the rows ``over`` as their notation writes it, ``taken`` and ``made`` each
-    ``(species, how many)``, in the states they are in but, not ``full``, their start."""
+    ``(species, how many)``, in the states they are in but their start, or, given, the sites
+    ``but``."""
+    def left_open(cp: pysb.ComplexPattern) -> pysb.ComplexPattern:
+        return pysb.ComplexPattern([mp.monomer({
+            site: value for site, value in mp.site_conditions.items()
+            if (mp.monomer.name, site) not in but or not isinstance(value, str)
+        }) for mp in cp.monomer_patterns], cp.compartment) if but else cp
+
     def plainly(a: Agent) -> Agent:
         a.mods = [m for m in a.mods if m.is_modified]
         a.activity = a.activity if a.activity is not None and a.activity.is_active else None
@@ -1835,8 +1848,8 @@ def _said_reaction(over: tuple[Statement, ...], taken: list, made: list,
         return a
 
     return " -> ".join(" + ".join(
-        (f"{n:.3g} " if abs(n - 1) > 1e-6 else "") + _agent_said(a if full else plainly(a))
-        for (_, n), a in zip(side, _as_agents(over, [x for x, _ in side]))) or "nothing"
+        (f"{n:.3g} " if abs(n - 1) > 1e-6 else "") + _agent_said(plainly(a) if but is None else a)
+        for (_, n), a in zip(side, _as_agents(over, [left_open(x) for x, _ in side]))) or "nothing"
         for side in (taken, made))
 
 

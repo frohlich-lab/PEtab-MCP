@@ -190,13 +190,23 @@ Principles to hold onto when extending this package.
   (LPIN1 of `PA -> DAG by LPIN1` beside `PA activates PLCG1`, `PC -> DAG by PLCG1`; CS of `2 ACCOA
   -> OAA`, which runs through `OAA + ACCOA -> CIT by CS`). A row beside using up what the reaction
   makes works against it (PP2A, and FBXW7 of `FBXW7 decreases CCNE1{pT380}`, beside `CDK2
-  phosphorylates CCNE1 at T380`; G of `P + G -> PG` beside `S -> P by E`), one making it, all it
-  makes but by-products, for it (J of `J increases P` beside `S -> P by E`, not `S -> P + Q by
-  E`, which a drain of
-  P alone still works against: more of one product is no more of the reaction); an
-  enzyme that rows beside alone hold and give back is told by all its round does (NS5B of `NS5B +
+  phosphorylates CCNE1 at T380`; G of `P + G -> PG` beside `S -> P by E`), one making it, all that
+  one step makes of it but by-products, for it (J of `J increases P` beside `S -> P by E`, not `S ->
+  P + Q by E`, which a drain of
+  P alone still works against: more of one product is no more of the step making both; but IL6 of
+  `IL6 increases G3P`, or of `IL6 increases BPG`, beside `FBP -> DHAP + G3P`, `DHAP -> GOLP`,
+  `G3P -> BPG`, whose last step makes BPG alone); a row beside is told with those beside that take
+  on what it makes, itself and on the way, as one row would be (ACKA of `ACETATE + ATP -> ACP +
+  ADP`, `ACP -> ACCOA` beside `PYR -> ACETATE`, `ACETATE -> ACCOA`, an activator, for all the
+  acetate it uses up);
+  what only gives back what a row beside took tells nothing of a molecule that does more elsewhere
+  (ALA of `PYR -> ALA`, `ALA -> PYR` and `ALA inhibits PKM` beside `PEP + ADP -> PYR + ATP by PKM`,
+  an inhibitor); an
+  enzyme that rows beside alone hold and give back is told, itself and on the way, by all its round
+  does (NS5B of `NS5B +
   RNA -> RC`, `RC -> NS5B + RNA + RNA` beside `DNA -> RNA by POLR2A`, an activator, whether RC may
-  also come apart or not); of
+  also come apart or not), that does what its other rows do not alone (not DEC's, holding the XIAP
+  that HTRA2 turns to XC, held or not); of
   those doing neither, one that, of what the product is made of on the way, runs steps back and uses
   things up works against it (LDH, the NADH of GAPDH and MDH1; PPP2CA, one mark of a FOXO3 three
   kinases mark), one that runs steps on and makes things for it (XFP of `X5P -> G3P + ACP by XFP`
@@ -218,13 +228,15 @@ Principles to hold onto when extending this package.
   Beside something else, what it takes and leaves inactive (K of `K{activity:on} +
   C{activity:off} -> K{activity:off} + C{activity:on}`) is not what the reaction makes, nor what
   some of the rows make without another of these, and not that without it, leaving all its steps and
-  their ways back hand each other as it was, by no source of it nor drain of that one (not the GOLP
+  their ways back hand each other as it was, by no source of it nor drain of that one or of what it
+  is made of, a round again one row (not the GOLP
   of `FBP -> DHAP + G3P`, `DHAP -> GOLP`, for all that GAPDH uses up the G3P)
   (the ADP of two kinases, which compete for ATP, or of
   PFKL's `F6P + ATP -> FBP + ADP`: ALDOA's `FBP -> DHAP + G3P`, a step on every way through, is an
   activator, FBP1's way back `FBP -> F6P + PI` an inhibitor; the BPG GAPDH makes with LDH, and no
   MAL), but for the rows that lead to nothing else (BTRC, using up the IKBAP of `NI -> NFKB + IKBAP
-  by IKBKB`, an inhibitor), and the inputs of these rows alone (not X of `X inhibits IKBKB` and
+  by IKBKB`, an inhibitor, as USP15 is, turning the IKBUB of `NI -> NFKB + IKBUB` back into that),
+  and the inputs of these rows alone (not X of `X inhibits IKBKB` and
   `IKBUB -> IKBAP by X`, an inhibitor); a reaction making nothing is asked
   for its last steps, those leading on
   to no other (`CS ->

@@ -917,17 +917,22 @@ def _takes_folded(emission: M.Emission, over: list[Statement],
             continue
         head = f"Binding {JOIN.join(emission.joint)!r} takes `{M._agent_said(x)}`, which "
         if by := [i for i, of in enumerate(given) if M._feeds(of, x)]:
-            roles = dict.fromkeys(f"`{role}`" for i in by for t, role in taken_roles(over, i)
-                                  if not any(M._feeds(given[j], t) for j in by if j != i))
+            its = [(t, role) for i in by for t, role in taken_roles(over, i)
+                   if not any(M._feeds(given[j], t) for j in by if j != i)]
+            roles = dict.fromkeys(f"`{role}`" for _, role in its)
+            more = any(M._states(x).keys() - M._states(t).keys() for t, _ in its
+                       if t.name == x.name)
             names, one = " and ".join(repr(emission.joint[i]) for i in by), len(by) == 1
             return (head + f"its row{'s' * (not one)} {names} make{'s' * one}, folded away: in its "
                     f"scheme write what {'that row takes' if one else 'those take'}"
-                    + f", {' and '.join(roles)}" * bool(roles) + ".")
+                    + f", {' and '.join(roles)}" * bool(roles) + ", its other states kept" * more
+                    + ".")
+        # A state no row takes it in is a slip, not a form to seed.
+        mine = [(i, t, role) for i in range(len(over)) for t, role in taken_roles(over, i)
+                if t.name == x.name]
+        slip = not M._states(x).items() <= {of for _, t, _ in mine for of in M._states(t).items()}
         as_ = next((f", or in its scheme write {x.name} as row {emission.joint[i]!r} takes it, "
-                    f"`{role}`" for i in range(len(over))
-                    for mine in [[(t, r) for t, r in taken_roles(over, i) if t.name == x.name]]
-                    if not any(M._states(x).items() <= M._states(t).items() for t, _ in mine)
-                    for t, role in mine if M._compatible(t, x, set())), "")
+                    f"`{role}`" for i, t, role in mine if slip and M._compatible(t, x, set())), "")
         return f"{head}nothing forms: seed it{as_}."
     return None
 
