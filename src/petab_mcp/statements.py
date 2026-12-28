@@ -310,26 +310,6 @@ def rows_key(over: tuple[Statement, ...]) -> tuple[str, ...]:
                             sort_keys=True) for s in over)
 
 
-def bound_by(row: dict) -> str:
-    """The key of the binding a statements record's ``row`` is built for, once per binding naming
-    it: its own prefix, or the joint binding's (``r1+r2``)."""
-    return JOIN.join((row.get("emission") or {}).get("joint") or [row["prefix"]])
-
-
-def written_last(row: dict) -> bool:
-    """Whether ``row`` is the row its binding's emission is kept on (:func:`bound_by`): its own, or
-    the one a joint binding names last."""
-    return bound_by(row).split(JOIN)[-1] == row["prefix"]
-
-
-def row_regulators(row: dict) -> dict[str, list[Agent]]:
-    """The regulators a statements record's ``row`` is signed on, by kind: those the rows of its
-    joint binding imply, on the row its emission is kept on
-    (:attr:`mechanisms.Emission.implied`); none on any other."""
-    implied = (row.get("emission") or {}).get("implied") or {}
-    return {kind: [Agent._from_json(a) for a in given] for kind, given in implied.items()}
-
-
 def _catalyst(stmt: Statement) -> tuple[Agent | None, str]:
     """The agent that drives ``stmt`` without being changed by it, and the activity it does so with:
     an enzyme's implied by its modification (``kinase`` for a phosphorylation), a subject's as

@@ -80,7 +80,9 @@ Principles to hold onto when extending this package.
   C`, `C -> B`; a flux mode of its own that makes some of the product, however far before it it
   comes in, as PGM1's `G1P -> G6P` beside `GLC -> G6P -> F6P`, whatever other steps, drains or ways
   back there are, and whatever what it gives off beside that goes into, `Q + P -> W` after `X -> P +
-  Q`; not one only feeding a step of what the reaction takes, and from that, XFP's `X5P -> G3P +
+  Q`; not where all it uses beside is a drain's, INH of `INH + DHAP -> INHD` with `IL6 increases
+  FBP`;
+  not one only feeding a step of what the reaction takes, and from that, XFP's `X5P -> G3P +
   ACP`
   beside TKT's and TPI1's `R5P + X5P -> S7P + DHAP`, nor HK1's `GLC + ATP -> G6P + ADP` beside HK2's
   `GLC -> G6P`, nor LYN's `ATP -> ADP` on FCER1G before SYK's on LAT). A row beside is judged on the
@@ -188,7 +190,10 @@ Principles to hold onto when extending this package.
   BAD{-pS136} for `BCLXL binds BAD{-pS136}`, so less BAD{!BCLXL} for `PKA phosphorylates BAD{!BCLXL}
   at S155`. What a row does itself comes first. A step works for the reaction, whatever it uses up
   (LPIN1 of `PA -> DAG by LPIN1` beside `PA activates PLCG1`, `PC -> DAG by PLCG1`; CS of `2 ACCOA
-  -> OAA`, which runs through `OAA + ACCOA -> CIT by CS`). A row beside using up what the reaction
+  -> OAA`, which runs through `OAA + ACCOA -> CIT by CS`), and so does what turns it faster (K of `K
+  activates CS`), whatever then uses up more of what it makes (K of `K activates ALDOA` before
+  `DHAP -> GOLP`, `G3P -> BPG` and beside `GOLP + BPG -> LIPID`). A row beside using up what the
+  reaction
   makes works against it (PP2A, and FBXW7 of `FBXW7 decreases CCNE1{pT380}`, beside `CDK2
   phosphorylates CCNE1 at T380`; G of `P + G -> PG` beside `S -> P by E`), one making it, all that
   one step makes of it but by-products, for it (J of `J increases P` beside `S -> P by E`, not `S ->
@@ -196,14 +201,20 @@ Principles to hold onto when extending this package.
   P alone still works against: more of one product is no more of the step making both; but IL6 of
   `IL6 increases G3P`, or of `IL6 increases BPG`, beside `FBP -> DHAP + G3P`, `DHAP -> GOLP`,
   `G3P -> BPG`, whose last step makes BPG alone); a row beside is told with those beside that take
-  on what it makes, itself and on the way, as one row would be (ACKA of `ACETATE + ATP -> ACP +
-  ADP`, `ACP -> ACCOA` beside `PYR -> ACETATE`, `ACETATE -> ACCOA`, an activator, for all the
-  acetate it uses up);
-  what only gives back what a row beside took tells nothing of a molecule that does more elsewhere
+  on what it makes, itself and on the way, each way they do, as one row would be (ACKA of `ACETATE +
+  ATP -> ACP + ADP`, `ACP -> ACCOA` beside `PYR -> ACETATE`, `ACETATE -> ACCOA`, an activator, for
+  all the acetate it uses up, `ACP + ADP -> ACETATE + ATP` beside it or not; TPI1 of `DHAP -> Y`,
+  `Y -> G3P`, unsigned as in one row), but for those giving back all it took of the reaction;
+  its own way back alone changes nothing it is told by (CKB's `CRE + ATP -> PCR + ADP` beside
+  `F6P + ATP -> FBP + ADP`, an inhibitor for the ATP, with `PCR + ADP -> CRE + ATP`, in one row or
+  its enzyme's several, or without);
+  what only gives back what a row beside took, of the product or of what the reaction takes, tells
+  nothing of a molecule that does more elsewhere
   (ALA of `PYR -> ALA`, `ALA -> PYR` and `ALA inhibits PKM` beside `PEP + ADP -> PYR + ATP by PKM`,
   an inhibitor); an
   enzyme that rows beside alone hold and give back is told, itself and on the way, by all its round
-  does (NS5B of `NS5B +
+  does, and read as one row's is (E of `K increases X`, `E + X -> EX`, `EX -> E + P`; NS5B of
+  `NS5B +
   RNA -> RC`, `RC -> NS5B + RNA + RNA` beside `DNA -> RNA by POLR2A`, an activator, whether RC may
   also come apart or not), that does what its other rows do not alone (not DEC's, holding the XIAP
   that HTRA2 turns to XC, held or not); of
@@ -223,7 +234,10 @@ Principles to hold onto when extending this package.
   unsigned
   (K of `K phosphorylates S at S1` beside `K{-pT5} dephosphorylates S at S1`; AKT of `AKT
   phosphorylates GSK3B at S9`, `GSK3B{pS9} activates GSK3B` before `GSK3B{-pS9} phosphorylates GYS1
-  at S641`; RHOA of `RHOA activates DGKA`, `PA inhibits ITPKA` for `PIP2 -> PA + IP4`, though DGKA,
+  at S641`, as of `GSK3B{pS9} increases Y`, `Y -> GSK3B{-pS9}` for its second: how often a catalyst
+  turns no row says, so what it makes and what was changed before it are told apart, and together
+  only where they make all of several products; RHOA of `RHOA activates DGKA`, `PA inhibits
+  ITPKA` for `PIP2 -> PA + IP4`, though DGKA,
   a step, is an activator).
   Beside something else, what it takes and leaves inactive (K of `K{activity:on} +
   C{activity:off} -> K{activity:off} + C{activity:on}`) is not what the reaction makes, nor what
@@ -234,8 +248,11 @@ Principles to hold onto when extending this package.
   (the ADP of two kinases, which compete for ATP, or of
   PFKL's `F6P + ATP -> FBP + ADP`: ALDOA's `FBP -> DHAP + G3P`, a step on every way through, is an
   activator, FBP1's way back `FBP -> F6P + PI` an inhibitor; the BPG GAPDH makes with LDH, and no
-  MAL), but for the rows that lead to nothing else (BTRC, using up the IKBAP of `NI -> NFKB + IKBAP
-  by IKBKB`, an inhibitor, as USP15 is, turning the IKBUB of `NI -> NFKB + IKBUB` back into that),
+  MAL), but for the rows that use
+  it up (BTRC, the IKBAP of `NI -> NFKB + IKBAP` made again by `NFKB + IKBA -> NI`, an inhibitor,
+  as what activates it is, though CUL3's `NFKB + IKBAP -> NX` then takes less NFKB; CKM's `ADP ->
+  ATP` beside `F6P + ATP -> FBP + ADP`, as PTEN beside `PIP2 + ATP -> PIP3 + ADP`, but a step, so
+  an activator, of `F6P -> FBP`) or lead to nothing else,
   and the inputs of these rows alone (not X of `X inhibits IKBKB` and
   `IKBUB -> IKBAP by X`, an inhibitor); a reaction making nothing is asked
   for its last steps, those leading on
@@ -259,8 +276,9 @@ Principles to hold onto when extending this package.
   and NADH, is an activator beside IDH3; PI3K, marking the PIP2 of AKT{!PIP2}, uses none of it up).
   A row whose changes never reach it (a drug binding a target the next row takes bound or free
   alike) is refused, and so is a loss with no enzyme, where all it changes is the one thing it uses
-  up, the product, whatever else uses that up, or what no other row makes: `E -> X`, `S -> Q` or `P
-  -> X` beside `S -> P by E`, but not `M + E -> X`, which M drives, nor `R is degraded` between `TF
+  up, the product, whatever else uses that up, or what no other row makes, and what it turns that
+  into is only used up: `E -> X`, `S -> Q`, `P -> X`, or `P is methylated at R2` before `L decreases
+  P`, beside `S -> P by E`, but not `M + E -> X`, which M drives, nor `R is degraded` between `TF
   increases R` and `R increases PROT`. A chain of more forms than are followed
   (`influence._MOST_SPECIES`) has its inputs unsigned and no row refused, and the edit says so; one
   of more than the check can list is refused. A claim the maths would drop is refused: a conversion
@@ -279,7 +297,10 @@ Principles to hold onto when extending this package.
   refused and a sign that cannot be shown said. Each input is recorded as the kind the reaction's
   rate shows for every value of its names within their bounds: inhibited where it never rises with
   it, activated where it never falls, modulated where neither can be shown; a rate shown to move
-  against what the rows do is refused. That rate is the binding's one rule's, times what a turn of
+  against what the rows do is refused. What the rows do and what the rate shows are found apart, and
+  one function makes the kind and the refusal of the two (`regulation.decided`): where a binding's
+  rows make too many forms to follow, the rate alone is told, and the answer says so. That rate
+  is the binding's one rule's, times what a turn of
   it makes of the product, expanded alone from one molecule of each pattern it takes, no form
   another row makes, its products absent but where the rate reads them. A direction counts where
   sympy proves it and the rate, read at points across its names' ranges, moves no other way; it is
@@ -293,6 +314,12 @@ Principles to hold onto when extending this package.
   alone makes it that agent. Which inputs are agents is the problem author's call, made in the
   entity map, or the modeller's, made by such a seed; one mapped either way is read only as the
   agent it is.
+- **A binding is the unit, of one row or several.** It is built once, as one emission holding its
+  rows in its order, its reaction, rules, parameters, inputs and rate; a version records its rows
+  and its bindings apart, each binding with what it built, and a constraint is credited to bindings,
+  so neither which row is listed last nor a row's other bindings say anything of it. That record has
+  a format of its own (`provenance.STATEMENTS_FORMAT`): one of another format is refused by name,
+  its Antimony still read.
 - **A constraint is a claim the model must make.** A session may start with causal constraints
   (`--constraints`), statements rows without bindings, with `X does not affect Y` forbidding what it
   names; `make_changes` refuses a model that breaks one, a parameter edit included, since a bound

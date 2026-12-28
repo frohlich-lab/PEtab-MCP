@@ -41,7 +41,7 @@ from pysb.core import time
 from sympy.core.relational import Relational
 
 from .errors import MechanismError
-from .statements import JOIN, REGULATOR_NAME, REGULATORS, Composed
+from .statements import REGULATOR_NAME, REGULATORS, Composed
 
 logger = logging.getLogger(__name__)
 
@@ -346,11 +346,23 @@ def shown(rate: NetRate, stated: str, domain=None) -> int | None:
     return proven
 
 
-#: The kind a regulator is recorded as, by the way J is shown to move with it.
+#: The kind of an input, by the way it drives the reaction: down, up, or neither shown.
 RECORDED = {-1: "inhibited_by", 1: "activated_by", None: "modulated_by"}
+WAY = {kind: way for way, kind in RECORDED.items()}
 
 
-def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
+def decided(rows: int | None, rate: int | None) -> tuple[str, str | None]:
+    """What is made of an input by the two things known of it, each found without the other: the
+    way its ``rows`` drive the reaction (``None``: both ways, or, where the binding is
+    :attr:`mechanisms.Emission.unfollowed`, not asked), and the way the net ``rate`` moves with it
+    (``0``: proven not to; ``None``: neither way shown, for the reason the rate keeps). The kind it
+    is recorded as, which is the rate's to say, and why it is refused, if it is: ``unread``, the
+    rate not moving with it, or ``against``, moving the other way than its rows say."""
+    return RECORDED[rate or None], "unread" if rate == 0 else (
+        "against" if rate and rows == -rate else None)
+
+
+def record(model: pysb.Model, built, emissions, times=None) -> list:
     """Each binding's emission with its net rate J (``rate``, :func:`stored`), what
     J shows of each regulator its chain implies (:attr:`mechanisms.Emission.implied`; ``derived``,
     :func:`_signed`) and of each input its reaction takes (``rate``'s ``coefficients``,
@@ -360,16 +372,13 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
 
     Refused only on what is shown: a regulator J does not change with (:func:`_unseen`); one nothing
     in the model forms is refused before (:func:`problem_sbml.to_antimony`). Where a row has no one
-    net rate, nothing is claimed, the reason kept. ``rows`` are :func:`mechanisms.assemble`'s,
-    ``model`` the rows' rules as written, each binding's read on a model of its own
+    net rate, nothing is claimed, the reason kept. ``built`` are the :class:`mechanisms.Binding` of
+    each, ``model`` the rows' rules as written, each binding's read on a model of its own
     (:func:`binding_model`), ``time`` over ``times`` (:func:`times`)."""
     out = []
-    for (_, policy, prefix, *_), emission in zip(rows, emissions):
-        if not emission.joint or prefix != emission.joint[-1]:
-            out.append(emission)
-            continue
-        own = binding_model(model, emission.rules)
-        taken = _taken(own, emission)
+    for b, emission in zip(built, emissions):
+        own = binding_model(model, emission.rules) if emission.joint else None
+        taken = _taken(own, emission) if emission.joint else []
         positions = [f"{kind}_{i}" for kind, on in emission.implied.items() for i in range(len(on))]
         if not (taken or positions):
             out.append(emission)
@@ -381,16 +390,16 @@ def record(model: pysb.Model, rows: list[tuple], emissions, times=None) -> list:
         except MechanismError as exc:
             data = {"none": str(exc)}
         except Exception:  # noqa: BLE001 - a check that breaks claims nothing; never a crash
-            logger.exception("row %r: reading its net rate failed", prefix)
+            logger.exception("binding %r: reading its net rate failed", b.key)
             data = {"none": "its net rate could not be read", "failed": True}
         if claims := [says | {"by": key} for key, says, _ in taken if says["want"]]:
             data["coefficients"] = claims
-        data, derived, ways = _signed(data, positions, prefix, span=times)
-        if unseen := next((s for s in positions if ways.get(s) == 0), None):
+        data, derived, ways = _signed(data, positions, b.key, span=times)
+        if unseen := next((s for s in positions if decided(None, ways.get(s))[1]), None):
             stated = {k: [Agent._from_json(a) for a in on] for k, on in emission.implied.items()}
-            raise MechanismError(_unseen(rate, emission, policy, stated, unseen))
+            raise MechanismError(_unseen(rate, emission, b.policy, stated, unseen))
         for says in data.get("coefficients", ()):
-            if says["way"] == 0 and rate.regulators[says["by"]]:  # read, and J the same
+            if decided(None, says["way"])[1] and rate.regulators[says["by"]]:  # read, J the same
                 raise MechanismError(
                     f"binding {says['binding']!r}: {says['says']}, but the net rate of that "
                     "reaction, its products absent, does not change with it: read it in a step the "
@@ -407,7 +416,7 @@ def _taken(own: pysb.Model, emission) -> list[tuple[str, dict, tuple[set[int], s
     what the rate reads beside is theirs to sign."""
     from .mechanisms import _agent_said
 
-    binding, inputs = JOIN.join(emission.joint), {}
+    binding, inputs = emission.prefix, {}
     rules = [rx for rx in own.reactions if set(rx["rule"]) & set(emission.rules)]
     for driver in emission.drivers:
         agent = Agent._from_json(driver["agent"])
@@ -612,7 +621,7 @@ def _signed(data: dict, positions: list[str], prefix: str, problem=None, span=No
             data, ways = data | {"failed": True}, {}
     if "coefficients" in data:
         data["coefficients"] = [c | {"way": ways.get(c["by"])} for c in data["coefficients"]]
-    kinds = {s: RECORDED[ways.get(s) or None] for s in positions}
+    kinds = {s: decided(None, ways.get(s))[0] for s in positions}
     return data, {s: kind for s, kind in kinds.items() if s.rpartition("_")[0] != kind}, ways
 
 
@@ -761,38 +770,34 @@ def _ranged(name: str, low: float, high: float, domain: dict) -> sympy.Expr:
     return sympy.Symbol(name, real=True)
 
 
-def resign(record: dict, problem) -> tuple[dict, int, list[str]]:
-    """``record`` (a version's statements record) with each row's regulators signed again on
+def resign(record: dict, problem) -> tuple[dict, list[str]]:
+    """``record`` (a version's statements record) with each binding's regulators signed again on
     ``problem``'s parameter table, conditions and measurements (:func:`_signed`): the kinds a
     version records are its own bounds', so a bound or a scale an edit changes can change them.
-    Never refuses. A row built before its net rate was kept with it (provenance older than this)
-    keeps the kinds it had: unsigned, not downgraded. Returns the record, the prefixes of the rows
-    the check failed on (each logged, each claiming no direction, their count kept in the record as
-    ``regulator_check_failures`` while there are any), and those of the rows left unsigned."""
-    from .statements import row_regulators
-
-    record, failed, unsigned = deepcopy(record), [], []
-    for row in record.get("rows", []):
-        emission, prefix = row.get("emission") or {}, row.get("prefix")
-        positions = [f"{kind}_{i}" for kind, on in row_regulators(row).items()
-                     for i in range(len(on))]
-        if not (data := emission.get("rate") or {}):
-            unsigned += [prefix] if positions else []
+    Never refuses. Returns the record and the keys of the bindings the check failed on (each logged,
+    each claiming no direction, their count kept in the record as ``regulator_check_failures`` while
+    there are any)."""
+    record, failed = deepcopy(record), []
+    for key, binding in record["bindings"].items():
+        emission = binding["emission"]
+        if not (data := emission["rate"]):
             continue
         built = {k: v for k, v in data.items() if k != "failed" or "J" not in data}
-        emission["rate"], emission["derived"], _ = _signed(built, positions, prefix, problem)
-        failed += [prefix] if emission["rate"].get("failed") else []
+        positions = [f"{kind}_{i}" for kind, on in emission["implied"].items()
+                     for i in range(len(on))]
+        emission["rate"], emission["derived"], _ = _signed(built, positions, key, problem)
+        failed += [key] if emission["rate"].get("failed") else []
     if failed:
         record["regulator_check_failures"] = len(failed)
     else:
         record.pop("regulator_check_failures", None)
-    return record, failed, unsigned
+    return record, failed
 
 
 def _unseen(rate: NetRate, emission, policy, stated, s: str) -> str:
     """The refusal of a regulator J (``rate``) does not change with."""
     return (
-        f"binding {JOIN.join(emission.joint)!r}: {policy!r} reads `{_said(s, stated)}`, and the "
+        f"binding {emission.prefix!r}: {policy!r} reads `{_said(s, stated)}`, and the "
         "net rate of its reaction, "
         "its products absent, " + (
             "is 0: what it does needs the product present. Put that on a row of its own"

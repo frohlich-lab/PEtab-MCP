@@ -484,12 +484,12 @@ class PetabSession:
             self.apply_version(self.provenance.current_version)
             # ...and the mechanisms the run wrote, off every version's record, since a row naming
             # one must still build and none may be redefined: those its call wrote, which a row
-            # need not use, and those its rows used (a record may predate `mechanisms`). Oldest
+            # need not use, and those its rows used, of an earlier call. Oldest
             # first, so the first definition of a name wins, as it does live.
             for meta in self.provenance.list_versions():
                 record = self.provenance.get_statements(meta["version"]) or {}
                 for d in record.get("mechanisms", []) + [
-                    row["mechanism"] for row in record.get("rows", []) if "mechanism" in row
+                    b["mechanism"] for b in record.get("bindings", {}).values() if "mechanism" in b
                 ]:
                     self.mechanisms.setdefault((d["statement_type"], d["policy"]), d)
             # ...and seed the best-score checkpoint from the prior events, so the first commit after
@@ -966,12 +966,13 @@ class PetabSession:
         """
         with self.lock:
             snap = self.provenance.get_version(version)
+            record = self.provenance.get_statements(version)  # refused before anything moves
             self._set_model_from_antimony(snap["model_antimony"])
             self.problem.parameter_df = self.provenance.get_parameter_df(version)
             self.simulation = _with_fitted_values(snap.get("simulation"), self.problem.parameter_df)
             self.version_score = (self.problem_hash(), snap.get("neg_log_likelihood"))
             # The rows move WITH the model.
-            self.model_statements = self.provenance.get_statements(version)
+            self.model_statements = record
             self.pins = dict(self.provenance.get_meta(version).get("pins") or {})
             # Restore this version's fit artifacts too: the optimization traces/results are
             # persisted per version (``None`` for legacy/unfitted versions), so a rollback or

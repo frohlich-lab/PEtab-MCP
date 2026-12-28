@@ -42,6 +42,12 @@ from typing import Any
 #: The layout a store's ``FORMAT`` file names (see the module docstring).
 STORE_FORMAT = "petab-v2"
 
+#: The layout of a statements record (``statements.json``, its ``format``): its ``rows`` each
+#: ``{prefix, statement}``; its ``bindings`` by key (``r1``, ``r1+r2``), each its policy and
+#: parameters (:func:`binding_of`), what it built (``emission``), the ``mechanism`` it was written
+#: with; and what else :func:`operations.statements_to_antimony` was given.
+STATEMENTS_FORMAT = 2
+
 #: What :meth:`ProvenanceStore.get_version` can add to a version's meta, model and parameters: the
 #: fit's per-point records (``simulations.json``) and its starts with their traces
 #: (``optimization.json``), each far larger than the rest.
@@ -79,30 +85,25 @@ def model_diff(before: str, after: str, fromfile: str = "", tofile: str = "") ->
 
 
 def binding_of(row: dict[str, Any]) -> dict[str, Any]:
-    """A row's binding as a statements record keeps it, ``{policy, parameters?}``, from a row that
-    carries its ``policy`` and ``parameters``."""
+    """A binding as it is written, ``{policy, parameters?}``, of what carries both: a row to build,
+    a statements record's binding."""
     return {"policy": row["policy"]} | (
         {"parameters": dict(row["parameters"])} if row.get("parameters") else {}
     )
 
 
 def statements_record(record: dict[str, Any] | None) -> dict[str, Any] | None:
-    """A stored statements record (``statements.json``) as the server reads it now: its ``rows``
-    each the statement, and its ``bindings`` each row's policy and parameter bindings by prefix
-    (:func:`operations.statements_to_antimony`). A record stored before the two were given apart
-    kept each row's ``policy`` and ``parameters`` on the row, and is read as the same rows and
-    bindings, so a resume, a ``base_version`` fork or ``get_model`` of an older version reads it
-    as it was."""
-    if not record or "bindings" in record:
-        return record
-    split = {"policy", "parameters"}
-    return {
-        **record,
-        "rows": [
-            {k: v for k, v in row.items() if k not in split} for row in record.get("rows", [])
-        ],
-        "bindings": {row["prefix"]: binding_of(row) for row in record.get("rows", [])},
-    }
+    """A stored statements record (``statements.json``), refused in any other layout than
+    :data:`STATEMENTS_FORMAT`: what an earlier server recorded of a binding is not what this one
+    reads there."""
+    if record and (found := record.get("format", 1)) != STATEMENTS_FORMAT:
+        from .errors import PetabMcpError
+
+        raise PetabMcpError(
+            f"this version's statements are recorded in format {found}, not {STATEMENTS_FORMAT}: "
+            "an earlier server wrote them, and they can be neither read nor resumed. Its Antimony "
+            "(`model.ant`) still reads. Start the server with a fresh --provenance-dir.")
+    return record
 
 
 def _now() -> str:

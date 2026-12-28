@@ -11,10 +11,10 @@ from indra.statements import (
     ModCondition,
     Phosphorylation,
 )
+from laws import to_antimony
 from petab.v1.models.sbml_model import SbmlModel
 
 from petab_mcp import operations as O
-from petab_mcp import problem_sbml as PS
 from petab_mcp.errors import MechanismError, ModelUpdateError
 from petab_mcp.mechanisms import INDRA_DEFAULT
 from petab_mcp.statements import PopulationTransition
@@ -24,7 +24,7 @@ def test_an_input_that_binds_is_its_free_form():
     """A drug the conditions set binds its target. Named as the free form under an anonymous id,
     with `Fsk` the sum over it and the complex, the condition target set nothing. It starts at what
     the periods set, with no `forskolin_init` of its own."""
-    antimony, _ = PS.to_antimony(
+    antimony, _ = to_antimony(
         [(Complex([Agent("forskolin"), Agent("ADCY")]), INDRA_DEFAULT, "r1")],
         {"Fsk": Agent("forskolin")},
         targets=frozenset({"Fsk"}),
@@ -40,7 +40,7 @@ def test_an_input_that_binds_is_its_free_form():
 def test_a_started_state_the_rows_make_is_named_too():
     """A species the conditions set and the rows make from another has no start of its own to
     name; looking it up there crashed the build."""
-    antimony, _ = PS.to_antimony(
+    antimony, _ = to_antimony(
         [(PopulationTransition(Agent("naive"), Agent("effector")), "mass_action", "r1")],
         {"naive": Agent("naive"), "effector": Agent("effector")},
         targets=frozenset({"effector"}),
@@ -53,7 +53,7 @@ def test_a_seed_at_a_condition_target_makes_its_agent_that_input():
     """A seed `forskolin = Fsk` was an initial assignment, which never saw a dose set after
     pre-equilibration (PEtab-MCP#192). At the id alone it is the input, as an entity-map entry
     is: the species takes the id, empty until a period sets it."""
-    antimony, _ = PS.to_antimony(
+    antimony, _ = to_antimony(
         [(Complex([Agent("forskolin"), Agent("ADCY")]), INDRA_DEFAULT, "r1")],
         {},
         seeds=[("forskolin", Agent("forskolin"), "Fsk")],
@@ -98,7 +98,7 @@ def test_no_condition_target_is_held(row, agent, target):
     bind them. Held on the boundary while no row made or converted them into another monomer,
     they were never depleted: nll 4963.76 where it scored 2379.369 (PEtab-MCP#246). Whatever the
     rows do, the species each period sets is an ordinary one."""
-    antimony, _ = PS.to_antimony(
+    antimony, _ = to_antimony(
         [row], {}, seeds=[("s", agent, target)], targets=frozenset({target})
     )
     model = SbmlModel.from_antimony(antimony)
@@ -108,7 +108,7 @@ def test_no_condition_target_is_held(row, agent, target):
 def test_a_condition_target_names_its_species_before_a_readout_does():
     """With a readout of the same species in the entity map ahead of it, the target became a rule
     over that readout, `dose := D_obs`, which no period can set (review of PEtab-MCP#199)."""
-    antimony, _ = PS.to_antimony(
+    antimony, _ = to_antimony(
         [(IncreaseAmount(Agent("D"), Agent("B")), INDRA_DEFAULT, "r1")],
         {"D_obs": Agent("D"), "B": Agent("B")},
         seeds=[("D", Agent("D"), "dose")],
@@ -126,7 +126,7 @@ _PHOSPHO = Agent("forskolin", mods=[ModCondition("phosphorylation", "S", "10")])
 def test_a_started_input_is_the_state_its_own_seed_writes():
     """Another seeded state of the input's agent, seeded after it, took the target's id: the
     periods dosed the phosphorylated drug instead of the free one (review of PEtab-MCP#199)."""
-    antimony, _ = PS.to_antimony(
+    antimony, _ = to_antimony(
         [(Complex([Agent("forskolin"), Agent("ADCY")]), INDRA_DEFAULT, "r1")],
         {},
         seeds=[("forskolin", Agent("forskolin"), "Fsk"), ("p", _PHOSPHO, 5)],
@@ -138,7 +138,7 @@ def test_a_started_input_is_the_state_its_own_seed_writes():
 
 def test_a_seed_at_an_input_another_agent_is_is_refused():
     with pytest.raises(ModelUpdateError, match="which is already forskolin"):
-        PS.to_antimony(
+        to_antimony(
             [(Complex([Agent("FSK"), Agent("ADCY")]), INDRA_DEFAULT, "r1")],
             {"Fsk": Agent("forskolin")},
             seeds=[("FSK", Agent("FSK"), "Fsk")],
@@ -150,7 +150,7 @@ def test_a_binding_reads_no_input_a_seed_made_a_species():
     """The species is read where its agent is named, and the refusal names the seed that mapped
     it, not the entity map."""
     with pytest.raises(MechanismError, match="the entity map, `amounts` or a seed at its id"):
-        PS.to_antimony(
+        to_antimony(
             [
                 (Complex([Agent("FSK"), Agent("ADCY")]), INDRA_DEFAULT, "r1"),
                 (IncreaseAmount(None, Agent("X")), INDRA_DEFAULT, "r2", {"kf": "k*Fsk"}),
@@ -187,7 +187,7 @@ def test_after_pre_equilibration_only_a_rate_or_an_input_sees_the_dose(
     (PEtab-MCP#192)."""
     from petab_mcp.engine import AmiciEngine
 
-    antimony, _ = PS.to_antimony(rows, {"B": Agent("B")}, seeds=seeds, targets=frozenset({"dose"}))
+    antimony, _ = to_antimony(rows, {"B": Agent("B")}, seeds=seeds, targets=frozenset({"dose"}))
     O.set_model(dosed_session, antimony, justification="B made at a dosed rate")
     engine = AmiciEngine(dosed_session, build_root=str(amici_build_root))
     simulated = [r["simulation"] for r in engine.evaluate_objective()["simulations"]]

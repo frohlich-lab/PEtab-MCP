@@ -78,6 +78,7 @@ from indra.statements import (
     Transphosphorylation,
     get_all_descendants,
     modclass_to_modtype,
+    stmts_from_json,
 )
 from indra.assemblers.pysb.assembler import _n, get_site_pattern
 from indra.assemblers.pysb.sites import get_binding_site_name
@@ -110,21 +111,47 @@ from .statements import (
     PopulationTransition,
     name_key,
     named_agents,
+    with_defaults,
 )
 from .statements import roles as statement_roles
 
 
 @dataclass(frozen=True)
+class Binding:
+    """What is built once: the statements ``over`` of the rows its ``key`` names, one or several
+    (``r1+r2``, :data:`statements.JOIN`) in its order, under one policy, its ``parameters`` as they
+    are bound (:func:`bind`)."""
+
+    key: str
+    over: tuple[Statement, ...]
+    policy: str
+    parameters: dict | None = None
+
+    @property
+    def claim(self) -> Statement | tuple[Statement, ...]:
+        """What its entry is of: its row's statement, or its rows'."""
+        return self.over if len(self.over) > 1 else self.over[0]
+
+
+def bindings(statements: dict[str, dict], given: dict[str, dict]) -> list[Binding]:
+    """The bindings ``given``, each its ``policy`` and ``parameters`` by its key, each over its own
+    of the ``statements``, INDRA's JSON by row (:func:`operations.bound_rows`)."""
+    return [Binding(key, tuple(stmts_from_json([
+        with_defaults(statements[p]) for p in key.split(JOIN)])), b["policy"], b.get("parameters"))
+        for key, b in given.items()]
+
+
+@dataclass(frozen=True)
 class Emission:
-    """What one instantiation added. The binding record, and the unit ``revise`` addresses."""
+    """What one binding's instantiation added."""
 
     entry: tuple[str, str]
+    #: The binding's key (:class:`Binding`), which its rules and parameters are named by.
     prefix: str
-    roles: dict[str, str]
     rules: tuple[str, ...]
     parameters: tuple[str, ...]
-    #: The row's binding (:func:`bind`): kind -> the shared id or the number that replaced
-    #: ``<prefix>_<kind>``. Empty for a row that binds nothing.
+    #: Its parameter binding (:func:`bind`): kind -> the shared id or the number that replaced
+    #: ``<prefix>_<kind>``.
     bound: dict[str, str | float] = field(default_factory=dict)
     #: The sites the row's scheme (:mod:`schemes`) gave molecules that had none such, and no
     #: earlier row's scheme had: molecule -> site -> its states (none for a binding site).
@@ -133,35 +160,41 @@ class Emission:
     #: the amount as the rate writes it (``ERK{pY187}``, ``sub(T202='p')``), which the model must
     #: form (:func:`problem_sbml.to_antimony`).
     amounts: dict[str, str] = field(default_factory=dict)
-    #: The regulators the row's chain implies (:attr:`implied`) whose kind its net rate records
+    #: The regulators its chain implies (:attr:`implied`) whose kind its net rate records
     #: otherwise (:func:`regulation.record`), by the kind implied and position:
     #: ``modulated_by_0`` -> ``inhibited_by``, ``inhibited_by_1`` -> ``modulated_by``.
     derived: dict[str, str] = field(default_factory=dict)
     #: What the regulators are signed on, kept to sign them again on another version's bounds:
-    #: the row's net rate and the amounts each regulator reads (:func:`regulation.stored`), or
+    #: its net rate and the amounts each regulator reads (:func:`regulation.stored`), or
     #: why it has none.
     rate: dict = field(default_factory=dict)
-    #: The rows one joint binding builds with this one (:data:`statements.JOIN`), its own among
-    #: them, all sharing its rules and parameters; empty for a row bound alone.
-    joint: tuple[str, ...] = ()
-    #: For the row a joint binding is kept on, the one it is written with last, the drivers of its
-    #: reaction its rate reads (:func:`_coarse_grained`), by kind, each agent's JSON: signed and
-    #: traced (:func:`statements.row_regulators`).
+    #: Of a joint binding, the drivers of its reaction its rate reads (:func:`_coarse_grained`), by
+    #: kind, each agent's JSON: signed and traced.
     implied: dict[str, list[dict]] = field(default_factory=dict)
-    #: For that row, every agent driving its reaction, read or not, each ``{"agent", "rows",
-    #: "sign"}``: the rows it drives it by and their sign, None where their paths support both.
+    #: Every agent driving its reaction, read or not, each ``{"agent", "rows", "sign"}``: the rows
+    #: it drives it by and their sign, None where their paths support both.
     drivers: tuple[dict, ...] = ()
-    #: For that row, whether its chain makes too many forms to follow
-    #: (:attr:`influence.Network.large`): its drivers unsigned, no row refused for want of a path.
+    #: Whether its chain makes too many forms to follow (:attr:`influence.Network.large`): its
+    #: drivers unsigned, no row refused for want of a path.
     unfollowed: bool = False
-    #: For that row, the rows whose reactions its reaction adds up
-    #: (:meth:`influence.Reactions.add_up`), in the binding's order.
+    #: The rows whose reactions its reaction adds up (:meth:`influence.Reactions.add_up`), in the
+    #: binding's order.
     steps: tuple[str, ...] = ()
-    #: For that row, the reaction its scheme writes, the sum of its steps': what its net rate is
-    #: the rate of (:func:`regulation.net_rate`), :meth:`statements.Composed.to_json`.
+    #: The reaction its scheme writes, the sum of its steps': what its net rate is the rate of
+    #: (:func:`regulation.net_rate`), :meth:`statements.Composed.to_json`.
     reaction: dict = field(default_factory=dict)
-    #: For that row, the molecules only its binding's rows make, by name (:func:`_folded`).
+    #: The molecules only its rows make, by name (:func:`_folded`).
     folded: tuple[str, ...] = ()
+
+    @property
+    def rows(self) -> tuple[str, ...]:
+        """The rows it builds, in its binding's order."""
+        return tuple(self.prefix.split(JOIN))
+
+    @property
+    def joint(self) -> bool:
+        """Whether they are several, joined into one reaction."""
+        return JOIN in self.prefix
 
 
 Policy = Callable[[Statement, pysb.Model, str], Emission]
@@ -853,7 +886,7 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
         chain: tuple[Statement, ...], model: pysb.Model, prefix: str
     ) -> Emission:
         joint = scheme.over(chain, prefix)
-        tokens, value = joint.reads, parse_rate(joint.rate)
+        tokens, value = {*joint.reads, *joint.given}, parse_rate(joint.runs)
         (drivers, composed, folded, steps, undone, (acts, constant), net,
          (left, right)) = _coarse_grained(chain, prefix, model, joint)
         mint = prefix.replace(JOIN, "_")
@@ -861,7 +894,6 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
             _agents,
             _role_names,
             _which,
-            emitted_roles,
             empty_role,
             role_agents,
         )
@@ -953,14 +985,13 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
 
         def of_nothing(x: Agent) -> set[int]:
             """The steps making ``x``, some form of it not the reaction's, of nothing."""
-            return next((by for i in sorted(net.forms(x) - taken - formed)
-                         if (by := net.made_of_nothing(i))), set())
+            return set().union(*map(net.made_of_nothing, net.forms(x) - taken - formed))
 
         for x in read:
             if made := of_nothing(x):
                 raise MechanismError(
                     f"binding {prefix!r}: its rate reads {_agent_said(x)}, which "
-                    f"{sorted(rows[j] for j in made)} make of nothing, so they add nothing to it: "
+                    f"{sorted(rows[j] for j in made)} make of nothing, adding nothing to it: "
                     "write it in the reaction and bind them apart, or read what makes it instead")
         if apart := [k for k, of in enumerate(acts) if k not in steps | led and (
                 of or k not in constant)]:
@@ -992,7 +1023,7 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                 pysb.ComplexPattern(agent_pattern(model, agents[name]), None), match=match,
                 _export=False))
 
-        amounts = {name: amount(name, "molecules") for name in sorted({*scheme.reads})}
+        amounts = {name: amount(name, "molecules") for name in sorted({*joint.reads})}
         # What the rule only gives back turns it as BioNetGen runs it: once a species, and two
         # alike in either order.
         turned = [amount(name, "species") for name in joint.given]
@@ -1000,7 +1031,7 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
         _add(model, *params.values(), *observables.values())
         read = {**params, **amounts, "time": time}
         coefficient = sympy.Mul(sympy.Rational(1, alike), *turned, over(sympy.sympify(
-            scheme.rate, locals={**{n: sympy.Symbol(n) for n in read}, **_RATE_FUNCTIONS}), read))
+            joint.rate, locals={**{n: sympy.Symbol(n) for n in read}, **_RATE_FUNCTIONS}), read))
         expression = pysb.Expression(f"{mint}_rate", coefficient, _export=False)
         rule = pysb.Rule(f"{mint}_r0", RuleExpression(ReactionPattern(left), ReactionPattern(right),
                                                       False), expression,
@@ -1009,7 +1040,6 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
         return Emission(
             (stmt_type, policy),
             prefix,
-            emitted_roles(chain[-1]),
             rules=(rule.name,),
             parameters=tuple(p.name for p in params.values()),
             implied={kind: [a.to_json() for a in given] for kind, given in stated.items()},
@@ -1022,7 +1052,7 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
         )
 
     policy_fn.indra_policy = "default"
-    policy_fn.scheme = definition["scheme"]
+    policy_fn.joint = scheme
     return policy_fn
 
 
@@ -1070,72 +1100,52 @@ def refuse_unnamed(
 
 
 def assemble(
-    rows: list[tuple],
+    built: list[Binding],
     entities: dict[str, Agent] | None = None,
     library: dict[tuple[str, str], Policy] = REGISTRY,
     inputs=frozenset(),
 ) -> tuple[pysb.Model, list[Emission]]:
-    """Build the whole model from ``(statement, policy, prefix)`` rows, each optionally with a
-    fourth element, its parameter binding (:func:`bind`), and a fifth, the key of the joint binding
-    it is one of (``r1+r2``, :data:`statements.JOIN`),
-    whose rows carry its policy and parameter binding alike and are built once for it.
+    """The whole model the bindings ``built`` make, and each one's emission.
 
     ``entities`` (species id to ``Agent``, from the problem's entity map) joins the monomer
     pass, so a species the problem observes has its monomer and sites even when no row names it.
     ``inputs`` are the condition inputs no agent stands for (:func:`bind`).
     """
-    rows = [(*row, *[None] * (5 - len(row))) for row in rows]
-    model, emissions, agents, added = _emit(rows, entities, library)
-    _refuse_ruleless(rows, emissions, library, model)
-    _refuse_unchanging(rows, emissions, model)
-    _refuse_dropped(rows, emissions, library, model)
+    model, emissions, agents, added = _emit(built, entities, library)
+    _refuse_ruleless(built, emissions, library, model)
+    _refuse_unchanging(built, emissions, model)
+    _refuse_dropped(built, emissions, library, model)
     # Bound once every row has minted its own: bound as each row was built, a row sharing a LATER
     # row's `back_k` made it a new shared id, and that row's own `back_k` then clashed with it.
     merged: dict[str, object] = {}
-    joined: dict[str, Emission] = {}
-    for i, (emission, row) in enumerate(zip(emissions, rows)):
-        if not row[3]:
-            continue
-        if not row[4]:
-            emissions[i] = bind(model, emission, row[3], merged, set(entities or {}), inputs)
-            continue
-        if row[4] not in joined:
-            joined[row[4]] = bind(model, replace(emission, prefix=row[4]), row[3], merged,
-                                  set(entities or {}), inputs)
-        # Each row keeps its own emission (the chain's end, what its rate implies), bound alike.
-        emissions[i] = replace(emission, parameters=joined[row[4]].parameters,
-                               bound=joined[row[4]].bound)
     return model, [
-        replace(e, sites_added={
+        replace(bind(model, e, b.parameters, merged, set(entities or {}), inputs)
+                if b.parameters else e, sites_added={
             name: {site: list(agents.agents[name].site_states.get(site, [])) for site in sites}
             for name, sites in names.items() if sites
         })
-        for e, names in zip(emissions, added)
+        for e, b, names in zip(emissions, built, added)
     ]
 
 
 def _emit(
-    rows: list[tuple], entities, library
+    built: list[Binding], entities, library
 ) -> tuple[pysb.Model, list[Emission], BaseAgentSet, list[dict[str, list[str]]]]:
-    """:func:`assemble`'s ``rows``, each of five elements, built into one model before any is
-    refused or bound: the model, each row's emission, the monomer pass's agents and the sites each
-    row's scheme added. The rows a joint binding joins share one emission, under each one's prefix
-    and roles, its sites added on the first."""
-    rows = [(*row, *[None] * (5 - len(row))) for row in rows]
-    units = _units(rows)
-    stmts = [row[0] for row in rows]
+    """The bindings ``built`` into one model before any is refused or bound: the model, each one's
+    emission, the monomer pass's agents and the sites each one's scheme added."""
+    stmts = [stmt for b in built for stmt in b.over]
     # INDRA's monomer pass collects every site its own statement types imply; it skips the
     # vocabulary in :mod:`statements`, whose agents carry only the sites their own conditions
     # name, so those are added directly. A chain reads a control row as an input, the state it
     # makes left off every agent (:func:`_coarse_grained`), so that row gives no site, but where
     # the scheme itself turns it.
-    read = {id(s) for over, policy, *_, at in units if len(at) > 1
-            for text in [getattr(library.get(entry_key(over, policy)), "scheme", "")]
-            for s in over if isinstance(s, _CONTROL)
-            and not re.search(rf"\b(?:act|{_turn(s)[1][1]})\s*=", text)}
+    read = {id(s) for b in built if len(b.over) > 1
+            for joint in [getattr(library.get(entry_key(b.over, b.policy)), "joint", None)]
+            for s in b.over if isinstance(s, _CONTROL) for name, (_, site), _ in [_turn(s)]
+            if not joint or (name, site) not in joint.turned(b.over)}
     indra = PysbAssembler([stmt for stmt in stmts if id(stmt) not in read])
     indra.processed_policies = {
-        stmt.uuid: IndraPolicy(_monomer_policy(policy, library)) for stmt, policy, *_ in rows
+        stmt.uuid: IndraPolicy(_monomer_policy(b.policy, library)) for b in built for stmt in b.over
     }
     indra.agent_set = agents = BaseAgentSet()
     indra._monomers()
@@ -1158,20 +1168,19 @@ def _emit(
         name: (list(base.sites), {s: list(v) for s, v in base.site_states.items()})
         for name, base in agents.agents.items()
     }
-    added: list[dict[str, list[str]]] = [{} for _ in rows]
-    for stmt, policy, prefix, at in units:
-        entry = library.get(entry_key(stmt, policy))
-        if not hasattr(entry, "scheme_sites"):
-            continue
+    added: list[dict[str, list[str]]] = []
+    for b in built:
+        entry = library.get(entry_key(b.claim, b.policy))
         before = {name: set(base.sites) for name, base in agents.agents.items()}
-        for agent, site, site_states in entry.scheme_sites(stmt, given, prefix):
+        for agent, site, site_states in getattr(entry, "scheme_sites", lambda *_: ())(
+                b.claim, given, b.key):
             base = agents.get_create_base_agent(agent)
             if site is not None:
                 base.create_site(site, site_states)
-        added[at[0]] = {
+        added.append({
             name: [s for s in base.sites if s not in before.get(name, ())]
             for name, base in agents.agents.items()
-        }
+        })
 
     left = {_n(n): at for n, at in _left_from(stmts).items()}
     for name, base in agents.agents.items():
@@ -1189,25 +1198,16 @@ def _emit(
             annotation = get_annotation(monomer, db_name, db_ref)
             if annotation is not None:
                 model.add_annotation(annotation)
-    from .schemes import emitted_roles
-
-    emissions: list[Emission] = [None] * len(rows)
-    for stmt, policy, prefix, at in units:
+    emissions: list[Emission] = []
+    for b in built:
         try:
-            emission = instantiate(stmt, model, policy, prefix, library)
+            emissions.append(instantiate(b.claim, model, b.policy, b.key, library))
         except ComponentDuplicateNameError as exc:
             raise MechanismError(
-                f"{'binding' if JOIN in prefix else 'row'} {prefix!r} names a parameter or rule as "
+                f"{'binding' if JOIN in b.key else 'row'} {b.key!r} names a parameter or rule as "
                 f"another row or binding names its own ({str(exc).split(': ')[-1]}: "
                 "`<prefix>_<name>`, joined prefixes by `_`): rename one of the rows"
             ) from exc
-        for i in at:
-            emissions[i] = emission if len(at) == 1 else replace(
-                emission, prefix=rows[i][2], roles=emitted_roles(rows[i][0]),
-                joint=tuple(prefix.split(JOIN)),
-                **({} if i == at[-1] else {"implied": {}, "steps": (), "reaction": {},
-                                           "folded": ()}),
-            )
     return model, _with_copies(model, emissions), agents, added
 
 
@@ -1268,22 +1268,6 @@ def _copies(rule: pysb.Rule) -> Iterator[tuple]:
             if at and has[b.monomer.name] > had[b.monomer.name] > 0 and (
                     has[a.monomer.name] == had[a.monomer.name]):
                 yield a, site, b, at
-
-
-def _units(rows: list[tuple]) -> list[tuple]:
-    """``rows`` as they are built, ``(statement, policy, prefix, positions)``: a row bound alone as
-    itself, and the rows of one joint binding once, their statements in its order under its key."""
-    at = {(row[2], row[4]): i for i, row in enumerate(rows)}
-    units, seen = [], set()
-    for i, (stmt, policy, prefix, _, joint) in enumerate(rows):
-        if not joint:
-            units.append((stmt, policy, prefix, (i,)))
-        elif joint not in seen:
-            seen.add(joint)
-            members = tuple(at[(p, joint)] for p in joint.split(JOIN))
-            over = tuple(rows[j][0] for j in members)
-            units.append((over, policy, joint, members))
-    return units
 
 
 #: The statements that change an activity alone, their object written without it.
@@ -1880,7 +1864,7 @@ def _monomer_policy(policy: str, library: dict[tuple[str, str], Policy]) -> str:
 
 
 def _refuse_ruleless(
-    rows: list[tuple], emissions: list[Emission], library, model: pysb.Model
+    built: list[Binding], emissions: list[Emission], library, model: pysb.Model
 ) -> None:
     """Refuse a row whose entry built no rule: the model would not contain what it asserts, and a
     constant it minted would be fitted to nothing. INDRA builds a rule once, so the same statement
@@ -1899,12 +1883,14 @@ def _refuse_ruleless(
         if r is not None
         for s in (r.expand_expr() if isinstance(r, pysb.Expression) else r).free_symbols
     }
-    for i, (row, emission) in enumerate(zip(rows, emissions)):
+    single = [(b, e) for b, e in zip(built, emissions) if not e.joint]
+    for i, (b, emission) in enumerate(single):
         if emission.rules and read.issuperset(emission.parameters):
             continue
-        stmt, policy, prefix = row[:3]
+        stmt, policy, prefix = b.claim, b.policy, b.key
         key = name_key(_state_unwritten(stmt))
-        twin = next((r[2] for r in rows[:i] if name_key(_state_unwritten(r[0])) == key), None)
+        twin = next((o.key for o, _ in single[:i]
+                     if name_key(_state_unwritten(o.claim)) == key), None)
         if twin is not None and not emission.rules:
             raise MechanismError(
                 f"row {prefix!r} asserts the statement of row {twin!r} again, and INDRA builds its "
@@ -1943,7 +1929,7 @@ def _holding(stmt: Statement, policy: str, library) -> list[str]:
         if key[0] != type(stmt).__name__ or key[1] == policy:
             continue
         try:
-            model, (emission,), *_ = _emit([(stmt, key[1], "r", None, None)], {}, library)
+            model, (emission,), *_ = _emit([Binding("r", (stmt,), key[1])], {}, library)
         except MechanismError:
             continue
         if emission.rules and not _dropped(stmt, library[key], emission, model):
@@ -1952,15 +1938,15 @@ def _holding(stmt: Statement, policy: str, library) -> list[str]:
 
 
 def _refuse_dropped(
-    rows: list[tuple], emissions: list[Emission], library, model: pysb.Model
+    built: list[Binding], emissions: list[Emission], library, model: pysb.Model
 ) -> None:
     """Refuse a row that writes a state none of its rules holds, naming the state and the entries
     that hold it: ``E{!Q{pS9}} phosphorylates B`` under INDRA's policies built ``E(q=ANY)``, so E
     bound to any Q acted, without a word."""
-    for row, emission in zip(rows, emissions):
-        stmt, policy, prefix = row[:3]
-        if row[4]:  # its scheme's molecules are its rows' own (:func:`schemes.joint_sides`)
+    for b, emission in zip(built, emissions):
+        if emission.joint:  # its molecules are its rows' own (:func:`schemes.joint_sides`)
             continue
+        stmt, policy, prefix = b.claim, b.policy, b.key
         entry = library[type(stmt).__name__, policy]
         if not (dropped := _dropped(stmt, entry, emission, model)):
             continue
@@ -2054,13 +2040,17 @@ def _pattern(model: pysb.Model, state: Agent) -> pysb.ComplexPattern:
     return _complex(model, state)
 
 
-def _refuse_unchanging(rows: list[tuple], emissions: list[Emission], model: pysb.Model) -> None:
+def _refuse_unchanging(
+    built: list[Binding], emissions: list[Emission], model: pysb.Model
+) -> None:
     """Refuse a row that built a rule whose two sides are the same: the model would not contain
     what the row asserts, and the rule's constant would be fitted to nothing. A state written on
     an agent holds on both sides of a rule that sets it (:func:`_state_unwritten`), so the
     message names the agents' written states."""
-    for row, emission in zip(rows, emissions):
-        stmt, policy, prefix = row[:3]
+    for b, emission in zip(built, emissions):
+        if emission.joint:  # one that changes nothing is no sum of its rows' (`add_up`)
+            continue
+        stmt, policy, prefix = b.claim, b.policy, b.key
         for name in emission.rules:
             rule = model.rules[name]
             if not _unchanging(rule):
@@ -2203,7 +2193,7 @@ def let_go(lhs: list, rhs: list) -> None:
             mp.site_conditions.setdefault(site, None)
 
 
-def _one_rule(stmt, model, prefix, policy, before, after, name, roles, delete_molecules=False):
+def _one_rule(stmt, model, prefix, policy, before, after, name, delete_molecules=False):
     """One irreversible mass-action rule ``before >> after`` at ``<prefix>_k``."""
     k = pysb.Parameter(f"{prefix}_k", 1.0, _export=False)
     lhs, rhs = _sides(model, before, after, partners=not delete_molecules)
@@ -2217,7 +2207,7 @@ def _one_rule(stmt, model, prefix, policy, before, after, name, roles, delete_mo
     complete([rule])
     _add(model, k, rule)
     return Emission(
-        (type(stmt).__name__, policy), prefix, roles, rules=(rule.name,), parameters=(k.name,)
+        (type(stmt).__name__, policy), prefix, rules=(rule.name,), parameters=(k.name,)
     )
 
 
@@ -2240,7 +2230,6 @@ def _transition(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
     return Emission(
         ("PopulationTransition", "mass_action"),
         prefix,
-        {"source": stmt.source.name, "target": stmt.target.name},
         rules=(rule.name,),
         parameters=(k.name,),
     )
@@ -2330,7 +2319,6 @@ def _basal_removal(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
     return Emission(
         (type(stmt).__name__, BASAL),
         prefix,
-        {"sub": stmt.sub.name},
         rules=(rule.name,),
         parameters=(k.name,),
     )
@@ -2353,7 +2341,6 @@ def _conversion(policy: str, delete_molecules: bool) -> Policy:
             catalyst + list(stmt.obj_from),
             catalyst + list(stmt.obj_to or []),
             "conversion",
-            {role: _role_names(getattr(stmt, role)) for role in stmt._agent_order},
             delete_molecules,
         )
 
@@ -2373,7 +2360,6 @@ def _synthesis(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
         catalyst,
         catalyst + [stmt.obj],
         "synthesis",
-        {"subj": _role_names(stmt.subj), "obj": stmt.obj.name},
     )
 
 
@@ -2395,7 +2381,6 @@ def _self_renewal(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
         catalyst + [stmt.obj],
         catalyst + [stmt.obj, stmt.obj],
         "renewal",
-        {"subj": _role_names(stmt.subj), "obj": stmt.obj.name},
     )
 
 
@@ -2415,7 +2400,6 @@ def _basal_addition(stmt: Statement, model: pysb.Model, prefix: str) -> Emission
     return Emission(
         (type(stmt).__name__, BASAL),
         prefix,
-        {"sub": stmt.sub.name},
         rules=(rule.name,),
         parameters=(k.name,),
     )
@@ -2469,7 +2453,6 @@ def _stated_binding(stmt: Statement, model: pysb.Model, prefix: str) -> Emission
     return Emission(
         ("Complex", "stated"),
         prefix,
-        {"members": _role_names(stmt.members)},
         rules=(rule.name,),
         parameters=(kf.name, kr.name),
     )
@@ -2510,7 +2493,6 @@ def _assembly(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
     return Emission(
         ("Complex", "assembly"),
         prefix,
-        {"members": _role_names(members)},
         rules=(rule.name,),
         parameters=(kf.name,),
     )
@@ -2552,7 +2534,6 @@ def _nondepleting(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
     return Emission(
         ("Complex", "nondepleting"),
         prefix,
-        {"members": _role_names(stmt.members)},
         rules=(occupy.name, vacate.name),
         parameters=(kf.name, kr.name),
     )
@@ -2584,7 +2565,6 @@ def _processive(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
     return Emission(
         (type(stmt).__name__, "processive"),
         prefix,
-        {"enz": _role_names(stmt.enz), "sub": stmt.sub.name},
         rules=(rule.name,),
         parameters=(kf.name,),
     )
@@ -2651,7 +2631,6 @@ def _dissociative(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
     return Emission(
         (type(stmt).__name__, DISSOCIATIVE),
         prefix,
-        {"sub": stmt.sub.name},
         rules=tuple(r.name for r in rules),
         parameters=(k.name,),
     )
@@ -2715,7 +2694,6 @@ def _indra(name: str) -> Policy:
         return Emission(
             (type(stmt).__name__, entry),
             prefix,
-            {role: _role_names(getattr(stmt, role)) for role in stmt._agent_order},
             rules=tuple(rule.name for rule in rules),
             parameters=tuple(c.name for c in added if isinstance(c, pysb.Parameter)),
         )
@@ -2736,14 +2714,6 @@ def _degradation(stmt: Statement, model: pysb.Model, prefix: str) -> Emission:
     for name in emission.rules:
         model.rules[name].delete_molecules = True
     return emission
-
-
-
-
-def _role_names(value) -> str:
-    if isinstance(value, list):
-        return ",".join(a.name for a in value)
-    return "" if value is None else value.name
 
 
 def _dispatch_name(cls: type[Statement]) -> str:

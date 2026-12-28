@@ -73,53 +73,42 @@ def _library(definitions) -> dict:
     return library
 
 
-def _parsed(rows, bindings, library) -> list[tuple]:
-    """``rows`` with their ``bindings``, as `make_changes` reads them."""
-    parsed = O.bound_rows(rows, bindings, library)
-    for row in parsed:
-        row["statement"] = with_defaults(row["statement"])
-    stmts = stmts_from_json([row["statement"] for row in parsed])
-    return [(s, row["policy"], row["prefix"], row.get("parameters"), row.get("joint"))
-            for s, row in zip(stmts, parsed)]
-
-
-def _rows(entry) -> tuple[pysb.Model, list[tuple], list]:
+def _rows(entry) -> tuple[pysb.Model, list]:
     """``entry``'s rows built as `make_changes` builds them, and the model they built."""
     library = _library(entry.get("mechanisms", []))
-    rows = _parsed(entry["rows"], entry["bindings"], library)
+    built = M.bindings(*O.bound_rows(entry["rows"], entry["bindings"], library))
     seen = {}
     record = regulation.record
 
-    def kept(model, rows_, emissions, times=None):
-        seen.update(model=model, emissions=record(model, rows_, emissions, times))
+    def kept(model, built, emissions, times=None):
+        seen.update(model=model, emissions=record(model, built, emissions, times))
         return seen["emissions"]
 
     regulation.record = kept
     try:
         times = entry.get("times") and tuple(entry["times"])
-        problem_sbml.to_antimony(rows, {}, library, times=times)
+        problem_sbml.to_antimony(built, {}, library, times=times)
     finally:
         regulation.record = record
-    return seen["model"], rows, seen["emissions"]
+    return seen["model"], seen["emissions"]
 
 
-def _alone(entry) -> tuple[pysb.Model, list[tuple], list]:
+def _alone(entry) -> tuple[pysb.Model, list]:
     """``entry``'s mechanism on a statement of agents named by role (row ``r``), joined to its
     ``inputs`` before it, built with its ``companions`` and expanded as the model is."""
     definition = entry["mechanism"]
     library = _library([definition])
     inputs = [notation.parse(row) for row in entry.get("inputs", [])]
-    key = JOIN.join([*(row["prefix"] for row in inputs), "r"]) if inputs else None
     stmts = [*stmts_from_json([with_defaults(row["statement"]) for row in inputs]),
              placeholder(definition["statement_type"].split(JOIN)[-1])]
-    rows = [(stmt, definition["policy"], prefix, None, key)
-            for stmt, prefix in zip(stmts, [*(row["prefix"] for row in inputs), "r"])]
+    built = [M.Binding(JOIN.join([*(row["prefix"] for row in inputs), "r"]), tuple(stmts),
+                       definition["policy"])]
     if companions := entry.get("companions"):
-        rows += _parsed(companions["rows"], companions["bindings"], library)
-    model, emissions = M.assemble(rows, {}, library)
+        built += M.bindings(*O.bound_rows(companions["rows"], companions["bindings"], library))
+    model, emissions = M.assemble(built, {}, library)
     problem_sbml._seed(model, list(model.monomers))
     problem_sbml._expand(model)
-    return model, rows, regulation.record(model, rows, emissions)
+    return model, regulation.record(model, built, emissions)
 
 
 class _Problem:
@@ -137,17 +126,14 @@ class _Problem:
         return self.values[pid]
 
 
-def _resigned(entry, rows, emissions) -> list:
+def _resigned(entry, emissions) -> list:
     """``emissions`` with the kinds ``entry``'s ``problem`` records."""
     from dataclasses import asdict, replace
 
-    record = {"rows": [
-        {"prefix": e.prefix, "emission": asdict(e), "statement": stmt.to_json()}
-        for (stmt, *_), e in zip(rows, emissions)
-    ]}
-    signed, _, _ = regulation.resign(record, _Problem(entry["problem"]))
-    return [replace(e, derived=row["emission"]["derived"])
-            for e, row in zip(emissions, signed["rows"])]
+    record = {"bindings": {e.prefix: {"emission": asdict(e)} for e in emissions}}
+    signed, _ = regulation.resign(record, _Problem(entry["problem"]))
+    return [replace(e, derived=signed["bindings"][e.prefix]["emission"]["derived"])
+            for e in emissions]
 
 
 def _verdict(entry) -> tuple[dict, tuple | None]:
@@ -155,12 +141,12 @@ def _verdict(entry) -> tuple[dict, tuple | None]:
     try:
         built = (_rows if entry["form"] == "rows" else _alone)(entry)
         if entry.get("problem"):
-            built = (*built[:2], _resigned(entry, *built[1:]))
+            built = (built[0], _resigned(entry, built[1]))
     except PetabMcpError as exc:
         text = str(exc)
         kinds = [k for k, pattern in KINDS.items() if re.search(pattern, text)]
         return {"verdict": "refused", "kind": kinds[0] if kinds else "build"}, None
-    derived = {e.prefix: e.derived for e in built[2] if e.derived}
+    derived = {e.rows[-1]: e.derived for e in built[1] if e.derived}
     return {"verdict": "accepted", **({"derived": derived} if derived else {})}, built
 
 
@@ -212,8 +198,8 @@ def test_the_corpus_entry_keeps_its_verdict(entry):
     assert verdict == _VERDICTS.get(entry["id"]), "a changed verdict: rewrite verdicts.json"
     if built is None:
         return
-    model, rows, emissions = built
-    for (stmt, *_), emission in zip(rows, emissions):
+    model, emissions = built
+    for emission in emissions:
         implied = {k: [Agent._from_json(a) for a in v] for k, v in emission.implied.items()}
         recorded = {
             f"{kind}_{i}": emission.derived.get(f"{kind}_{i}", kind)

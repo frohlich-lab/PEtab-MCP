@@ -63,18 +63,17 @@ from typing import Any
 import pysb
 from pysb import ANY, WILD
 from pysb.bng import generate_equations
-from pysb.pattern import get_bonds_in_pattern, match_complex_pattern
+from pysb.pattern import get_bonds_in_pattern
+
+from .overlap import holds, molecules
 
 SITE = "__tag"
 _STATES = ["o", "p", "n"]
 _FLIP = {"p": "n", "n": "p"}
-#: A recorded regulator kind's sign; ``modulated_by`` claims none.
-_SIGN = {"activated_by": 1, "inhibited_by": -1, "modulated_by": None}
-
 
 @dataclass
 class Moved:
-    """Which ways a trace moves a form, and the rows whose reactions move it each way (``1``
+    """Which ways a trace moves a form, and the bindings whose reactions move it each way (``1``
     raised, ``-1`` lowered)."""
 
     raised: bool = False
@@ -151,8 +150,8 @@ class _Tagger:
         self.derived = derived
         self.unsigned = unsigned
         self.prefix_of = {rule: e.prefix for e in self.emissions for rule in e.rules}
-        #: Each tagged rule's row, and each untagged rule's direction, by name: the same names in
-        #: every pass.
+        #: Each tagged rule's binding, and each untagged rule's direction, by name: the same names
+        #: in every pass.
         self.row_of: dict[str, str] = {}
         self.base_of: dict[str, str] = {}
         self.partners = _bond_map(model)
@@ -338,21 +337,20 @@ class _Tagger:
     def _regulators(self) -> dict[str, list[tuple[pysb.Observable, int | None]]]:
         """Rule name -> each observable its rate reads by a regulator's name, with the sign its
         row records for that regulator."""
-        from .regulation import _observables, position
-        from .statements import JOIN, REGULATOR_NAME
+        from .regulation import WAY, _observables, position
+        from .statements import REGULATOR_NAME
 
         named = re.compile(rf"_({REGULATOR_NAME.pattern})$")
         out: dict[str, list] = {}
-        # A joint binding's rows share its rules, its regulators on the row it is kept on.
-        for e in (e for e in self.emissions if not e.joint or e.prefix == e.joint[-1]):
-            derived = self.derived.get(JOIN.join(e.joint) if e.joint else e.prefix) or {}
+        for e in self.emissions:
+            derived = self.derived.get(e.prefix) or {}
             for name in e.rules:
                 rule = self.src.rules[name]
                 for obs in _observables(rule.rate_forward) | _observables(rule.rate_reverse):
                     if said := named.search(obs.name):
                         kind = re.sub(r"_\d+$", "", said.group(1))
                         out.setdefault(name, []).append(
-                            (obs, _SIGN[derived.get(position(said.group(1)), kind)]))
+                            (obs, WAY[derived.get(position(said.group(1)), kind)]))
         return out
 
 
@@ -483,9 +481,10 @@ def _read(m, meta, targets, moved, row_of, way: int, seeds=()) -> None:
     phosphorylated again), and the junction's own step was read in the pass that found it."""
     from .mechanisms import agent_pattern
 
+    species = [molecules(sp) for sp in m.species]
     for key, (agent, active, any_form) in targets.items():
-        pattern = pysb.ComplexPattern(agent_pattern(m, agent), None)
-        holders = {i for i, sp in enumerate(m.species) if match_complex_pattern(pattern, sp)}
+        pattern = molecules(pysb.ComplexPattern(agent_pattern(m, agent), None))
+        holders = {i: n for i, sp in enumerate(species) if (n := holds(sp, pattern))}
         if any(i in holders for i in seeds):
             continue
         for rx in m.reactions:
@@ -501,10 +500,11 @@ def _read(m, meta, targets, moved, row_of, way: int, seeds=()) -> None:
                     if changed:  # any form changed is an effect, a modification included
                         moved[key].add(sign * way, rows)
                     continue
-                # Net over the target's forms: a phosphorylation leaves total S as it is, and a form
-                # a driver makes by binding or release, which carries no tag of its own, counts.
-                net = (sum(1 for i in rx["products"] if i in holders)
-                       - sum(1 for i in rx["reactants"] if i in holders))
+                # Net over the target's forms, each as often as a species holds it: a
+                # phosphorylation, or a dimer formed, leaves total S as it is, and a form a driver
+                # makes by binding or release, which carries no tag of its own, counts.
+                net = (sum(holders.get(i, 0) for i in rx["products"])
+                       - sum(holders.get(i, 0) for i in rx["reactants"]))
                 own_decay = any(
                     mp.monomer.name == driver and mp.site_conditions.get(SITE) == s
                     for i in rx["reactants"] if i in holders for mp in m.species[i].monomer_patterns

@@ -14,10 +14,11 @@ import json
 from pathlib import Path
 
 import pytest
+from laws import to_antimony
 
 from petab_mcp import constraints as K
 from petab_mcp import mechanisms as M
-from petab_mcp import notation, problem_sbml
+from petab_mcp import notation
 from petab_mcp.errors import ValidationError
 from petab_mcp.operations import OperationError
 from petab_mcp.references import StubReferenceResolver
@@ -28,14 +29,18 @@ YAML_PATH = Path(__file__).parent / "data" / "toy_v2" / "problem.yaml"
 
 
 def _record(*rows, seeds=()) -> dict:
-    """A statements record of ``rows``, each ``(prefix, statement, policy?)``, and ``seeds``, each
-    ``(name, agent, amount)``."""
+    """A statements record of ``rows``, each ``(prefix, statement, policy?)``, bound alone, and
+    ``seeds``, each ``(name, agent, amount)``."""
     return {
         "rows": [
             {"prefix": prefix, "statement": with_defaults(K.statement_json(text))}
-            | ({"policy": policy[0]} if policy else {})
-            for prefix, text, *policy in rows
+            for prefix, text, *_ in rows
         ],
+        "bindings": {
+            prefix: ({"policy": policy[0]} if policy else {})
+            | {"emission": {"reaction": {}, "derived": {}}}
+            for prefix, _, *policy in rows
+        },
         "seeds": [
             {"name": name, "agent": notation.parse_agent(agent), "amount": amount}
             for name, agent, amount in seeds
@@ -59,8 +64,8 @@ def _model(record: dict, targets: frozenset[str] = frozenset()) -> tuple:
     for row in record["rows"]:
         (stmt,) = stmts_from_json([row["statement"]])
         kind = type(stmt).__name__
-        if row.get("policy"):
-            policy = row["policy"]
+        if policy := record["bindings"][row["prefix"]].get("policy"):
+            pass
         elif kind in ("PopulationTransition", "Conversion"):
             policy = "mass_action"
         elif (isinstance(stmt, Modification | RemoveModification)
@@ -70,7 +75,7 @@ def _model(record: dict, targets: frozenset[str] = frozenset()) -> tuple:
             policy = M.INDRA_DEFAULT
         rows.append((stmt, policy, row["prefix"]))
     seeds = [(s["name"], Agent._from_json(s["agent"]), s["amount"]) for s in record["seeds"]]
-    return problem_sbml.to_antimony(rows, {}, seeds=seeds, targets=targets, seeded=True)
+    return to_antimony(rows, {}, seeds=seeds, targets=targets, seeded=True)
 
 
 def _check(lines: list[str], record: dict, targets=frozenset()) -> dict[str, K.Verdict]:
@@ -647,3 +652,24 @@ def test_a_version_is_checked_against_a_constraint_once(tmp_path, monkeypatch):
     _call(mcp, "list_versions", {})
     _call(mcp, "list_constraints", {})
     assert len(built) == 1
+
+
+def test_a_constraint_is_credited_to_its_binding_whatever_order_its_rows_are_given_in(tmp_path):
+    rows, credits = ["r1: S activates E", "r2: A -> B by E"], []
+    for i, given in enumerate((rows, rows[::-1])):
+        (work := tmp_path / str(i)).mkdir()
+        mcp = _constrained_server(work, "c1: S increases B\n")
+        out = _call(mcp, "make_changes", {
+            "justification": "x", "statements": given, "bindings": {"r1+r2": "fold"},
+            "mechanisms": [{"statement_type": "Activation+Conversion", "policy": "fold",
+                            "parameters": ["k"],
+                            "scheme": "obj_from() >> obj_to() @ k*amount(subj_0)"}]})
+        assert out["applied"], out
+        credits += [c["rows"] for c in _call(mcp, "list_constraints", {})["constraints"]]
+    assert credits == [["r1+r2"]] * 2
+
+
+def test_a_dimer_making_and_breaking_increases_no_total():
+    """The activation turns D and the dimer takes and gives two of it: neither makes any."""
+    record = _record(("a", "E activates D"), ("r1", "D{activity:on} binds D{activity:on}"))
+    assert not _check(["c1: E increases D"], record)["c1"].ok

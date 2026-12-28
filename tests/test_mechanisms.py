@@ -30,6 +30,7 @@ from indra.statements import (
     get_statement_by_name,
     stmts_from_json,
 )
+from laws import assemble, to_antimony
 
 from petab_mcp import mechanisms as M
 from petab_mcp import notation
@@ -44,7 +45,7 @@ _TRANSITION = PopulationTransition(Agent("naive"), Agent("effector"))
 def test_emission_lists_every_parameter_the_model_holds():
     """The PEtab parameter table is built from emissions, not by scanning the model, so a
     parameter a policy mints without listing it would never be estimated."""
-    model, emissions = M.assemble(
+    model, emissions = assemble(
         [(_PHOSPHO, M.INDRA_DEFAULT, "r1"), (_TRANSITION, "mass_action", "r2")]
     )
     emitted = {p for e in emissions for p in e.parameters}
@@ -55,14 +56,14 @@ def test_emission_lists_every_parameter_the_model_holds():
 def test_ungrounded_agent_assembles():
     """Grounding is optional: a population with no ``db_refs`` is reported, never rejected."""
     assert ungrounded(_TRANSITION) == ["naive", "effector"]
-    model, _ = M.assemble([(_TRANSITION, "mass_action", "r1")])
+    model, _ = assemble([(_TRANSITION, "mass_action", "r1")])
     assert {m.name for m in model.monomers} == {"naive", "effector"}
 
 
 def test_modified_substrate_gets_its_site():
     """INDRA's monomer pass, not the policy, declares the phospho site; without it the rule's
     pattern names a site the monomer does not have."""
-    model, _ = M.assemble([(_PHOSPHO, M.INDRA_DEFAULT, "r1")])
+    model, _ = assemble([(_PHOSPHO, M.INDRA_DEFAULT, "r1")])
     assert model.monomers["ERK"].site_states == {"T185": ["u", "p"]}
 
 
@@ -71,7 +72,7 @@ def test_unregistered_pair_is_a_mechanism_error(policy):
     """A library gap must stay distinguishable from a bug, so it is not a bare ``KeyError``. It is
     a policy another statement type has, or one INDRA implements, asked of a type that lacks it."""
     with pytest.raises(MechanismError, match="no mechanism") as exc:
-        M.assemble([(_TRANSITION, policy, "r1")])
+        assemble([(_TRANSITION, policy, "r1")])
     assert exc.value.cause == "library_gap"
 
 
@@ -80,10 +81,10 @@ def test_a_misspelt_policy_is_malformed_not_a_library_gap():
     inflated the library's to-do list. It is malformed, and says what it is closest to: the type's
     own policies first, then the others, saying the type lacks them."""
     with pytest.raises(MechanismError, match="did you mean 'indra_default'") as exc:
-        M.assemble([(_PHOSPHO, "indra_defualt", "r1")])
+        assemble([(_PHOSPHO, "indra_defualt", "r1")])
     assert exc.value.cause == "malformed_mechanism"
     with pytest.raises(MechanismError, match="'mass_action', which Phosphorylation lacks") as exc:
-        M.assemble([(_PHOSPHO, "mass_actoin", "r1")])
+        assemble([(_PHOSPHO, "mass_actoin", "r1")])
     assert exc.value.cause == "malformed_mechanism"
     assert "write one with `mechanisms`" in str(exc.value)
 
@@ -103,14 +104,14 @@ def test_an_entry_with_no_enzyme_refuses_a_statement_that_names_one(policy):
     """`PTEN dephosphorylates AKT1` bound to `basal` or `dissociative` built a rule without PTEN."""
     stmt = Dephosphorylation(Agent("PTEN"), Agent("AKT1"), "S", "473")
     with pytest.raises(MechanismError, match=f"`{policy}` is.* names PTEN, which it would leave") as exc:
-        M.assemble([(stmt, policy, "r1")])
+        assemble([(stmt, policy, "r1")])
     assert exc.value.cause == "malformed_mechanism"
 
 
 def test_basal_addition_refuses_an_enzyme_too_and_builds_without_one():
     with pytest.raises(MechanismError, match="names MEK, which it would leave out"):
-        M.assemble([(_PHOSPHO, M.BASAL, "r1")])
-    _, (emission,) = M.assemble([(Phosphorylation(None, Agent("ERK"), "T", "185"), M.BASAL, "r1")])
+        assemble([(_PHOSPHO, M.BASAL, "r1")])
+    _, (emission,) = assemble([(Phosphorylation(None, Agent("ERK"), "T", "185"), M.BASAL, "r1")])
     assert emission.rules
 
 
@@ -193,7 +194,7 @@ def test_a_rule_sets_the_state_its_agent_is_written_in(stmt, policy, rule):
     the rule changed nothing. The rule's own site, activity or location now wins, every other
     written site stays, and the row's statement is untouched."""
     written = str(stmt)
-    model, _ = M.assemble([(stmt, policy, "r1")])
+    model, _ = assemble([(stmt, policy, "r1")])
     assert [str(r.rule_expression) for r in model.rules] == [rule]
     assert str(stmt) == written
 
@@ -202,7 +203,7 @@ def test_transphosphorylation_sets_the_partners_site():
     """The substrate of a transphosphorylation is the enzyme's bound partner, written inside it."""
     partner = Agent("EGFR", mods=[ModCondition("phosphorylation", "Y", "1068")])
     stmt = Transphosphorylation(Agent("EGFR", bound_conditions=[BoundCondition(partner)]), "Y", "1068")
-    model, _ = M.assemble([(stmt, M.INDRA_DEFAULT, "r1")])
+    model, _ = assemble([(stmt, M.INDRA_DEFAULT, "r1")])
     assert [str(r.rule_expression) for r in model.rules] == [
         "EGFR(egfr=ANY) % EGFR(Y1068='u') >> EGFR(egfr=ANY) % EGFR(Y1068='p')"
     ]
@@ -221,7 +222,7 @@ def test_a_rule_makes_a_new_molecule_where_one_starts(locations, there):
         {"statement_type": "IncreaseAmount", "policy": "made",
          "scheme": "subj() >> subj() + obj() @ k", "parameters": ["k"]},
     )
-    model, emissions = M.assemble(
+    model, emissions = assemble(
         [
             (Translocation(Agent("X"), *locations), M.INDRA_DEFAULT, "t"),
             (IncreaseAmount(None, Agent("X")), M.MASS_ACTION, "s"),
@@ -285,7 +286,7 @@ def test_no_entry_builds_a_rule_that_changes_nothing(stmt_type, policy, from_sta
     it from or to: before #42's fix, 170 of these 326 built a rule whose two sides were the same."""
     stmt = _written_in(get_statement_by_name(stmt_type), policy, from_state)
     try:
-        model, _ = M.assemble([(stmt, policy, "r1")])
+        model, _ = assemble([(stmt, policy, "r1")])
     except MechanismError as exc:
         # A binding alone reads no state, the written one included.
         refusal = "no rule that holds" if policy == "indra_interactions_only" else "changes nothing"
@@ -306,12 +307,12 @@ def test_a_rule_that_changes_nothing_is_refused():
         rule = pysb.Rule(f"{prefix}_noop", akt1(S473="p") >> akt1(S473="p"), k, _export=False)
         model.add_component(k)
         model.add_component(rule)
-        return M.Emission(("Dephosphorylation", "noop"), prefix, {}, (rule.name,), (k.name,))
+        return M.Emission(("Dephosphorylation", "noop"), prefix, (rule.name,), (k.name,))
 
     library = {**M.REGISTRY, ("Dephosphorylation", "noop"): unchanging}
     stmt = Dephosphorylation(None, _akt1(_P473), "S", "473")
     with pytest.raises(MechanismError) as exc:
-        M.assemble([(stmt, "noop", "r1")], {}, library)
+        assemble([(stmt, "noop", "r1")], {}, library)
     assert str(exc.value).startswith(
         "row 'r1': Dephosphorylation under 'noop' builds `AKT1(S473='p') >> AKT1(S473='p')`, "
         "which changes nothing: the row writes AKT1{pS473}"
@@ -335,7 +336,7 @@ def test_a_scheme_reads_the_substrate_as_written():
         (Dephosphorylation(None, _akt1(_P473), "S", "473"), "mm", "r1"),
         (Dephosphorylation(Agent("PTEN"), _akt1(_P473), "S", "473"), "bound", "r2"),
     ]
-    model, _ = M.assemble(rows, {}, library)
+    model, _ = assemble(rows, {}, library)
     rules = {name: str(model.rules[name].rule_expression) for name in ("r1_r0", "r2_r0", "r2_r1")}
     assert rules == {
         "r1_r0": "AKT1(S473='p') >> AKT1(S473='u')",
@@ -353,7 +354,7 @@ def test_rows_differing_only_in_the_written_modified_site_are_twins():
         (Dephosphorylation(Agent("PTEN"), Agent("AKT1"), "S", "473"), M.INDRA_DEFAULT, "r2"),
     ]
     with pytest.raises(MechanismError, match="asserts the statement of row 'r1' again"):
-        M.assemble(rows)
+        assemble(rows)
 
 
 def test_a_policy_indra_cannot_assemble_is_a_library_gap():
@@ -367,7 +368,7 @@ def test_a_conversion_to_nothing_under_indra_default_is_refused_not_crashed():
     constant after the first product: `make_changes` crashed instead of refusing the row."""
     with pytest.raises(MechanismError, match=r"row 'r1': Conversion under 'indra_default' builds "
                        r"no rule"):
-        M.assemble([(Conversion(None, [Agent("A")], []), M.INDRA_DEFAULT, "r1")])
+        assemble([(Conversion(None, [Agent("A")], []), M.INDRA_DEFAULT, "r1")])
 
 
 @pytest.mark.parametrize("written, made", [
@@ -393,7 +394,7 @@ def test_indra_makes_a_product_in_the_state_its_row_writes(policy, statement, wr
     """INDRA makes what a Conversion or an IncreaseAmount produces in its base state: under
     `indra_default`, `X -> RAC1{pS1}` made unphosphorylated RAC1 without a word, and a row that
     read `RAC1{pS1}` was refused as one nothing forms."""
-    model, (emission, *_) = M.assemble([
+    model, (emission, *_) = assemble([
         (statement(Agent("RAC1", **written)), policy, "v"),
         (Phosphorylation(Agent("K"), Agent("RAC1"), "S", "2"), M.INDRA_DEFAULT, "p"),
         (Gef(Agent("SOS1"), Agent("RAC1")), M.INDRA_DEFAULT, "g"),
@@ -425,7 +426,7 @@ def test_a_state_no_rule_holds_is_refused(line, policy, dropped, instead):
     """`E{!Q{pS9}} phosphorylates B` built `E(q=ANY) + ...`, so E bound to any Q acted, and said
     nothing. The refusal names the state and the entries that hold every state of the row."""
     with pytest.raises(MechanismError) as exc:
-        M.assemble([(_said(line), policy, "r1")])
+        assemble([(_said(line), policy, "r1")])
     assert "row 'r1': " in str(exc.value) and f"no rule that holds `{dropped}`, " in str(exc.value)
     assert re.search(instead, str(exc.value))
 
@@ -433,7 +434,7 @@ def test_a_state_no_rule_holds_is_refused(line, policy, dropped, instead):
 def test_multi_way_refuses_a_member_written_bound():
     """INDRA's rule for it raised PySB's DanglingBondError out of `assemble`."""
     with pytest.raises(MechanismError, match="builds no rule.* `indra_default`, `nondepleting`, `stated`"):
-        M.assemble([(_said("A{!Q} binds B"), "indra_multi_way", "r1")])
+        assemble([(_said("A{!Q} binds B"), "indra_multi_way", "r1")])
 
 
 @pytest.mark.parametrize("line, policy", [
@@ -447,14 +448,14 @@ def test_multi_way_refuses_a_member_written_bound():
 def test_a_row_whose_states_its_rules_hold_builds(line, policy):
     """A state the statement sets is on either side of its rule, one on what it makes in the
     products."""
-    assert M.assemble([(_said(line), policy, "r1")])[1][0].rules
+    assert assemble([(_said(line), policy, "r1")])[1][0].rules
 
 
 def test_a_transphosphorylated_partner_holds_its_state_beside_the_bond():
     """INDRA writes the substrate beside the enzyme's open bond (`EGFR(egfr=ANY) % EGFR(Y99='p')`)."""
     partner = Agent("EGFR", mods=[ModCondition("phosphorylation", "Y", "99")])
     stmt = Transphosphorylation(Agent("EGFR", bound_conditions=[BoundCondition(partner)]), "Y", "1068")
-    assert M.assemble([(stmt, M.INDRA_DEFAULT, "r1")])[1][0].rules
+    assert assemble([(stmt, M.INDRA_DEFAULT, "r1")])[1][0].rules
 
 
 #: One state each, and how a rule writes it.
@@ -490,7 +491,7 @@ def test_an_entry_holds_a_written_state_or_refuses_it(stmt_type, policy):
             stmt = placeholder(stmt_type, enzyme)
             for name, value in state.items():
                 setattr(role_agents(stmt)[role], name, value)
-            model, (emission,), *_ = M._emit([(stmt, policy, "r1", None, None)], {}, M.REGISTRY)
+            model, (emission,), *_ = M._emit([M.Binding("r1", (stmt,), policy)], {}, M.REGISTRY)
             made = role.startswith("obj_to") or (stmt_type, role) in {
                 ("IncreaseAmount", "obj"), ("PopulationTransition", "target")}
             text = " ".join(
@@ -498,7 +499,7 @@ def test_an_entry_holds_a_written_state_or_refuses_it(stmt_type, policy):
                 for r in emission.rules
             )
             try:
-                M.assemble([(stmt, policy, "r1")])
+                assemble([(stmt, policy, "r1")])
                 builds = True
             except MechanismError:
                 builds = False
@@ -532,10 +533,10 @@ def test_a_scheme_holds_the_states_of_the_molecules_it_writes(line, scheme, buil
     """`enz()` is E bound to any Q, so a scheme writing it for `E{!Q{pS9}}` dropped Q's state."""
     rows = [(_said(line), "w", "r1")]
     if builds:
-        assert M.assemble(rows, {}, _scheme(scheme))[1][0].rules
+        assert assemble(rows, {}, _scheme(scheme))[1][0].rules
     else:
         with pytest.raises(MechanismError, match=r"no rule that holds `E\{!Q"):
-            M.assemble(rows, {}, _scheme(scheme))
+            assemble(rows, {}, _scheme(scheme))
 
 
 def test_reregistering_an_entry_raises():
@@ -551,7 +552,7 @@ def test_every_indra_statement_has_its_default_entry():
     parameters carry the row's prefix: INDRA's own `kf_ea_activation_1` names no row, and
     widening one bound meant looking each name up."""
     stmt = Activation(Agent("EGFR"), Agent("AKT"))
-    model, (emission,) = M.assemble([(stmt, M.INDRA_DEFAULT, "r1")])
+    model, (emission,) = assemble([(stmt, M.INDRA_DEFAULT, "r1")])
     assert emission.rules and emission.parameters == ("r1_kf",)
     assert {p.name for p in model.parameters} == {"r1_kf"}
 
@@ -563,9 +564,9 @@ def test_a_row_that_builds_no_rule_is_refused():
     activation = Activation(Agent("EGFR"), Agent("AKT"))
     twin = Activation(Agent("EGFR"), Agent("AKT"))
     with pytest.raises(MechanismError, match="row 'r2' asserts the statement of row 'r1' again"):
-        M.assemble([(activation, M.INDRA_DEFAULT, "r1"), (twin, M.INDRA_DEFAULT, "r2")])
+        assemble([(activation, M.INDRA_DEFAULT, "r1"), (twin, M.INDRA_DEFAULT, "r2")])
     with pytest.raises(MechanismError, match="row 'r1': ActiveForm under 'indra_default' builds no rule"):
-        M.assemble([(ActiveForm(Agent("AKT"), "kinase", True), M.INDRA_DEFAULT, "r1")])
+        assemble([(ActiveForm(Agent("AKT"), "kinase", True), M.INDRA_DEFAULT, "r1")])
 
 
 def test_a_repeat_is_the_same_statement_by_name_whatever_its_grounding():
@@ -575,7 +576,7 @@ def test_a_repeat_is_the_same_statement_by_name_whatever_its_grounding():
     grounded = Activation(Agent("EGFR"), Agent("AKT", db_refs={"HGNC": "391"}))
     twin = Activation(Agent("EGFR"), Agent("AKT"))
     with pytest.raises(MechanismError, match="row 'r2' asserts the statement of row 'r1' again"):
-        M.assemble([(grounded, M.INDRA_DEFAULT, "r1"), (twin, M.INDRA_DEFAULT, "r2")])
+        assemble([(grounded, M.INDRA_DEFAULT, "r1"), (twin, M.INDRA_DEFAULT, "r2")])
 
 
 def _saturating(rate="kcat / (Km + amount(subj))", *more):
@@ -588,14 +589,14 @@ def _saturating(rate="kcat / (Km + amount(subj))", *more):
 def test_a_policy_written_for_another_type_is_a_library_gap():
     """What the agent wrote is a policy like the library's own: asked of another type, a gap."""
     with pytest.raises(MechanismError, match="no mechanism") as exc:
-        M.assemble([(_TRANSITION, "saturating", "r1")], library=_library_with(_saturating()))
+        assemble([(_TRANSITION, "saturating", "r1")], library=_library_with(_saturating()))
     assert exc.value.cause == "library_gap"
 
 
 def test_a_written_mechanism_runs_its_reaction_at_its_rate():
     """The enzyme its scheme takes and gives back is in the rate, by name and once a species, as
     BioNetGen's product has it."""
-    model, (_, emission) = M.assemble(
+    model, (emission,) = assemble(
         [(Inhibition(Agent("D"), _PHOSPHO.enz), "saturating", "d", None, "d+r1"),
          (_PHOSPHO, "saturating", "r1", None, "d+r1")], library=_library_with(_saturating()))
     assert emission.parameters == ("d_r1_Km", "d_r1_kcat")
@@ -693,7 +694,7 @@ def test_a_rate_reading_a_role_the_row_leaves_empty_is_refused():
                        (Complex([Agent("A"), Agent("B")]), "members")):
         with pytest.raises(MechanismError,
                            match=rf"row 'r1': mechanism 'w' reads `{role}`, which `"):
-            M.assemble([(stmt, "w", "r1")], library=library)
+            assemble([(stmt, "w", "r1")], library=library)
 
 
 def test_a_mechanism_for_no_statement_type_is_refused():
@@ -715,9 +716,8 @@ def test_a_written_mechanism_cannot_shadow_a_built_in():
 def _sbml_parameters(rows, entities=None):
     from petab.v1.models.sbml_model import SbmlModel
 
-    from petab_mcp import problem_sbml
 
-    antimony, emissions = problem_sbml.to_antimony(rows, entities or {})
+    antimony, emissions = to_antimony(rows, entities or {})
     sbml = SbmlModel.from_antimony(antimony).sbml_model
     return {p.getId() for p in sbml.getListOfParameters()}, emissions
 
@@ -755,9 +755,9 @@ def test_a_row_shares_what_the_row_it_names_reads():
         [(_BACKWARD, "mass_action", "back", {"k": 0.5}), (_FORWARD, "mass_action", "fwd", {"k": "back_k"})],
         [(_FORWARD, "mass_action", "fwd", {"k": "back_k"}), (_BACKWARD, "mass_action", "back", {"k": 0.5})],
     ):
-        model, _ = M.assemble(rows)
+        model, _ = assemble(rows)
         assert {rule.rate_forward.name for rule in model.rules} == {"back_k_pinned"}
-    model, _ = M.assemble(
+    model, _ = assemble(
         [(_FORWARD, "mass_action", "fwd", {"k": "k_on"}), (_BACKWARD, "mass_action", "back", {"k": "fwd_k"})]
     )
     assert {rule.rate_forward.name for rule in model.rules} == {"k_on"}
@@ -766,7 +766,7 @@ def test_a_row_shares_what_the_row_it_names_reads():
 def test_a_row_sharing_a_scaled_constant_shares_the_constant():
     """A binding may scale the constant it replaces (`k="fwd_k*(1 - drug/K)"`); the constant
     stays, and a row naming it shares the constant, not the drug's scaling."""
-    model, _ = M.assemble(
+    model, _ = assemble(
         [
             (_FORWARD, "mass_action", "fwd", {"k": "fwd_k*(1 - drug/K)"}),
             (_BACKWARD, "mass_action", "back", {"k": "fwd_k"}),
@@ -786,7 +786,7 @@ def test_a_row_bound_to_a_number_estimates_nothing():
 def test_a_binding_names_only_what_the_row_makes():
     """A misspelt kind would bind nothing and leave the rate unshared without a word."""
     with pytest.raises(MechanismError, match=r"binds \['kcat'\], but its mechanism makes only"):
-        M.assemble([(_TRANSITION, "mass_action", "r1", {"kcat": "k"})])
+        assemble([(_TRANSITION, "mass_action", "r1", {"kcat": "k"})])
 
 
 def test_a_binding_reads_as_an_expression_over_parameters_or_is_refused():
@@ -795,11 +795,11 @@ def test_a_binding_reads_as_an_expression_over_parameters_or_is_refused():
     and `time` one BioNetGen refused."""
     for text in ("kcat Km", "2kcat", "kcat,Km", "kcat/(Km+"):
         with pytest.raises(MechanismError, match="which is no expression: a binding is a shared"):
-            M.assemble([(_TRANSITION, "mass_action", "r1", {"k": text})])
+            assemble([(_TRANSITION, "mass_action", "r1", {"k": text})])
     for text, what in (("2*naive", "a molecule"), ("naive", "a molecule"), ("exp", "a function"),
                        ("k*time", "time")):
         with pytest.raises(MechanismError, match=f"which names {what}, not a parameter"):
-            M.assemble([(_TRANSITION, "mass_action", "r1", {"k": text})])
+            assemble([(_TRANSITION, "mass_action", "r1", {"k": text})])
 
 
 @pytest.mark.parametrize("text", [
@@ -811,7 +811,7 @@ def test_text_that_is_no_rate_is_never_evaluated(monkeypatch, text):
     that, and a name's non-ASCII letters passed the check a rate gets first."""
     monkeypatch.setattr(M.sympy, "sympify", lambda *_, **__: pytest.fail("evaluated"))
     with pytest.raises(MechanismError, match="which is no expression"):
-        M.assemble([(_PHOSPHO, "indra_default", "p", {"kf": text})])
+        assemble([(_PHOSPHO, "indra_default", "p", {"kf": text})])
     with pytest.raises(MechanismError, match="holds characters no rate takes"):
         M.parse_rate(text)
 
@@ -827,7 +827,7 @@ def test_a_written_mechanism_binds_like_any_entry():
             "parameters": ["vmax", "K"],
         },
     )
-    model, (emission,) = M.assemble([(_TRANSITION, "sat", "r1", {"K": "K_half"})], library=library)
+    model, (emission,) = assemble([(_TRANSITION, "sat", "r1", {"K": "K_half"})], library=library)
     assert set(emission.parameters) == {"r1_vmax", "K_half"}
     assert "K_half" in str(model.expressions["r1_rate0_0"].expr)
 
@@ -854,7 +854,7 @@ _ACTIVE_ONE = PopulationTransition(
 def test_a_written_rate_reads_an_input_joined_to_its_row():
     """A drug that slows a transition without taking part in it is a row of its own, joined: the
     rate reads it by its role, the regulator of the transition the chain implies."""
-    model, (_, end) = M.assemble(
+    model, (end,) = assemble(
         [(_DRUG, "inhibited", "d", None, "d+r1"), (_ACTIVE_ONE, "inhibited", "r1", None, "d+r1")],
         library=_library_with(_DIVISIVE),
     )
@@ -874,7 +874,7 @@ def test_several_inputs_are_read_by_position():
     library = _library_with(_DIVISIVE | {
         "statement_type": "Inhibition+Inhibition+PopulationTransition",
         "scheme": "source() >> target() @ k/(1 + amount(subj_0)/Ki + amount(subj_1)/Ki)"})
-    model, _ = M.assemble(
+    model, _ = assemble(
         [(_DRUG, "inhibited", "d", None, "d+o+r1"),
          (Inhibition(Agent("other"), Agent("naive")), "inhibited", "o", None, "d+o+r1"),
          (_ACTIVE_ONE, "inhibited", "r1", None, "d+o+r1")], library=library)
@@ -895,7 +895,7 @@ def test_a_scheme_reads_a_list_role():
             "parameters": ["vmax", "Km", "Ki"],
         }
     )
-    model, _ = M.assemble(
+    model, _ = assemble(
         [(Conversion(None, [Agent("S")], [Agent("P")]), "haldane", "r1")], library=library
     )
     read = model.expressions["r1_rate0_0"].expr.atoms(pysb.Observable)
@@ -919,11 +919,11 @@ def test_a_row_that_builds_no_rule_is_told_the_entries_that_build_one():
     stmt = Dephosphorylation(None, Agent("AKT1"), "S", "473")
     with pytest.raises(MechanismError, match=r"under 'indra_michaelis_menten' builds no rule.*"
                        r"`basal`.* build one for it"):
-        M.assemble([(stmt, "indra_michaelis_menten", "r1")])
+        assemble([(stmt, "indra_michaelis_menten", "r1")])
     # INDRA names `B{-pS10}`'s rule as `B{pS10}`'s and builds it once.
     produced = [IncreaseAmount(None, Agent("B", mods=[ModCondition("phosphorylation", "S", "10",
                                                                    is_modified)]))
                 for is_modified in (True, False)]
     with pytest.raises(MechanismError, match=r"row 'r2': .* builds \['B_phosphoS10_synthesized'\], "
                        r"which rows \['r1'\] build already.*`mass_action`"):
-        M.assemble([(produced[0], M.INDRA_DEFAULT, "r1"), (produced[1], M.INDRA_DEFAULT, "r2")])
+        assemble([(produced[0], M.INDRA_DEFAULT, "r1"), (produced[1], M.INDRA_DEFAULT, "r2")])

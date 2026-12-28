@@ -1019,6 +1019,7 @@ def test_a_stored_seed_keeps_its_name_whatever_its_form():
     }
     record = {
         "rows": [{"prefix": "conv", "statement": {"type": "PopulationTransition"}}],
+        "bindings": {"conv": {"policy": "mass_action"}},
         "seeds": [seed],
     }
     assert O.apply_statement_edits(record, [])[2] == [seed]
@@ -1027,7 +1028,7 @@ def test_a_stored_seed_keeps_its_name_whatever_its_form():
 _RECORD = {
     "rows": [{"prefix": "r_act", "statement": {"type": "PopulationTransition"}},
              {"prefix": "c2S", "statement": {"type": "PopulationTransition"}}],
-    "bindings": {"r_act": "mass_action", "c2S": "mass_action"},
+    "bindings": {"r_act": {"policy": "mass_action"}, "c2S": {"policy": "mass_action"}},
 }
 
 

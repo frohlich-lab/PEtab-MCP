@@ -25,12 +25,14 @@ import pytest
 from pathlib import Path
 
 from conftest import confirmed
+from fastmcp.exceptions import ToolError
 
 from petab_mcp import operations as O
 from petab_mcp import parameters as P
 from petab_mcp.constants import DEFAULT_AUTO_FIT_STARTS, MAX_FIT_STARTS_FACTOR
-from petab_mcp.errors import ModelUpdateError, ParameterError
+from petab_mcp.errors import ModelUpdateError, ParameterError, PetabMcpError
 from petab_mcp.operations import OperationError
+from petab_mcp.provenance import STATEMENTS_FORMAT, binding_of
 from petab_mcp.references import StubReferenceResolver
 from petab_mcp.server import create_server
 from petab_mcp.session import PetabSession
@@ -1131,11 +1133,11 @@ def test_statements_commit_records_what_was_asserted(tmp_path):
     assert out["applied"] is True and out["committed"] is True
     assert "carry no grounding" in out["messages"][0]["message"]
     record = json.loads((tmp_path / "prov" / "versions" / "v0" / "statements.json").read_text())
-    (stored,) = record["rows"]
-    assert stored["emission"]["parameters"] == ["conv_k"]
     # The row is the statement and its binding the maths, kept apart as they were given.
-    assert set(stored) == {"prefix", "statement", "emission"}
-    assert record["bindings"] == {"conv": {"policy": "mass_action"}}
+    assert [set(row) for row in record["rows"]] == [{"prefix", "statement"}]
+    (key, stored), = record["bindings"].items()
+    assert (key, binding_of(stored)) == ("conv", {"policy": "mass_action"})
+    assert stored["emission"]["parameters"] == ["conv_k"]
     # What the rows expand to, before and after the reduction, reported and kept with the rows.
     size = {"species": 2, "reactions": 1}
     assert out["network"] == record["network"]
@@ -1287,7 +1289,7 @@ def test_a_scheme_mechanism_builds_and_is_listed_as_written(tmp_path):
     assert out["applied"] is True, out
     (stored,) = json.loads(
         (tmp_path / "prov" / "versions" / "v0" / "statements.json").read_text()
-    )["rows"]
+    )["bindings"].values()
     assert stored["emission"]["parameters"] == ["conv_k_hop"]
     listed = _text(mcp, "list_mechanisms", {"statement_types": ["PopulationTransition"]})
     assert (
@@ -1661,7 +1663,7 @@ def test_a_mechanism_the_agent_writes_stays_in_the_run_library(tmp_path):
     assert _call(mcp, "make_changes", args)["committed"] is True
     (stored,) = json.loads(
         (tmp_path / "prov" / "versions" / "v0" / "statements.json").read_text()
-    )["rows"]
+    )["bindings"].values()
     assert stored["mechanism"]["scheme"] == _SATURATING["scheme"]
     model = _text(mcp, "get_model", {"format": "statements"})
     assert ("scheme, parameters vmax, K\n"
@@ -2064,6 +2066,11 @@ def _stored_rows(tmp_path, version):
     return json.loads(path.read_text())
 
 
+def _stored_bindings(tmp_path, version):
+    """Version ``version``'s bindings as they were written."""
+    return {key: binding_of(b) for key, b in _stored_rows(tmp_path, version)["bindings"].items()}
+
+
 def _built(tmp_path, rows, bindings):
     mcp = _statements_server(tmp_path)
     out = _call(mcp, "make_changes", {"justification": "build", "statements": rows,
@@ -2106,7 +2113,7 @@ def test_a_binding_in_json_names_its_policy_as_its_text_does(tmp_path):
                                       "statements": ["p: A phosphorylates B"],
                                       "bindings": {"p": {"policy": "default"}}})
     assert out["applied"] is True, out.get("error")
-    assert _stored_rows(tmp_path, 0)["bindings"] == {"p": {"policy": "indra_default"}}
+    assert _stored_bindings(tmp_path, 0) == {"p": {"policy": "indra_default"}}
 
 
 def test_an_object_sent_as_a_json_string_is_read_as_the_object(tmp_path):
@@ -2186,33 +2193,23 @@ def test_no_agent_facing_text_writes_a_row_with_its_binding(tmp_path):
     assert not inline.findall(text), inline.findall(text)
 
 
-def test_a_version_stored_with_its_bindings_on_its_rows_still_loads(tmp_path):
-    """A record stored before rows and bindings were given apart kept each row's `policy` and
-    `parameters` on the row. A resume, a `base_version` fork and `get_model` read it as the same
-    rows and bindings."""
+def test_a_statements_record_of_another_format_is_refused_by_name(tmp_path):
+    """What an earlier server recorded of a binding is not what this one reads there."""
     mcp = _built(tmp_path, [_CONV, _BACK], {"conv": "mass_action", "back": "mass_action k=conv_k"})
     path = tmp_path / "prov" / "versions" / "v0" / "statements.json"
     record = json.loads(path.read_text())
-    bindings = record.pop("bindings")
-    record["rows"] = [row | bindings[row["prefix"]] for row in record["rows"]]
+    assert record.pop("format") == STATEMENTS_FORMAT
     path.write_text(json.dumps(record))
-    shown = "conv: A becomes B\nback: B becomes A\nbinding conv: mass_action\nbinding back: mass_action k=conv_k"
-    assert shown in _text(mcp, "get_model", {"format": "statements", "version": 0})
-    resumed = _statements_server(tmp_path)
-    assert shown in _text(resumed, "get_model", {"format": "statements"})
-    out = _call(resumed, "make_changes", {
-        "justification": "the way back on a constant of its own",
+    said = "recorded in format 1, not 2: an earlier server wrote them"
+    with pytest.raises(ToolError, match=said):
+        _text(mcp, "get_model", {"format": "statements", "version": 0})
+    assert "A -> B" in _text(mcp, "get_model", {"version": 0})
+    out = _call(mcp, "make_changes", {
+        "justification": "x", "base_version": 0,
         "statement_edits": [{"op": "rebind", "prefix": "back", "binding": "mass_action"}]})
-    assert out["applied"] is True, out.get("error")
-    assert _stored_rows(tmp_path, 1)["bindings"] == {
-        "conv": {"policy": "mass_action"}, "back": {"policy": "mass_action"}}
-    out = _call(resumed, "make_changes", {
-        "justification": "from v0, with a third row", "base_version": 0,
-        "statement_edits": [{"op": "add_row", "row": "back2: B becomes A", "binding": "mass_action"}]})
-    assert out["applied"] is True, out.get("error")
-    assert _stored_rows(tmp_path, 2)["bindings"] == {
-        "conv": {"policy": "mass_action"}, "back": {"policy": "mass_action", "parameters": {"k": "conv_k"}},
-        "back2": {"policy": "mass_action"}}
+    assert out["applied"] is False and said in out["error"]
+    with pytest.raises(PetabMcpError, match=said):
+        _statements_server(tmp_path)
 
 
 def test_statement_edits_change_the_rows_they_name_and_keep_the_rest(tmp_path):
@@ -2239,7 +2236,8 @@ def test_statement_edits_change_the_rows_they_name_and_keep_the_rest(tmp_path):
     ]
     record = _stored_rows(tmp_path, 1)
     assert [r["prefix"] for r in record["rows"]] == ["conv", "back2"]
-    assert record["bindings"] == {"conv": {"policy": "mass_action"}, "back2": {"policy": "mass_action"}}
+    assert {key: binding_of(b) for key, b in record["bindings"].items()} == {
+        "conv": {"policy": "mass_action"}, "back2": {"policy": "mass_action"}}
     assert [s["name"] for s in record["seeds"]] == ["A_start"]
 
 
@@ -2281,7 +2279,8 @@ def test_rebind_changes_a_rows_binding_and_leaves_its_statement(tmp_path):
     record = _stored_rows(tmp_path, 1)
     assert [r["prefix"] for r in record["rows"]] == ["conv", "back"]
     assert record["rows"][1]["statement"] == _stored_rows(tmp_path, 0)["rows"][1]["statement"]
-    assert record["bindings"]["back"] == {"policy": "mass_action", "parameters": {"k": "conv_k"}}
+    assert binding_of(record["bindings"]["back"]) == {
+        "policy": "mass_action", "parameters": {"k": "conv_k"}}
 
 
 #: A scheme over `conv` and `back`, joined.
@@ -2309,9 +2308,9 @@ def test_a_joint_binding_builds_one_mechanism_over_its_rows(tmp_path):
                bindings={"x+conv": "slowed Ki=K_i"}, mechanisms=[_SLOWED])
     assert out["applied"] is True, out.get("error")
     record = _stored_rows(tmp_path, 0)
-    assert record["bindings"] == {"x+conv": {"policy": "slowed", "parameters": {"Ki": "K_i"}}}
-    assert [r["emission"]["joint"] for r in record["rows"]] == [["x", "conv"]] * 2
-    assert set(record["rows"][1]["emission"]["parameters"]) == {"x_conv_k", "K_i"}
+    assert _stored_bindings(tmp_path, 0) == {
+        "x+conv": {"policy": "slowed", "parameters": {"Ki": "K_i"}}}
+    assert set(record["bindings"]["x+conv"]["emission"]["parameters"]) == {"x_conv_k", "K_i"}
     assert "binding x+conv: slowed Ki=K_i" in _text(mcp, "get_model", {"format": "statements"})
 
     for edit in ({"op": "unbind", "prefix": "x+conv"}, {"op": "remove_row", "prefix": "conv"}):
@@ -2322,12 +2321,12 @@ def test_a_joint_binding_builds_one_mechanism_over_its_rows(tmp_path):
                                 {"op": "add_row", "row": "y: C inhibits K"},
                                 {"op": "rebind", "prefix": "y+conv", "binding": "slowed"}])
     assert out["applied"] is True, out.get("error")
-    assert _stored_rows(tmp_path, 1)["bindings"] == {"y+conv": {"policy": "slowed"}}
+    assert _stored_bindings(tmp_path, 1) == {"y+conv": {"policy": "slowed"}}
     out = make(statement_edits=[{"op": "rebind", "prefix": "conv", "binding": "mass_action"}])
     assert out["applied"] is True, out.get("error")
     record = _stored_rows(tmp_path, 2)
     assert set(record["bindings"]) == {"y+conv", "conv"}
-    assert [r["prefix"] for r in record["rows"]] == ["conv", "conv", "y"]
+    assert [r["prefix"] for r in record["rows"]] == ["conv", "y"]
 
 
 def test_a_joint_scheme_is_one_rule_of_a_reaction_its_rows_are(tmp_path):
@@ -2373,10 +2372,44 @@ def test_a_row_folds_into_two_joint_bindings(tmp_path):
                                   "@ k"} for p in ("gm", "gl")]})
     assert out["applied"] is True, out.get("error")
     record = _stored_rows(tmp_path, 0)
-    assert [(r["prefix"], r["emission"]["joint"]) for r in record["rows"]] == [
-        ("g", ["g", "m"]), ("g", ["g", "l"]), ("l", ["g", "l"]), ("m", ["g", "m"])]
-    assert {(r["prefix"], tuple(r["emission"]["steps"])) for r in record["rows"]
-            if r["emission"]["steps"]} == {("m", ("g", "m")), ("l", ("g", "l"))}
+    assert [r["prefix"] for r in record["rows"]] == ["g", "l", "m"]
+    assert {key: b["emission"]["steps"] for key, b in record["bindings"].items()} == {
+        "g+m": ["g", "m"], "g+l": ["g", "l"]}
+
+
+def test_a_row_bound_alone_too_is_refused_under_the_binding_that_is_stuck(tmp_path):
+    """`a: A{pS1} -> B` fires nowhere alone, whatever binding `a+b` makes of it."""
+    out = _call(_statements_server(tmp_path), "make_changes", {
+        "justification": "x", "statements": ["a: A{pS1} -> B", "b: B -> C"],
+        "bindings": {"a": "mass_action", "a+b": "fold"},
+        "mechanisms": [{"statement_type": "Conversion+Conversion", "policy": "fold",
+                        "parameters": ["k"], "scheme": "obj_from_0() >> obj_to_1() @ k"}]})
+    assert out["applied"] is False
+    assert "which nothing forms" in out["error"] or "never fire" in out["error"], out["error"]
+
+
+def test_a_chain_of_too_many_forms_says_its_signs_are_its_rates(tmp_path):
+    """What its rows make of an input is not followed, so nothing is said of it; the rate's own
+    direction is what is recorded, and the answer says so."""
+    at = range(1, 8)
+    rows = [*(f"b{i}: K{i} phosphorylates S at S{i}" for i in at),
+            f"z: S{{{', '.join(f'pS{i}' for i in at)}}} phosphorylates T at Y1"]
+    key = "+".join([*(f"b{i}" for i in at), "z"])
+    mcp = _statements_server(tmp_path)
+    out = _call(mcp, "make_changes", {
+        "justification": "x", "statements": [*rows, "a: A -> B"],
+        "bindings": {key: "fold", "a": "mass_action"},
+        "mechanisms": [{"statement_type": "+".join(["Phosphorylation"] * 8), "policy": "fold",
+                        "parameters": ["k"], "scheme": "T(Y1='u') >> T(Y1='p') @ k" + "".join(
+                            f"*amount(enz_{i - 1})" for i in at)}]})
+    assert out["applied"] is True, out.get("error")
+    said = " ".join(m["message"] for m in out["messages"])
+    assert f"rows of binding {key} make too many forms to follow" in said
+    assert "each input is recorded by its rate alone" in said and "its rows give" not in said
+    emission = _stored_rows(tmp_path, 0)["bindings"][key]["emission"]
+    assert emission["unfollowed"] and set(emission["derived"].values()) == {"activated_by"}
+    assert "activated by K1 (from its rate alone)" in _text(
+        mcp, "get_model", {"format": "statements"})
 
 
 def test_replace_row_rewrites_the_statement_in_place_keeping_its_binding(tmp_path):
@@ -2394,7 +2427,8 @@ def test_replace_row_rewrites_the_statement_in_place_keeping_its_binding(tmp_pat
     record = _stored_rows(tmp_path, 1)
     assert [r["prefix"] for r in record["rows"]] == ["conv", "back"]
     assert record["rows"][1]["statement"]["evidence"] == [{"source_api": "curated", "text": "Doe"}]
-    assert record["bindings"]["back"] == {"policy": "mass_action", "parameters": {"k": "conv_k"}}
+    assert binding_of(record["bindings"]["back"]) == {
+        "policy": "mass_action", "parameters": {"k": "conv_k"}}
     out = _call(
         mcp,
         "make_changes",
@@ -2406,7 +2440,7 @@ def test_replace_row_rewrites_the_statement_in_place_keeping_its_binding(tmp_pat
         },
     )
     assert out["applied"] is True, out.get("error")
-    assert _stored_rows(tmp_path, 2)["bindings"]["back"] == {"policy": "mass_action"}
+    assert _stored_bindings(tmp_path, 2)["back"] == {"policy": "mass_action"}
 
 
 def test_an_edit_that_names_nothing_applies_nothing(tmp_path):
@@ -2887,11 +2921,10 @@ def _modulated(rate, *parameters):
 
 
 def _emission(tmp_path, version):
-    """Row `r3`'s emission in version ``version``'s statements record."""
-    (row,) = [r for r in json.loads(
-        (tmp_path / "prov" / "versions" / f"v{version}" / "statements.json").read_text()
-    )["rows"] if r["prefix"] == "r3"]
-    return row["emission"]
+    """The emission of the binding of row `r3` in version ``version``'s statements record."""
+    (binding,) = [b for key, b in _stored_rows(tmp_path, version)["bindings"].items()
+                  if "r3" in key.split("+")]
+    return binding["emission"]
 
 
 def test_an_unsigned_input_takes_the_direction_its_rate_proves(tmp_path):

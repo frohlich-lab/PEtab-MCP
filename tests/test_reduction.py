@@ -29,11 +29,11 @@ from indra.statements import (
     ModCondition,
     Phosphorylation,
 )
+from laws import assemble, to_antimony
 from petab.v1.models.sbml_model import SbmlModel
 from scipy.integrate import solve_ivp
 
 from petab_mcp import mechanisms as M
-from petab_mcp import problem_sbml as PS
 from petab_mcp import reduction
 from petab_mcp.errors import ModelUpdateError
 from petab_mcp.mechanisms import INDRA_DEFAULT
@@ -56,7 +56,7 @@ def _p(name: str, *sites: str, **kwargs) -> Agent:
 
 def _build(rows, entities, **kwargs) -> tuple[str, dict]:
     network: dict = {}
-    antimony, _ = PS.to_antimony(rows, entities, network=network, **kwargs)
+    antimony, _ = to_antimony(rows, entities, network=network, **kwargs)
     return antimony, network
 
 
@@ -337,7 +337,7 @@ def test_a_two_step_mechanism_is_left_as_written():
         (Dephosphorylation(Agent("P"), Agent("S"), "S", "2"), INDRA_DEFAULT, "ds2"),
     ]
     network = _assert_same(rows, {"pS": _p("S", "S2")})
-    model, (two_step, one_step) = M.assemble(rows)
+    model, (two_step, one_step) = assemble(rows)
     assert set(reduction.reduce(model).catalysts) == set(one_step.rules)
     assert network["before_reduction"] == network["after_reduction"]
 
@@ -351,7 +351,7 @@ def test_a_kinase_only_its_own_rule_forms_still_never_fires():
         (Phosphorylation(Agent("K"), Agent("S"), "S", "2"), INDRA_DEFAULT, "s2"),
     ]
     with pytest.raises(ModelUpdateError, match=r"rows \['y1'\] build rules that never fire.*Y1="):
-        PS.to_antimony(rows, {"pS": _p("S", "S2")})
+        to_antimony(rows, {"pS": _p("S", "S2")})
 
 
 # -- independent sites tracked apart ----------------------------------------------------------
@@ -527,7 +527,7 @@ def test_a_refusal_reads_the_same_unreduced():
     messages = []
     for reduce in (True, False):
         with pytest.raises(ModelUpdateError) as refused:
-            PS.to_antimony(rows, {"pS": _p("S", "S2")}, reduce=reduce)
+            to_antimony(rows, {"pS": _p("S", "S2")}, reduce=reduce)
         messages.append(str(refused.value))
     assert messages[0] == messages[1]
 

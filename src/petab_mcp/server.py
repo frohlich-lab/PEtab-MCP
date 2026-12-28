@@ -1607,14 +1607,9 @@ def _mechanisms_text(session, statement_types: list[str] | None) -> str:
 def _statement_record(session, version: int | None) -> dict | None:
     """The statement record of the current model, or of a stored ``version``; ``None`` for a model
     not built from statements."""
-    import json
-
-    from .provenance import statements_record
-
     if version is None:
         return session.model_statements or None
-    path = session.provenance.versions_dir / f"v{int(version)}" / "statements.json"
-    return statements_record(json.loads(path.read_text()) or None) if path.is_file() else None
+    return session.provenance.get_statements(int(version)) or None
 
 
 def _statements_text(session, version: int | None) -> str:
@@ -1632,33 +1627,31 @@ def _statements_text(session, version: int | None) -> str:
         return "(this model was not built from statements)"
     library = dict(mechanisms.REGISTRY)
     lines, written = [], {}
-    for row in record["rows"]:
-        if "mechanism" in row:
-            d = row["mechanism"]
+    for binding in record["bindings"].values():
+        if d := binding.get("mechanism"):
             written[(d["statement_type"], d["policy"])] = d
     for d in written.values():
         library[(d["statement_type"], d["policy"])] = None
         declared = f", parameters {', '.join(d['parameters'])}" if d.get("parameters") else ""
         lines.append(f"mechanism {d['policy']}: {d['statement_type']}, scheme{declared}")
         lines += [f"  {line.strip()}" for line in d["scheme"].strip().splitlines() if line.strip()]
-    for row in {row["prefix"]: row for row in record["rows"]}.values():
-        bare = {"prefix": row["prefix"], "statement": row["statement"]}
-        lines.append(notation.render(bare) or json.dumps(bare))
-    from .statements import JOIN, REGULATORS, bound_by, written_last
+    lines += [notation.render(row) or json.dumps(row) for row in record["rows"]]
+    from .provenance import binding_of
+    from .statements import JOIN, REGULATORS
 
     kinds = {row["prefix"]: row["statement"].get("type") for row in record["rows"]}
-    emissions = {bound_by(row): row.get("emission") or {} for row in record["rows"]
-                 if written_last(row)}
-    for key, binding in (record.get("bindings") or {}).items():
-        kind = JOIN.join(str(kinds.get(p)) for p in key.split(JOIN))
-        text = notation.render_binding(binding, kind, library) or json.dumps(binding)
+    for key, binding in record["bindings"].items():
+        kind, bare = JOIN.join(str(kinds.get(p)) for p in key.split(JOIN)), binding_of(binding)
+        text = notation.render_binding(bare, kind, library) or json.dumps(bare)
         # What a chain's rows imply of its reaction, as the rate signs it.
-        end = emissions.get(key, {})
+        end = binding["emission"]
         folded = [
-            f"{REGULATORS[k]} {mechanisms._agent_said(Agent._from_json(a))}" + (
-                f" ({REGULATORS[shown].split()[0]}, from its rate)"
-                if (shown := (end.get("derived") or {}).get(f"{k}_{i}")) else "")
-            for k, given in (end.get("implied") or {}).items() for i, a in enumerate(given)
+            f"{REGULATORS[shown or k]} {said} (from its rate alone)" if end["unfollowed"] else
+            f"{REGULATORS[k]} {said}" + (
+                f" ({REGULATORS[shown].split()[0]}, from its rate)" if shown else "")
+            for k, given in end["implied"].items() for i, a in enumerate(given)
+            for said, shown in [(mechanisms._agent_said(Agent._from_json(a)),
+                                 end["derived"].get(f"{k}_{i}"))]
         ]
         lines.append(f"binding {key}: {text}" + (f"; {', '.join(folded)}" if folded else ""))
     for seed in record.get("seeds") or []:
@@ -1975,7 +1968,12 @@ def _register_model_tools(
                 # The edits apply to a stored record, HEAD's or `base_version`'s, and give the whole
                 # set the `statements` route builds from: the model is rebuilt, never patched, so a
                 # version built from edits is the same as one given whole.
-                base = _statement_record(session, base_version)
+                try:
+                    base = _statement_record(session, base_version)
+                except PetabMcpError as exc:
+                    return ctx.reject_operation(
+                        "make_changes", f"make_changes: {exc} NOTHING was applied.",
+                        {"base_version": base_version}, cause="statement_edit")
                 if base is None:
                     return ctx.reject_operation(
                         "make_changes",

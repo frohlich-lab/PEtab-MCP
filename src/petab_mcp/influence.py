@@ -14,10 +14,12 @@ The rows its changes pass are those it stands for (:meth:`Network.stands_for`)."
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from copy import deepcopy
 from dataclasses import replace
+from fractions import Fraction
 from itertools import combinations, count, product
 from math import prod
 
@@ -43,8 +45,34 @@ _MOST_SPECIES = 100
 _MOST_EXPANDED = 400
 #: The most pairs of flux modes combined at once: past it too.
 _MOST_PAIRS = 10_000
-#: What rounding leaves of a change.
+#: The most often one turns in a mode: past it too.
+_MOST_TURNS = 1_000_000
+#: What rounding leaves of a change: each is whole numbers times fractions of at most
+#: :data:`_PARTS` parts (:func:`_solved`, :meth:`Reactions._modes`), so far less than any it is.
 _NONE = 1e-9
+_PARTS = 10_000
+
+
+def _solved(cost: np.ndarray, *then: np.ndarray, **given) -> np.ndarray | None:
+    """What solves the linear program ``given`` at the least ``cost``, and of these the least of
+    each ``then``, as the fractions they are; ``None`` where nothing does."""
+    got = linprog(cost, **{"method": "highs", **given})
+    if got.status:
+        return None
+    for next_ in then:
+        rows, most = given.get("A_ub"), given.get("b_ub")
+        given |= {"A_ub": np.vstack([*([] if rows is None else [rows]), cost]),
+                  "b_ub": np.append([] if most is None else most, _fractions(cost @ got.x))}
+        cost, got = next_, linprog(next_, **{"method": "highs", **given})
+        if got.status:
+            return None
+    return _fractions(got.x)
+
+
+def _fractions(x: np.ndarray) -> np.ndarray:
+    """``x``, each number the fraction it is but for rounding."""
+    return np.array([float(Fraction(v).limit_denominator(_PARTS)) for v in np.ravel(x)]
+                    ).reshape(np.shape(x))
 
 
 def network(over: tuple[Statement, ...], rows: list[str], composed: Composed,
@@ -81,6 +109,8 @@ class Reactions:
         self.there: set = set()
         #: What the reaction takes, bound to nothing it does not write, where that is known.
         self.took: np.ndarray | None = None
+        #: The flux modes found (:meth:`_modes`).
+        self.modes: dict[tuple[bytes, bytes], np.ndarray] = {}
         #: How many rows it has; past them, the scheme's own rule.
         self.n = len(over)
         self.prefix = JOIN.join(rows)
@@ -128,24 +158,24 @@ class Reactions:
             needs = [np.append(needs[0], 0), np.append(0 * needs[0], 1)]
         if not np.any(needs, 1).all():
             return None
-        # What no bound holds, held to a change of its own, which costs more than turns do, but of
-        # what is only spent or given off.
+        # What no bound holds, held to a change of its own, least of all of what they hand on.
         off = np.eye(len(low))[:, free := np.isinf(low) & np.isinf(high)]
-        cost = np.where(self._handed(change[:, :len(use)].T), 100, 1)[free]
+        handed = self._handed(change[:, :len(use)].T)[free]
         change = np.hstack([change, off, -off])
         needs = [np.append(need, np.zeros(2 * off.shape[1])) for need in needs]
         low, high = (np.where(np.isinf(low) & np.isinf(high), 0, x) for x in (low, high))
         same = low == high
         below, above = np.isfinite(high) & ~same, np.isfinite(low) & ~same
-        got = linprog(np.r_[np.ones(change.shape[1] - 2 * len(cost)), cost, cost], method="highs",
+        its = np.zeros(change.shape[1] - 2 * len(handed))
+        got = _solved(np.r_[its, handed, handed], np.r_[its + 1, ~handed, ~handed],
                       A_eq=change[same] if same.any() else None,
                       b_eq=low[same] if same.any() else None,
                       A_ub=np.vstack([change[below], -change[above], -np.array(needs, float)]),
                       b_ub=np.concatenate([high[below], -low[above], -np.ones(len(needs))]))
-        if got.status:
+        if got is None:
             return None
         out = np.zeros(len(self.net))
-        out[use] = np.where((x := got.x[:len(use)]) > _NONE, x, 0)
+        out[use] = got[:len(use)]
         return out
 
     def ways_back(self, taken: np.ndarray, steps: set[int]) -> dict[int, set[int]]:
@@ -254,12 +284,12 @@ class Reactions:
             """How often the rows ``some`` turn, not the reactions ``but``, to add up to ``i``."""
             on = np.nonzero(np.isin(self.row, [*some]) & (self.on | along[i]))[0]
             on = on[~np.isin(on, [*but])]
-            got = linprog(np.ones(len(on)), A_eq=self.net[on].T, b_eq=self.net[i],
+            got = _solved(np.ones(len(on)), A_eq=self.net[on].T, b_eq=self.net[i],
                           method="highs-ds") if len(on) else None
-            if got is None or got.status:
+            if got is None:
                 return None
             out = np.zeros(len(self.net))
-            out[on] = np.where(got.x > _NONE, got.x, 0)
+            out[on] = got
             return out
 
         def mode(some: Iterable[int], i: int) -> np.ndarray | None:
@@ -275,14 +305,16 @@ class Reactions:
         if not any(sums.values()):
             for i in sums:
                 if (x := self.turns(every, zero, zero, of=self.net[i])) is not None:
-                    parts = dict.fromkeys(said(part) for r in np.nonzero(x)[0] if (
-                        abs(part := self._part(x, r)) > _NONE).any())
+                    parts = dict.fromkeys(
+                        said(part, frozenset(every)) for r in np.nonzero(x)[0]
+                        if (abs(part := self._part(x, r)) > _NONE).any())
                     raise MechanismError(head + (
                         f"is several turns of its rows: write `{next(iter(parts))}`"
                         if len(parts) == 1 else "is two its rows run apart: write one of `"
                         + "` and `".join(parts) + "`"))
             near = self._nearest({i: along[i] for i in sums})
-            near = said(near) if near is not None and (abs(near) > _NONE).any() else None
+            near = said(near, frozenset(every)) if near is not None and (
+                abs(near) > _NONE).any() else None
             raise MechanismError(
                 head + ("changes nothing its rows take" if not sums else
                         "is not its rows' reactions added up" + (
@@ -302,13 +334,13 @@ class Reactions:
                         _agent_said(a) for a in _as_agents(over, [self.model.species[x] for x in
                             self.model.reactions[next(iter(flows))]["reactants"]])) + "`")
         written, kinds = self._as_written(sides)
+        writes = {mp.monomer.name for side in sides for cp in side if cp is not None
+                  for mp in cp.monomer_patterns}
         # What of a molecule it does not write it only lets go or takes along, it does not change.
-        its = {mp.monomer.name for side in sides for cp in side if cp is not None
-               for mp in cp.monomer_patterns} | {n for n, of in zip(self._names(), change[at].T)
-                                                 if (abs(of) > _NONE).any()}
+        its = writes | {n for n, of in zip(self._names(), change[at].T) if (abs(of) > _NONE).any()}
         its, seen = [any(m[0] in its for m, _ in kind) for kind in kinds], self.net @ written
         # Each reaction of a row beside, on what is there or the rows make.
-        start = self.present((self.net[[*flows]] < 0).any(0))
+        start = self.present((self.net[[i for i, of in sums.items() if of]] < 0).any(0))
         there = self._grown(start, self.on)
         turned = ~(self.takes[:, ~there] > 0).any(1) & self.on
         also, others = set(), []
@@ -323,7 +355,8 @@ class Reactions:
                     head + f"is taken back by row {named(of)}, `{said(change)}`, which changes "
                     "more than it does: no rate of its would show that. Bind them apart")
         self._refuse_fed(head, over, rows, {i: of[0] for i, of in flows.items()}, start,
-                         written[:, its], self._as_written(sides, states=True)[0], beside, said)
+                         written[:, its], self._as_written(sides, writes, states=True)[0],
+                         beside, said)
         for back, of, change in others:
             if not back and of & beside - bound:
                 way = f", `{said(change)}`" * bool((abs(change) > _NONE).any())
@@ -374,7 +407,9 @@ class Reactions:
                                        )) is not None and (
                     not beside & {*self.row[turns > 0]} or not made.any() and not (
                         turns @ self.net < -_NONE).any()):
-                by = by - {*self.row[(turns > 0) & (new > 0)].tolist()}
+                on = turns > 0  # but what makes something of nothing, else what makes that
+                source = on & (self.net >= 0).all(1)
+                by = by - {*self.row[source if source.any() else on & (new > 0)].tolist()}
             turns = anew if turns is None else turns
             if turns is None:
                 continue
@@ -392,10 +427,11 @@ class Reactions:
             got, uses = (turns @ self.net)[y], -self.net[i, y]
             whole = got * uses > _NONE and self._part(flows[i] * got + turns * uses, x)
             whole = said(whole, frozenset(self.row[(flows[i] + turns) > 0].tolist())
-                         ) if np.any(abs(whole) > _NONE) else ""
+                         ) if np.any(abs(whole) > _NONE) and self.turns(
+                             every - {j}, whole, whole) is None else ""
             raise MechanismError(
-                head + f"takes `{taken}`, which row {rows[j]!r} makes: write that row a step of "
-                f"it{f', `{whole}`' if whole else ''}, or bind it apart")
+                head + f"takes `{taken}`, which row {rows[j]!r} makes: "
+                + f"write that row a step of it, `{whole}`, or " * bool(whole) + "bind it apart")
 
     def _given_off(self, net: np.ndarray, of: list[np.ndarray], beside: Iterable[int]
                    ) -> np.ndarray:
@@ -404,8 +440,10 @@ class Reactions:
         P + Q` beside `S -> P`, whatever uses it up with S)."""
         apart, turns = (np.array([np.isin(self.row[x], [*rows]).all() for x in of], bool)
                         for rows in (beside, {*beside} - self._binding()))
-        made = net > 0
-        return (made & (turns & (made.sum(1) > 1))[:, None]).any(0) & ~(net[~apart] != 0).any(0)
+        made, own = net > 0, (net[~apart] != 0).any(0)
+        uses = (net < 0) & (made.any(0) | own)
+        alone = uses[apart & (uses.sum(1) == 1)].any(0)
+        return (made & (turns & (made.sum(1) > 1))[:, None]).any(0) & ~own & ~alone
 
     def _nearest(self, along: dict[int, np.ndarray]) -> np.ndarray | None:
         """What the rows' reactions, those the scheme's may do beside with each (``along``), change,
@@ -415,17 +453,18 @@ class Reactions:
         for i, j in product(along, range(self.n)):
             use = np.nonzero((self.row < self.n) & (self.on | along[i]))[0]
             by, off = self.row[use], np.eye(n)
-            apart = np.tile(1 + 0.1 * self._handed(self.net[use]), 2)
-            x = linprog(np.concatenate([np.full(len(use), 1e-3), apart]), method="highs",
+            idle, on = np.zeros(len(use)), self._handed(self.net[use])
+            x = _solved(np.append(idle, np.ones(2 * n)), np.concatenate([idle, on, on]),
+                        np.append(idle + 1, np.zeros(2 * n)),
                         A_eq=np.hstack([self.net[use].T, off, -off]), b_eq=self.net[i],
                         A_ub=-np.append(by == j, np.zeros(2 * n))[None],
                         b_ub=[-1], integrality=1)
-            if not x.status:
+            if x is not None:
                 turns = np.zeros(len(self.net))
-                turns[use] = x.x[:len(use)].round()
-                got += [(abs(self.net[i] - part) @ apart[:n], *part) for r in np.nonzero(turns)[0]
-                        for part in [self._part(turns, r)]]
-        return np.array(min(got)[1:]) if got else None
+                turns[use] = x[:len(use)]
+                got += [(sum(apart := abs(self.net[i] - part)), apart @ on, *part)
+                        for r in np.nonzero(turns)[0] for part in [self._part(turns, r)]]
+        return np.array(min(got)[2:]) if got else None
 
     def _one(self, turns: np.ndarray) -> bool:
         """Whether only all of ``turns`` leave alike what they do between them: they are one
@@ -439,9 +478,8 @@ class Reactions:
         between them."""
         net = self.net[on := np.nonzero(turns)[0]]
         within = net[:, abs(turns[on] @ net) <= _NONE]
-        got = linprog(np.ones(len(on)), A_eq=within.T, b_eq=np.zeros(within.shape[1]),
-                      A_ub=-1.0 * (on == r)[None], b_ub=[-1], method="highs", integrality=1)
-        return got.x @ net
+        return _solved(np.ones(len(on)), A_eq=within.T, b_eq=np.zeros(within.shape[1]),
+                       A_ub=-1.0 * (on == r)[None], b_ub=[-1], integrality=1) @ net
 
     def _as_written(self, sides: Sequence[list], names: set[str] | None = None,
                     states: bool = False) -> tuple[np.ndarray, list[frozenset]]:
@@ -473,12 +511,18 @@ class Reactions:
 
     def _modes(self, net: np.ndarray, between: np.ndarray) -> np.ndarray:
         """How often each of the reactions ``net`` turns in each of their elementary flux modes, all
-        ``between`` them balanced: of those balancing one more of it each time, the ones with no
-        part another is."""
-        modes = np.eye(len(net))
-        for made in net[:, between].T:
+        ``between`` them balanced, the least whole numbers: of those balancing one more of it each
+        time, the ones with no part another is."""
+        if (key := (net.tobytes(), between.tobytes())) in self.modes:
+            return self.modes[key]
+        # Each in whole numbers, a change in parts (a round's) so many times over.
+        times = np.array([math.lcm(*(Fraction(v).limit_denominator(_PARTS).denominator for v in of
+                                     )) for of in net], np.int64)
+        whole = (net * times[:, None]).round().astype(np.int64)
+        modes = np.eye(len(net), dtype=np.int64)
+        for made in whole[:, between].T:
             by = modes @ made
-            up, down = by > _NONE, by < -_NONE
+            up, down = by > 0, by < 0
             if up.sum() * down.sum() > _MOST_PAIRS:
                 self.refuse_large()
             mixed = (-by[down][None, :, None] * modes[up][:, None]
@@ -489,7 +533,12 @@ class Reactions:
             some = (modes > 0).astype(np.float32)
             within = some @ (1 - some).T == 0
             modes = modes[within.sum(0) == 1]
-            modes /= modes.max(1, keepdims=True, initial=_NONE)
+            modes //= np.gcd.reduce(modes, axis=1, keepdims=True)
+            if modes.max(initial=0) > _MOST_TURNS:
+                self.refuse_large()
+        modes = modes * times
+        self.modes[key] = modes = (modes // np.gcd.reduce(modes, axis=1, keepdims=True)
+                                   ).astype(float)
         return modes
 
     def _sources(self, whole: np.ndarray, net: np.ndarray, turned: np.ndarray, steps: set[int],
@@ -538,11 +587,13 @@ class Reactions:
             return {int(j) for x in some for j in self.row[of[x]]}
 
         as_, ways, found, short = set(), [], [], []
-        for mode in sorted(self._modes(np.vstack([net, start, spare]), between),
-                           key=lambda mode: not mode[len(net) + len(start):].any()):
+        modes = self._modes(np.vstack([net, start, spare]), between)
+        rounds = [mode > _NONE for mode in modes if not mode[len(net):].any()]
+        for mode in sorted(modes, key=lambda mode: not mode[len(net) + len(start):].any()):
             drawn, left = (x.any() for x in np.split(mode[len(net):], [len(start)]))
+            half = drawn and left and any((x >= (mode > _NONE))[:len(net)].all() for x in rounds)
             c, on = (mode := mode[:len(net)]) @ net, np.nonzero(mode > _NONE)[0]
-            if drawn and left or not c.any() and (net[on] < 0).any(1).all():
+            if half or not c.any() and (net[on] < 0).any(1).all():
                 continue  # half a loop, or one
             if alike(c) and not any(less < {*on.tolist()} for less in short):
                 as_ |= rows(on)
@@ -556,8 +607,9 @@ class Reactions:
             if gives and spent and not joined and not step[on].any() and (
                     c[~has].any() or np.ptp(c[part] / whole[part]) > _NONE and not loses[on].any()):
                 found.append((True, {*on.tolist()}, mode))
+            uses = (c < -_NONE) & self._from_these(gains, -net[on])  # to make that, no drain's INH
             if gives or gains.any() and not (
-                    ((c < -_NONE).any() or not (whole < 0).any()) and (c[gains] > _NONE).any()
+                    (uses.any() or not (whole < 0).any()) and (c[gains] > _NONE).any()
                     ) or both(c[part]) and np.ptp(c[part] / whole[part]) < _NONE and both(
                     whole[has & ~part]) and (
                     both(c[~has]) or both(((mode * step) @ net)[~part])):
@@ -585,36 +637,35 @@ class Reactions:
         again."""
         if len(goals) < 2:
             return goals
-        led, its = (self._from_these(self.took, self.net[on]) for on in (self.on, self.own))
         does, net = self.net[self.own], self.net[self.on & ~self.own]
-        back = {tuple(-c) for c in net}
-        on = [tuple(c) not in back or (c > 0).sum() <= (c < 0).sum() for c in net]
-        net = self._modes(net, (net[on] > 0).any(0) & (net < 0).any(0) & ~does.any(0)) @ net
-        net = net[(net[:, does.any(0)] > _NONE).any(1) & (net[:, led] < -_NONE).any(1)]
+        its = self._from_these(self.took, does)
+        net = self._modes(net, self._led_on(net) & ~does.any(0)) @ net
+        net = net[(net[:, does.any(0)] > _NONE).any(1)]
         handed = self._handed(np.vstack([does, net])) & ~self.took & ~np.any(goals, 0)
 
         def alone(w: np.ndarray, of: np.ndarray) -> bool:
-            some = np.vstack([does, net[(net @ of > -_NONE) | (
-                net[:, its & ~(of > 0)] > _NONE).any(1)]])
-            return linprog(np.ones(len(some)), A_ub=-(some @ w)[None], b_ub=[-1], method="highs",
+            led = self._from_these(self.took, np.where(w > 0, 0, self.net[self.on]))
+            some = np.vstack([does, net[(net[:, led] < -_NONE).any(1) & ((net @ of > -_NONE) | (
+                net[:, its & ~(of > 0)] > _NONE).any(1))]])
+            return _solved(np.ones(len(some)), A_ub=-(some @ w)[None], b_ub=[-1],
                            A_eq=np.column_stack([some[:, handed], some @ of]).T,
-                           b_eq=np.zeros(handed.sum() + 1)).status == 0
+                           b_eq=np.zeros(handed.sum() + 1)) is not None
 
         return [w for w in goals if not any(
             alone(w, of) and not alone(of, w) for of in goals if of is not w)]
 
     def _anew(self, steps: Iterable[int]) -> np.ndarray:
         """The reactions by which the rows ``steps`` make anything of nothing between them (C, by `F
-        + G -> FG`, `FG -> F + G + C`)."""
+        + G -> FG`, `FG -> F + G + C`): those of each flux mode that does, all they make given
+        off."""
         own = np.isin(self.row, [*steps]) & self.on
         out, net = own & (self.net >= 0).all(1), self.net[own]
-        for r in np.nonzero(own & ~out)[0]:
-            got = linprog(np.ones(len(net)), A_ub=-net.T, b_ub=np.zeros(net.shape[1]), bounds=[
-                (int(x == r), None) for x in np.nonzero(own)[0]], method="highs")
-            if got.status == 0 and (got.x @ net > _NONE).any():
-                turns = np.zeros(len(out))
-                turns[own] = got.x
-                out[r] = self._one(turns)
+        most = _solved(-net.sum(1), A_ub=-net.T, b_ub=np.zeros(net.shape[1]), bounds=(0, 1)
+                       ) if len(net) else None
+        if most is not None and (most @ net > _NONE).any():
+            off = -np.eye(net.shape[1])[(net > 0).any(0)]
+            modes = self._modes(np.vstack([net, off]), net.any(0)) > 0
+            out[own] |= modes[modes[:, len(net):].any(1), :len(net)].any(0)
         return out
 
     def _round(self, turns: np.ndarray) -> np.ndarray:
@@ -705,6 +756,16 @@ class Reactions:
     def _handed(net: np.ndarray) -> np.ndarray:
         """The species that of the changes ``net`` some make and some take."""
         return (net > 0).any(0) & (net < 0).any(0)
+
+    @classmethod
+    def _led_on(cls, net: np.ndarray) -> np.ndarray:
+        """As :meth:`_handed`, but for what only the reverse of what makes it takes (ADP, of `CRE +
+        ATP -> PCR + ADP` and its way back)."""
+        out = cls._handed(net)
+        for y in np.nonzero(out)[0]:
+            of = net[net[:, y] != 0]
+            out[y] = (np.ptp(of / of[:, [y]], 0) > _NONE).any()
+        return out
 
     @staticmethod
     def _from_these(start: np.ndarray, net: np.ndarray) -> np.ndarray:
@@ -996,7 +1057,7 @@ class Network(Reactions):
 
         vars(self).update(vars(reactions(over, rows)))
         self._known: dict[int, dict] = {}
-        self.whole: dict[tuple[bytes, int | None], list[np.ndarray]] = {}
+        self.taking: dict[tuple[bytes, int | None], list[np.ndarray]] = {}
         #: Whether its rows make too many forms to follow (:data:`_MOST_SPECIES`).
         self.large = self.large or len(self.species) > _MOST_SPECIES
         #: The network asked after ``every`` product, for the rows that lead to none this one is.
@@ -1028,6 +1089,10 @@ class Network(Reactions):
         new = self._anew(steps)
         its = self._from_these(took | (self.net[new] > 0).any(0) | (not took.any()),
                                self.net[self.on])
+        # A step none of whose reactions these turn, on what it starts from (PTSI's `PEP -> HPRP`).
+        cold = [k for k in steps if not (self.net[(self.row == k) & self.on][:, its] < 0).any()]
+        its |= self._from_these(self.start & (self.net[self.on & np.isin(
+            self.row, cold)] < 0).any(0), self.net[self.on])
         its |= (self.net[self.on & ~self.own & (self.net[:, its] > 0).any(1)] < 0).any(0)
         self.live = self.on & (~self.own | new | (self.net[:, its] < 0).any(1))
         self._aim(composed, every)
@@ -1065,12 +1130,15 @@ class Network(Reactions):
         return self.row + self.n * (own & (self.net[:, other] < 0).any(1))
 
     def made_of_nothing(self, i: int) -> set[int]:
-        """The steps making the species ``i`` of nothing between them, none of it there, if they
-        do."""
-        turns = None if self.large else self.turns(
-            self.steps - {*self.row[self.on & (self.takes[:, i] > 0)].tolist()},
-            1.0 * (np.arange(len(self.species)) == i), np.inf)
-        return set() if turns is None else {*self.row[turns > _NONE].tolist()}
+        """The steps making the species ``i`` of nothing between them, none of it there, if any
+        do, in each way that shares no step with another."""
+        if self.large:
+            return set()
+        steps = self.steps - {*self.row[self.on & (self.takes[:, i] > 0)].tolist()}
+        it, by = 1.0 * (np.arange(len(self.species)) == i), set()
+        while (turns := self.turns(steps - by, it, np.inf)) is not None:
+            by |= {*self.row[turns > _NONE].tolist()}
+        return by
 
     def _vacuous(self, over: tuple[Statement, ...]) -> np.ndarray:
         """Which reactions beside the steps', nothing catalysing them, only use up one thing, what
@@ -1083,8 +1151,10 @@ class Network(Reactions):
             False] * self.n)[self.row % self.n] | np.array([bool(self.kept[w]) for w in self.way])
         fed = (self.net < 0) & ~np.any(self.goals, 0) & np.array([
             (self.net[self.on & (self.row != j)] > 0).any(0) for j in self.row])
+        only_lost = ((self.net < 0).sum(1) == 1) & (self.net <= 0).all(1)
         return ((self.net < 0).sum(1) == 1) & ~(acts | fed.any(1) | ((self.net > 0) & (
-            (self.takes[self.on & (self.row < self.n)] > 0).any(0) | (
+            ((self.takes > 0) & ~(only_lost[:, None] & (self.net < 0)))[
+                self.on & (self.row < self.n)].any(0) | (
                 self.net[self.own] > 0).any(0))).any(1)
             ) & ~np.isin(self.row, [*self.steps])
 
@@ -1118,15 +1188,10 @@ class Network(Reactions):
             self.goals = [np.eye(len(self.species))[-1]]
         self.makers = [of for w in self.goals
                        if (of := {*self.row[self.own & (self.net @ w > 0)].tolist()})]
-        self._weigh(spare)
-
-    def _weigh(self, spare: list[np.ndarray]) -> None:
-        """What the reaction is made of on the way to what it makes, and to its by-products
-        (``spare``)."""
         own = self.net[self.own]
         #: What each thing asked after, a by-product too, is made of on the way there.
         self.ways = [self._from_these(w > 0, -own) for w in [*self.goals, *spare]]
-        self.spare = spare
+        self.spare = spare  # its by-products
         #: What the steps make, and all that is asked after.
         self.made = (own > 0).any(0) | np.any([*self.goals, *spare], 0)
         self.told: dict[tuple, int] = {}
@@ -1138,26 +1203,35 @@ class Network(Reactions):
         """The reactions beside the steps by which some of what is asked after is made, by these
         run on, and not the rest, nor all that one step makes of it, whatever more of it they need
         given back (J of `J increases P` beside `S -> P + Q`, not `S -> P + X`, `X -> Q`, `J
-        increases X`; NS5B of `NS5B + P -> C`, `C -> NS5B + P + P`; not `W -> P`, giving back what
-        `P -> W` takes; nor of what goes round in the steps, ATP of `B + ATP -> A + ADP`, `D + ADP
-        -> B + ATP`): more of one alone is no more of what makes both, as less of one is less."""
+        increases X`; NS5B of `NS5B + P -> C`, `C -> NS5B + P + P`; CKB's `CRE + ATP -> PCR + ADP`
+        beside `F6P + ATP -> FBP + ADP`, whatever its way back, by CKM in one row or in as many as
+        it takes; not `W -> P`, giving back what `P -> W` takes; nor of what goes round in the
+        steps, ATP of `B + ATP -> A + ADP`, `D + ADP -> B + ATP`): more of one alone is no more of
+        what makes both, as less of one is less."""
         out, use = np.zeros(len(self.net), bool), np.nonzero(self.on & ~self.own)[0]
         if (n := len(self.goals)) > 1 and len(use):
-            net, of = self.net[use], np.any(self.ways[:n], 0)
-            modes = self._modes(net, self._from_these(of, net) & ~of & self._handed(net))
+            whole = self._modes(self.net[use], self._enzymes())
+            net, of = whole @ self.net[use], np.any(self.ways[:n], 0)
+            modes = self._modes(net, self._from_these(of, net) & ~of & (self._led_on(
+                net) | self._handed(net) & ~self._from_these(self.took, net)))
             net = net * ~(self._round(self.own) & ~np.any(self.goals, 0))
             steps = {tuple(self._helps(g, of) == 1 for g in range(n)) for of in self.net[self.own]}
             for mode in modes:
                 gain = [self._helps(g, mode @ net) for g in range(n)]
-                out[use] |= (mode > _NONE) & ({*gain} == {0, 1} and not any(
+                out[use] |= (mode @ whole > _NONE) & ({*gain} == {0, 1} and not any(
                     any(of) and all(x or not y for x, y in zip(gain, of)) for of in steps))
         return out
 
-    def _makes(self, turns: np.ndarray, change: np.ndarray) -> bool:
+    def _makes(self, turns: np.ndarray, change: np.ndarray, *others: np.ndarray) -> bool:
         """Whether the ``change`` of the reactions that turn may be more of the reaction: of all it
-        makes, where one of them makes some of that alone."""
-        return not (self.partly & (turns > 0)).any() or all(
-            self._helps(g, change) > 0 for g in range(len(self.goals)))
+        makes, where one of them makes some of that alone, or, however often each of the
+        ``others`` before it goes with it, do so together."""
+        if not (self.partly & (turns > 0)).any():
+            return True
+        of = np.array([[at if abs(at := c @ w) > _NONE else self._helps(g, c)
+                        for g, w in enumerate(self.goals)] for c in (change, *others)])
+        return (of[0] > 0).all() or bool(others) and (of > 0).any(0).all() and _solved(
+            np.ones(len(of)), A_ub=-of.T, b_ub=-np.ones(len(self.goals))) is not None
 
     def _helps(self, g: int, change: np.ndarray) -> int:
         """Whether a reaction's ``change`` is, of what goal ``g`` is made of (``ways``), that of
@@ -1170,29 +1244,35 @@ class Network(Reactions):
         if (key := (g, change.tobytes())) not in self.told:
             for way in (self.ways[g] & ~self.took, self.ways[g]):
                 steps = self.net[self.own][:, way].T
-                on, back = (int(change[way].any() and linprog(
-                    np.zeros(steps.shape[1]), A_ub=steps, b_ub=change[way] * by, method="highs"
-                    ).status == 0) for by in (1, -1))
+                on, back = (int(change[way].any() and _solved(
+                    np.zeros(steps.shape[1]), A_ub=steps, b_ub=change[way] * by) is not None)
+                    for by in (1, -1))
                 if on == back == 0 or on != back and (
                         change[way & self.made] * (on - back) > 0).any():
                     break
             self.told[key] = int(on) - int(back)
         return self.told[key]
 
-    def _told(self, turns: np.ndarray, x: int | None = None) -> set[int]:
-        """The signs the reactions that turn, by how much, drive the reaction with themselves. What
-        they use up of the species ``x`` that turns them tells nothing against it."""
+    def _told(self, turns: np.ndarray, x: int | None = None, spare: bool = True) -> set[int]:
+        """The signs the reactions that turn, by how much, drive the reaction with themselves, by a
+        by-product too if ``spare``, or if used up. What they use up of the species ``x`` that
+        turns them tells nothing against it."""
         change = turns @ self.net
-        return ({1} & self._does(change) if self._makes(turns, change) else set()) | (
-            {-1} & self._does(self._given(change, x)))
+        return ({1} & self._does(change, spare) if self._makes(turns, change) else set()) | (
+            {-1} & self._does(given := self._given(change, x), spare or self._loses(given)))
 
-    def _does(self, change: np.ndarray) -> set[int]:
-        """The signs a ``change`` drives the reaction with: by a goal, else by the by-products, but
-        for what makes one, which tells nothing (ADP, of any kinase)."""
+    def _loses(self, change: np.ndarray) -> bool:
+        """Whether a ``change`` uses up some of what the reaction makes, a by-product too (BTRC's
+        `IKBAP -> IKBUB` beside `NI -> NFKB + IKBAP`)."""
+        return any(change @ w < -_NONE for w in [*self.goals, *self.spare])
+
+    def _does(self, change: np.ndarray, spare: bool = True) -> set[int]:
+        """The signs a ``change`` drives the reaction with: by a goal, else, if ``spare``, by the
+        by-products, but for what makes one, which tells nothing (ADP, of any kinase)."""
         n = len(self.goals)
         return {self._helps(g, change) for g in range(n)} - {0} or {int(np.sign(sum(
             self._helps(n + g, np.where((w > 0) & (change > 0), 0, change))
-            for g, w in enumerate(self.spare))))}
+            for g, w in enumerate(self.spare if spare else []))))}
 
     @staticmethod
     def _given(change: np.ndarray, x: int | None, of: np.ndarray | None = None) -> np.ndarray:
@@ -1206,7 +1286,8 @@ class Network(Reactions):
         """The sign more of ``x``, in each form it stands for, drives the reaction with, ``None``
         where both: of what the rows it acts by, those naming it if any, do themselves, else of
         where they lead; of what the reaction holds, as ``rows`` alone see more of it. A by-product
-        counts where none of them leads to more (X of `IKBUB -> IKBAP by X`, `X inhibits IKBKB`)."""
+        made counts where none of them leads to more (X of `IKBUB -> IKBAP by X`, `X inhibits
+        IKBKB`)."""
         if self.large:
             return None
         its = [(i, j, got) for i in self._forms(x) for j, got in self._from(i).items()
@@ -1214,8 +1295,10 @@ class Network(Reactions):
         its = [at for at in its if _n(x.name) in self.rows[at[1]]] or its
         its = [at for at in its if at[1] not in self.apart] or its
         its = [at for at in its if not self._hands_back(at[1], at[0])] or its
-        signs = {way for i, j, _ in its for way in self._itself(j, i)} or _joined(
-            got for *_, got in its)[1]
+        itself, by_product = ({way for i, j, _ in its for way in self._itself(j, i, spare)}
+                              for spare in (False, True))
+        led = _joined(got for *_, got in its)[1] or ()
+        signs = itself or len(led) == 1 and led or by_product or led
         return next(iter(signs)) if signs and len(signs) == 1 else None
 
     def _hands_back(self, j: int, x: int) -> bool:
@@ -1227,13 +1310,18 @@ class Network(Reactions):
         net, its = self.net[beside], self.row[beside] % self.n == j
         held = self._turned_into(np.arange(len(self.species)) == x, net) & self._between(net)
         held[x] = True
-        return any((mode[its] @ net[its])[x] < -_NONE and self._does(mode @ net) == {0} and any(
-            -1 in self._does(of) for of in net[(mode > _NONE) & ~its])
-            for mode in self._modes(net, held))
+        for mode in self._modes(net, held):
+            change, others = mode @ net, net[(mode > _NONE) & ~its]
+            if (mode[its] @ net[its])[x] < -_NONE and self._does(change) == {0} and (
+                    any(-1 in self._does(of) for of in others) or (
+                        others[:, self.took] < 0).any() and not (
+                        abs(change[self.took]) > _NONE).any()):
+                return True
+        return False
 
     def _between(self, net: np.ndarray) -> np.ndarray:
         """What only the reactions ``net`` beside the steps make, using it up, and take."""
-        return self._handed(net) & ~self.made & ~(self.net[self.own] < 0).any(0)
+        return self._led_on(net) & ~self.made & ~(self.net[self.own] < 0).any(0)
 
     def stands_for(self, x: Agent) -> dict[int, set[int]]:
         """For each row ``x`` takes part in that leads to the reaction, the rows on its trails
@@ -1281,32 +1369,48 @@ class Network(Reactions):
         first = _closed(np.eye(len(some), dtype=bool) | (does.astype(int) @ takes.T > 0))[0]
         by = {i for i, on in zip(some, first) if on}
         net, its = self.net[np.isin(row, [*by])], self.net[row == j]
-        made, itself = (net > 0).any(0) & (its < 0).any(0), self._itself(j)
-        product = np.any(self.goals, 0)
-        acts = [x for x in acts if not itself or not product[[*self.forms(x, j)]].all()]
+        made, itself = (net > 0).any(0) & (its < 0).any(0), set().union(*(
+            self._itself(j, i) for i in [None, *(i for x in acts for i in self.forms(x, j))]))
+        product, used = np.any(self.goals, 0), (net < 0).any(0)
+        # Of what it works against, the product too is to be used up.
+        its = [(x, [*self.forms(x, j)]) for x in acts]
+        acts = [x for x, of in its if not itself or not product[of].all() and (
+            used | ~product)[of].all()]
         return (net[:, [i for x in acts for i in self._forms(x)]] < 0).any() or any(
             self.fed(x, j) & by for x in acts) or bool(made.any() and not itself)
 
-    def _itself(self, j: int, x: int | None = None) -> set[int]:
-        """The signs of what row ``j``, turned by more of the species ``x`` if any, does itself: a
-        step works for the reaction, another with those taking on what it makes (ACKA of `ACETATE +
-        ATP -> ACP + ADP`, `ACP -> ACCOA`, beside `ACETATE -> ACCOA`)."""
+    def _itself(self, j: int, x: int | None = None, spare: bool = True) -> set[int]:
+        """The signs of what row ``j``, turned by more of the species ``x`` if any, does itself, by
+        a by-product too if ``spare``: a step works for the reaction, another with those taking on
+        what it makes (ACKA of `ACETATE + ATP -> ACP + ADP`, `ACP -> ACCOA`, beside `ACETATE ->
+        ACCOA`)."""
         if j in self.apart:
-            return self.rest._itself(j, x)
+            return self.rest._itself(j, x, spare)
         its = self.live & (self.row % self.n == j) & (x is None or self.takes[:, x] > 0)
         return {1} & {*self.own[its].astype(int).tolist()} or set().union(*(
-            self._told(on, x) for r in np.nonzero(its)[0]
+            self._told(on, x, spare) for r in np.nonzero(its)[0]
             for turns in self._rounds(r, x) or [np.eye(len(its))[r]]
             for on in ([turns] if x is None else self._taken_on(turns, x))))
 
     def _taken_on(self, turns: np.ndarray, x: int | None = None) -> list[np.ndarray]:
         """How often each reaction turns with those that turn, doing something themselves, and
-        those of no step's row taking on all they make, each way that does, for more of the species
-        ``x`` (:meth:`_told`); else as they turn."""
-        if (key := (turns.tobytes(), x)) not in self.whole:
-            self.whole[key] = self._told(turns, x) and [
-                on for on in self._run_on(turns) if self._told(on, x)] or [turns]
-        return self.whole[key]
+        those of no step's row taking on all they make, each way that does or that they do against
+        the reaction, for more of the species ``x`` (:meth:`_told`); else as they turn."""
+        if (key := (turns.tobytes(), x)) not in self.taking:
+            self.taking[key] = (told := self._told(turns, x)) and [on for on in self._run_on(
+                turns) if told == {-1} or self._told(on, x)] or [turns]
+        return self.taking[key]
+
+    def _enzymes(self) -> np.ndarray:
+        """The species that rows beside the steps bring back as they were (:meth:`_rounds`), and
+        those they turn them into on the way (CKM, and the CX of `CKM + PCR + ADP -> CX`, `CX ->
+        CKM + CRE + ATP`)."""
+        beside, some = self.on & ~self.own, np.eye(len(self.species), dtype=bool)
+        net = self.net[beside]
+        held = [some[x] | self._turned_into(some[x], net) & self._between(net)
+                for x in np.nonzero((net < 0).any(0))[0]
+                if any(self._rounds(r, x) for r in np.nonzero(beside & (self.net[:, x] < 0))[0])]
+        return np.any([~some.any(0), *held], 0)
 
     def _rounds(self, r: int, x: int | None) -> list[np.ndarray]:
         """How often each reaction turns with ``r``, one more of it for more of the species ``x``,
@@ -1325,9 +1429,12 @@ class Network(Reactions):
         change, rows, out = turns @ self.net, self.row[turns != 0], []
         beside = self.on & ~self.own & (self.row < self.n if x is None else True)
         net, its = self.net[beside], set()
-        held = self._turned_into(
-            change > 0 if x is None else np.arange(len(self.species)) == x, net)
-        held &= self._between(net)
+        uses, on = (change < 0) & (self.net[self.own] != 0).any(0), self._between(net)
+        if x is None:  # through nothing they use up
+            on &= change >= 0
+            held = on & self._turned_into(on & (change > 0), np.where(on | (net < 0), net, 0))
+        else:
+            held = on & self._turned_into(np.arange(len(self.species)) == x, net)
         use = np.nonzero(beside & (self.net[:, held] < 0).any(1) & (turns == 0))[0]
         if x is not None:
             held[x], its = True, {m[0] for m in self.species[x]}
@@ -1338,12 +1445,13 @@ class Network(Reactions):
             on[use] += mode[1:] / mode[0]
             change = on @ self.net
             if (abs(change) <= _NONE).all() or its & {
-                    m[0] for y in np.nonzero(change < -_NONE)[0] for m in self.species[y]}:
+                    m[0] for y in np.nonzero(change < -_NONE)[0] for m in self.species[y]} or (
+                    x is None and uses.any() and (change[uses] > -_NONE).all()):
                 continue
             others = self.net[self.on & np.isin(self.row, self.row[on > _NONE]) & ~np.isin(
                 self.row, rows)]
-            if not len(others) or linprog(
-                    np.ones(len(others)), A_eq=others.T, b_eq=change, method="highs").status:
+            if not len(others) or _solved(
+                    np.ones(len(others)), A_eq=others.T, b_eq=change) is None:
                 out.append(on)
         return out
 
@@ -1361,27 +1469,36 @@ class Network(Reactions):
         and of IDH2 with NNT), as each asks for it (a kinase of PIP2 uses up no AKT{!PIP2}). A row
         turning as fast as before, but on other forms, hands a change on (a move of ERK in any
         state, after its kinase), to what the row making it does not drive itself. What a catalyst
-        makes, against what was changed before it, is more of it or less (GSK3B{-pS9}, which AKT
-        turns to the GSK3B{pS9} that activates it). What comes back round a loop to a species
-        before, but to what the reaction makes, or to the species ``x`` more of which is asked
-        after, passes the loop's rows, but tells no sign; past what the reaction makes, changed in
-        amount, it tells none of that alone. A row turning as fast ends no way there but where the
-        last change alone does what it makes of it; any other is told with what takes on what it
-        makes (:meth:`_taken_on`), where that is one way."""
+        makes is told apart from what was changed before it, as how often it turns is not known
+        (GSK3B{-pS9}, which AKT turns to the GSK3B{pS9} that activates it). What comes back round a
+        loop to a species before, but to what the reaction makes, or to the species ``x`` more of
+        which is asked after, passes the loop's rows, but tells no sign; past what the reaction
+        makes, changed in amount, it tells none of that alone. A row turning as fast ends no way
+        there but where the last change alone does what it makes of it; any other is told with what
+        takes on what it makes (:meth:`_taken_on`), where that is one way."""
         rows: set[int] = set()
         signs: set[int] = set()
         led, seen = False, set()
 
+        def lost(did: np.ndarray, gave: np.ndarray) -> bool:
+            """Whether rows beside use up what the reaction makes, which tells that alone, not
+            only make less of it."""
+            return all(self._loses(self._given(turns * ~self.own @ self.net, x, gave))
+                       for turns in (did, did.clip(0)))
+
         def reach(on: frozenset[int], k: int, turns: np.ndarray, did: np.ndarray, tells: bool,
-                  ends: bool = True, by: frozenset[int] = frozenset()) -> None:
+                  gave: np.ndarray, ends: bool = True, by: frozenset[int] = frozenset(),
+                  parts: tuple[np.ndarray, ...] = ()) -> None:
             nonlocal led
-            change, idle = did @ self.net, did @ self.idle
+            change, idle = did @ works, did @ self.idle
             # No more of a by-product's steps, only making again what of it went back, is more.
             idle *= any(idle * (change @ w) > _NONE for w in self.spare) or not self.spare
-            told = {sign for of, sign in ((change, 1), (self._given(change, x, start), -1))
+            told = {sign for of, sign in ((change, 1), (self._given(change, x, gave), -1))
                     if max([idle * sign, *(of @ w * sign for i, w in enumerate(self.goals)
                                            if i not in by)]) > _NONE}
-            told -= set() if self._makes(did, change) else {1}
+            told -= set() if self._makes(did, change, *(of @ works for of in parts)) else {1}
+            if not told and not by and lost(did, gave):
+                told = {-1}
             its = turns != 0
             if ends and (told or not (self.partly & (did > 0)).any()) and (
                     self.ends[its].any() or told and (
@@ -1393,10 +1510,11 @@ class Network(Reactions):
 
         def go(on: frozenset[int], total: np.ndarray, new: np.ndarray, did: np.ndarray,
                spent: np.ndarray, lately: np.ndarray, mine: np.ndarray,
-               handed: np.ndarray | None, tells: bool, passed: frozenset[int] = frozenset(),
-               by: frozenset[int] = frozenset()) -> None:
-            key = (on, total.tobytes(), new.tobytes(), did.tobytes(), spent.tobytes(),
-                   mine.tobytes(), None if handed is None else handed.tobytes(), tells, passed, by)
+               handed: np.ndarray | None, tells: bool, gave: np.ndarray, passed: np.ndarray,
+               by: frozenset[int] = frozenset(), parts: tuple[np.ndarray, ...] = ()) -> None:
+            key = (on, *(of.tobytes() for of in (total, new, did, spent, mine, gave, passed,
+                                                 *parts)),
+                   None if handed is None else handed.tobytes(), tells, by)
             if key in seen:
                 return
             seen.add(key)
@@ -1404,40 +1522,48 @@ class Network(Reactions):
             told = abs(did @ self.net @ aims) > _NONE
             for k in (self.steps if done else {*self.row}) - on:
                 back = None if x is None else (x, 0 if tells else max(total[x], 0) or min(
-                    total[x] + max(-start[x], 0), 0))
+                    total[x] + max(-gave[x], 0), 0))
                 driven = self._driven(k, total, new, spent, lately, back)
                 could = np.array([turns @ self.net for turns, *_ in driven])
                 for turns, faster, acts, its in driven:
                     if faster and handed is not None and self._drives(handed, k):
                         continue
+                    came_by = passed.copy()
+                    came_by[[*acts]] = total[[*acts]]
                     if tells and acts:
-                        turned_back = turns[:, None] * self.net * total < 0
-                        turns = turns * ~turned_back[:, [*passed | acts]].any(1)
-                    for way in (1, -1):  # none faster and slower
-                        if (turns * way >= 0).all() and len(
-                                ways := self._taken_on(turns * way)) == 1:
-                            turns = way * ways[0]
-                    past = on | {k, *self.row[turns != 0].tolist()}
-                    then = turns @ self.net
-                    against = total * then < -_NONE
-                    much = abs(total[against] / then[against]) if acts else []
-                    by_much = 100 * max(much) if len(much) else 1
-                    now, left = then * by_much, did + turns * by_much
-                    came = by | {*np.nonzero(told & aims[[*acts]].any(0))[0].tolist()}
-                    reach(past, k, turns, left, tells, its, came)
-                    uses = turns * self.on * (k in self.steps) * by_much
-                    go(past, total + now, now, left, spent + uses, uses, could,
-                       None if faster else mine if handed is None else handed, tells,
-                       passed | acts - ends, came)
+                        turns = turns * ~(turns[:, None] * self.net * came_by < 0).any(1)
+                    way = next((way for way in (1, -1) if (turns * way >= 0).all()), 0)
+                    for turns in [way * more for more in self._taken_on(way * turns)] if way else [
+                            turns]:  # none faster and slower
+                        past = on | {k, *self.row[turns != 0].tolist()}
+                        then = turns @ self.net
+                        # What changed before a catalyst is told on the paths without it.
+                        before = [0 * of if acts else of for of in (total, did, spent, gave)]
+                        left, apart = before[1] + turns, (*parts, did) if acts else parts
+                        # Past what the steps make, used up beside, nothing more is told of it.
+                        spends = (abs((did * self.own) @ self.net @ aims) > _NONE) & aims[
+                            turns * ~self.own @ self.net * total < -_NONE].any(0)
+                        came = by | {*np.nonzero(told & aims[[*acts]].any(0) | (
+                            not acts and spends.any()))[0].tolist()}
+                        if lost(did, gave):
+                            came = frozenset(range(len(self.goals)))
+                        reach(past, k, turns, left, tells, before[3], its, came, apart)
+                        uses = turns * self.on * (k in self.steps)
+                        go(past, before[0] + then, then, left, before[2] + uses, uses, could,
+                           None if faster else mine if handed is None else handed, tells,
+                           before[3], np.where(np.isin(np.arange(len(total)), [*ends]), passed,
+                                               came_by), came, apart)
 
         start, aims = turned @ self.net, np.transpose(self.goals)
+        # A step works for the reaction, whatever it uses up of what that makes.
+        works = np.where(self.own[:, None] & (aims > 0).any(1), self.net.clip(0), self.net)
         ends = {*np.nonzero(np.any(self.goals, 0))[0].tolist()}
         on = frozenset({first, *self.row[turned != 0].tolist()})
-        reach(on, first, turned, turned, True)
+        reach(on, first, turned, turned, True, start)
         uses = turned * self.on * (first in self.steps)
         for tells in (True, False):
             go(on, start, start, turned, uses, uses,
-               self.net[(self.row == first) & self.live], None, tells)
+               self.net[(self.row == first) & self.live], None, tells, start, 0 * start)
         return (rows, frozenset(signs)) if led else None
 
     def _driven(self, k: int, change: np.ndarray, lately: np.ndarray,
@@ -1545,10 +1671,10 @@ def _claimed(stmt: Statement) -> tuple:
 def alone(stmt: Statement, policy: str, prefix: str, library=None) -> tuple[str, ...]:
     """The rules entry ``policy`` (of ``library``, else the package's) builds for ``stmt`` alone,
     as row ``prefix``; none where it refuses it."""
-    from .mechanisms import REGISTRY, _emit
+    from .mechanisms import REGISTRY, Binding, _emit
 
     try:
-        _, (emission,), *_ = _emit([(stmt, policy, prefix, None, None)], {},
+        _, (emission,), *_ = _emit([Binding(prefix, (stmt,), policy)], {},
                                    REGISTRY if library is None else library)
     except MechanismError:
         return ()
@@ -1688,7 +1814,7 @@ def _built(over: tuple[Statement, ...], rows: list[str]) -> tuple[pysb.Model, li
     """The rows ``over``, prefixed ``rows``, each built alone, as the chain reads them, in one model
     (:func:`_chained`), a conversion freeing the partners it leaves out, and what each emits."""
     from .mechanisms import (
-        BASAL, INDRA_DEFAULT, MASS_ACTION, REGISTRY, _emit, _state_unwritten,
+        BASAL, INDRA_DEFAULT, MASS_ACTION, REGISTRY, Binding, _emit, _state_unwritten,
     )
 
     binding = JOIN.join(rows)
@@ -1713,9 +1839,9 @@ def _built(over: tuple[Statement, ...], rows: list[str]) -> tuple[pysb.Model, li
                 "the library's own entries, so no path through it can be traced: write it as a "
                 f"statement they build{made}, or bind it apart"
             )
-        built.append((s, policy, rows[i], None, None))
-    model, emissions, *_ = _emit(built, {}, {(type(s).__name__, p): _own_rules(
-        REGISTRY[type(s).__name__, p]) for s, p, *_ in built})
+        built.append(Binding(rows[i], (s,), policy))
+    model, emissions, *_ = _emit(built, {}, {(type(b.claim).__name__, b.policy): _own_rules(
+        REGISTRY[type(b.claim).__name__, b.policy]) for b in built})
     _whole(model, over, emissions)
     for rule in (r for s, e in zip(over, emissions) if isinstance(
             s, (Conversion, PopulationTransition)) for r in e.rules):

@@ -400,26 +400,27 @@ def _subjects(stmt) -> list:
 # ------------------------------------------------------------------------------------- changes
 @dataclass
 class _Step:
-    """What one row's reaction changes, each ``(agent, change)``."""
+    """What one binding's reaction changes, each ``(agent, change)``."""
 
     prefix: str
     effects: list[tuple[Any, int]]
 
 
 def steps(record: dict | None) -> list[_Step]:
-    """What the reaction of each of ``record``'s rows (a statements record) changes: a joint
-    binding's, the one reaction its scheme writes (:attr:`mechanisms.Emission.reaction`)."""
-    from .statements import Composed, written_last
+    """What the reaction of each binding of ``record`` (a statements record) changes: a joint one's,
+    the one its scheme writes (:attr:`mechanisms.Emission.reaction`)."""
+    from .statements import Composed
 
-    out = []
-    for row in (record or {}).get("rows", []):
-        stmt = _stmt(row["statement"])
-        if stmt is None or not written_last(row):
+    if not record:
+        return []
+    claims, out = {row["prefix"]: row["statement"] for row in record["rows"]}, []
+    for key, binding in record["bindings"].items():
+        composed = binding["emission"]["reaction"]
+        stmt = Composed.from_json(composed) if composed else _stmt(claims[key])
+        if stmt is None:
             continue
-        if composed := (row.get("emission") or {}).get("reaction"):
-            stmt = Composed.from_json(composed)
         reactants, products = _reaction(stmt)
-        out.append(_Step(row["prefix"], [*products, *((r, -1) for r in reactants)]))
+        out.append(_Step(key, [*products, *((r, -1) for r in reactants)]))
     return out
 
 
@@ -474,8 +475,6 @@ def check(
     import logging
 
     from . import tracing
-    from .statements import bound_by, written_last
-
     items = constraints.items
     if not items or not (record or {}).get("rows"):
         return {c.id: Verdict(c.forms[0].way is None, why=None if c.forms[0].way is None else
@@ -487,8 +486,7 @@ def check(
         logging.getLogger(__name__).exception("building the model to trace constraints on failed")
         return {c.id: Verdict(True, unchecked=f"its model could not be built to trace: {exc}")
                 for c in items}
-    derived = {bound_by(row): (row.get("emission") or {}).get("derived") or {}
-               for row in record["rows"] if written_last(row)}
+    derived = {key: binding["emission"]["derived"] for key, binding in record["bindings"].items()}
     reactions = steps(record)
     groups: dict[tuple[str, bool], list[Constraint]] = {}
     for c in items:
@@ -525,15 +523,15 @@ def check(
 def _held(model, agent) -> bool:
     """Whether a species of ``model``'s expanded network is within the form ``agent`` writes."""
     import pysb
-    from pysb.pattern import match_complex_pattern
 
     from .mechanisms import agent_pattern
+    from .overlap import holds, molecules
 
     try:
-        pattern = pysb.ComplexPattern(agent_pattern(model, agent), None)
+        pattern = molecules(pysb.ComplexPattern(agent_pattern(model, agent), None))
     except Exception:  # noqa: BLE001 - a form the rows never write is formed nowhere
         return False
-    return any(match_complex_pattern(pattern, sp) for sp in model.species)
+    return any(holds(molecules(sp), pattern) for sp in model.species)
 
 
 def _missing(model, c: Constraint, reactions: list[_Step]) -> str | None:

@@ -100,11 +100,11 @@ class Line:
 
 
 def parse(text: str) -> list[Line]:
-    """The scheme's lines. Raises :class:`MechanismError` naming the line that does not read."""
+    """The scheme's lines, a comment (``# ...``) none of them. Raises :class:`MechanismError` naming
+    the line that does not read."""
     lines = []
-    for number, raw in enumerate(re.split(r"[\n;]", text), 1):
-        raw = raw.strip()
-        if not raw or raw.startswith("#"):
+    for number, raw in enumerate(re.split(r"[\n;]", re.sub("#.*", "", text)), 1):
+        if not (raw := raw.strip()):
             continue
         try:
             lines.append(_line(raw))
@@ -349,13 +349,6 @@ ROLE_IN_ROW = {
 }
 
 
-def emitted_roles(stmt: Statement) -> dict[str, str]:
-    """Each role of ``stmt`` to its agent's name, a list role's joined by commas: what an
-    :class:`mechanisms.Emission` records."""
-    return {r: ",".join(a.name for a in v) if isinstance(v, list) else (v.name if v else "")
-            for r in roles(type(stmt).__name__) for v in [getattr(stmt, r, None)]}
-
-
 def empty_role(prefix: str, reads: str, stmt: Statement, role: str) -> str:
     """Row ``prefix``'s mechanism (``reads`` says where) reading ``role``, which ``stmt`` leaves
     empty: what the row says, and how a row names one."""
@@ -574,16 +567,30 @@ class Joint:
     line: Line
     rate: str
     reads: tuple[str, ...]
-    #: Of these, what its rule takes and gives back (:meth:`over`).
+    #: What its rule takes and gives back, by role, and its rate with these, as BioNetGen runs it
+    #: (:meth:`over`).
     given: tuple[str, ...] = ()
+    runs: str = ""
+
+    def turned(self, over: tuple[Statement, ...]) -> set[tuple[str, str]]:
+        """Each site it writes of an agent of the rows ``over``, ``(agent, site)``."""
+        agents = _agents(over)
+        named = _by_name(*over) | agents
+        return {(named[m.name].name, _site_name(over, m.name, site, agents))
+                for side in (self.line.lhs, self.line.rhs) for mols in side for m in mols
+                if m.name in named for site, _ in m.sites}
 
     def over(self, over: tuple[Statement, ...], prefix: str) -> Joint:
-        """This scheme of the rows ``over`` of binding ``prefix``, its rate as BioNetGen runs it:
-        what its rule takes and gives back, by whichever of its names, read by its role and out of
-        the reaction."""
+        """This scheme of the rows ``over`` of binding ``prefix``, each amount by the first role its
+        agent has there, whichever its rate writes; and its rate as BioNetGen runs it: what its rule
+        takes and gives back, by whichever of its names, read by its role and out of the reaction.
+        """
         from .mechanisms import _plain
 
-        agents, text, given = _agents(over), self.rate, []
+        agents, given = _agents(over), []
+        first: dict[str, str] = {}
+        role = {name: first.setdefault(name_key(a), name) for name, a in agents.items()}
+        rate = text = re.sub(r"\b[A-Za-z_]\w*", lambda m: role.get(m[0], m[0]), self.rate)
         lhs, rhs = list(self.line.lhs), list(self.line.rhs)
 
         def key(mols: tuple[Molecule, ...]) -> Counter:
@@ -613,11 +620,11 @@ class Joint:
                     f"binding {prefix!r}: its rule gives {mols[0].name} back, so its rate reads "
                     "it, as its row writes it: write one of its roles alone on both sides "
                     f"({', '.join(sorted(agents))})")
-            given.append(name)
+            given.append(role[name])
             lhs.remove(mols), rhs.remove(same)
-            text = f"{name}*({text})"
-        return Joint(replace(self.line, lhs=tuple(lhs), rhs=tuple(rhs)), text,
-                     (*self.reads, *given), tuple(given))
+            text = f"{role[name]}*({text})"
+        return Joint(replace(self.line, lhs=tuple(lhs), rhs=tuple(rhs)), rate,
+                     tuple(role.get(name, name) for name in self.reads), tuple(given), text)
 
 
 def joint_scheme(definition: dict, known_roles: list[str],
@@ -740,7 +747,6 @@ def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
         return Emission(
             (stmt_type, policy),
             prefix,
-            emitted_roles(over[0]),
             rules=tuple(rules),
             parameters=tuple(p.name for p in params.values()),
             amounts=amounts,
@@ -835,7 +841,6 @@ def compile_scheme(definition: dict, problem_ids: dict[str, str] | None = None):
 
     policy_fn.indra_policy = "default"
     policy_fn.scheme_sites = scheme_sites
-    policy_fn.scheme = definition["scheme"]
     policy_fn.molecules = frozenset(m.name for m in patterns) | {
         _n(_notation_agent(a, ()).name) for rs in rates for r in rs for a in r.agents
     }
@@ -1095,11 +1100,11 @@ def describe(stmt_type: str, policy: str, library) -> str:
 def _on_placeholder(stmt_type: str, policy: str, library):
     """The entry ``(stmt_type, policy)`` of ``library`` built for :func:`placeholder`'s statement:
     the statement, the model and the emission."""
-    from .mechanisms import assemble
+    from .mechanisms import Binding, assemble
 
     stmt = placeholder(stmt_type)
     try:
-        model, (emission,) = assemble([(stmt, policy, "r")], {}, library)
+        model, (emission,) = assemble([Binding("r", (stmt,), policy)], {}, library)
     except MechanismError as exc:
         if getattr(stmt, "enz", None) is None:
             raise
@@ -1107,7 +1112,7 @@ def _on_placeholder(stmt_type: str, policy: str, library):
         # Any other refusal is the one to report.
         stmt = placeholder(stmt_type, enzyme=False)
         try:
-            model, (emission,) = assemble([(stmt, policy, "r")], {}, library)
+            model, (emission,) = assemble([Binding("r", (stmt,), policy)], {}, library)
         except MechanismError:
             raise exc from None
     return stmt, model, emission

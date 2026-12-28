@@ -8,8 +8,9 @@ from copy import deepcopy
 from pathlib import Path
 
 import petab_mcp.mechanisms as M
+from petab_mcp import problem_sbml
 from petab_mcp.notation import statement_text
-from petab_mcp.statements import Composed, roles
+from petab_mcp.statements import JOIN, Composed, roles
 
 #: The reactions written for each chain, by its rows: the first, unless a test asks for another.
 SCHEMES = json.loads((Path(__file__).parent / "data" / "schemes.json").read_text())
@@ -34,6 +35,26 @@ def with_scheme(definition: dict, stmts) -> dict:
     scheme for ``stmts``."""
     out = {k: v for k, v in definition.items() if k not in ("rate", "reaction")}
     return out | {"scheme": scheme_for(stmts, definition["rate"], definition.get("reaction", 0))}
+
+
+def bound(rows) -> list[M.Binding]:
+    """The bindings of ``rows``, each ``(statement, policy, prefix)`` and optionally its parameters
+    and the key of the joint binding it is one of, whose rows carry both alike."""
+    rows = [(*row, *[None] * (5 - len(row))) for row in rows]
+    at = {(prefix, joint): stmt for stmt, _, prefix, _, joint in rows}
+    return list({(key := joint or prefix): M.Binding(
+        key, tuple(at[p, joint] for p in key.split(JOIN)), policy, parameters)
+        for _, policy, prefix, parameters, joint in rows}.values())
+
+
+def assemble(rows, *args, **kwargs):
+    """:func:`mechanisms.assemble` of the ``rows``' bindings (:func:`bound`)."""
+    return M.assemble(bound(rows), *args, **kwargs)
+
+
+def to_antimony(rows, *args, **kwargs):
+    """:func:`problem_sbml.to_antimony` of the ``rows``' bindings (:func:`bound`)."""
+    return problem_sbml.to_antimony(bound(rows), *args, **kwargs)
 
 
 def said(end) -> str | None:
