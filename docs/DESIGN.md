@@ -95,7 +95,11 @@ Principles to hold onto when extending this package.
   reaction, so drives it up; its row on a molecule in another state than the scheme's
   reaction takes and leaves it in is a row beside it (`TAU binds SHC1` on TAU{pS9}, the scheme
   writing TAU{-pS9}, competes for SHC1), as is one on a form of what it makes that the steps alone
-  never make (P{pT2}, which only J makes, of `S() >> P(T2='u', S1='p')`).
+  never make (P{pT2}, which only J makes, of `S() >> P(T2='u', S1='p')`). On a form of what it
+  takes that the scheme does not write, a step's row is none of the reaction, and no row drives it
+  by that alone (`BTRC decreases CTNNB1{pS33}`, beside `CTNNB1 -> CTNX by CREBBP` and `GSK3B
+  phosphorylates CTNNB1 at S33`, where the scheme takes CTNNB1{-pS33}; it does where that takes
+  CTNNB1).
   Every other row drives it, an input: a row that changes an
   activity (an activation, an inhibition, a GEF, a GAP), its state left off, of the reaction's
   enzyme, or of what the reaction takes where its row writes it (`C{activity:on} -> B`; `F inhibits
@@ -188,16 +192,34 @@ Principles to hold onto when extending this package.
   columns of the stoichiometric matrix, using up no more than came; so a change passes from row to
   row, each once, on to what the reaction makes: `AKT phosphorylates BAD at S136` leaves less
   BAD{-pS136} for `BCLXL binds BAD{-pS136}`, so less BAD{!BCLXL} for `PKA phosphorylates BAD{!BCLXL}
-  at S155`. What a row does itself comes first. A step works for the reaction, whatever it uses up
-  (LPIN1 of `PA -> DAG by LPIN1` beside `PA activates PLCG1`, `PC -> DAG by PLCG1`; CS of `2 ACCOA
-  -> OAA`, which runs through `OAA + ACCOA -> CIT by CS`), and so does what turns it faster (K of `K
-  activates CS`), whatever then uses up more of what it makes (K of `K activates ALDOA` before
+  at S155`. What a row does itself comes first. But an input is unsigned that drives the reaction
+  the other way as well: by where another row it acts in leads, itself coming back from that (E of
+  `X -> M by E`, `M + P -> W` beside `S -> P by E`; PLA2G4A of `PA -> LPA by PLA2G4A`, `PLA2G4A
+  activates PLCG1` beside `PIP2 -> DAG + IP3 by PLCG1`, `DAG -> PA`; not GPI, which `G1P + GPI ->
+  GPIX` only uses up), or by a row beside making or using up what a step acts by, in all its forms,
+  whatever the rate reads (F of `P -> E by F` beside `S -> P by E`; not TT of `NADH -> NAD by TT`
+  beside `S + NAD -> P + NADH`, `Q + NADH -> R + NAD`). A step works for the reaction, whatever it
+  uses up (LPIN1 of `PA -> DAG by LPIN1` beside `PA activates PLCG1`, `PC -> DAG by PLCG1`; CS of `2
+  ACCOA -> OAA`, which runs through `OAA + ACCOA -> CIT by CS`), and so does what turns it faster (K
+  of `K activates CS`), whatever then uses up more of what it makes (K of `K activates ALDOA` before
   `DHAP -> GOLP`, `G3P -> BPG` and beside `GOLP + BPG -> LIPID`); but both ways where its row, on
   another form, takes what the reaction makes (P of `A -> X by P`, `X -> A{mut:V600E}`, which takes
   the A{mut:V600E} too, and not where it writes the form it takes; SRC of `EGFR binds EGFR`, `SRC
   phosphorylates EGFR{!EGFR} at Y845` for the dimer marked once), and nothing where it only clears a
-  by-product (`Y is degraded`, for Y or what degrades it). A row beside using up what the
-  reaction
+  by-product (`Y is degraded`, for Y or what degrades it). Both ways too does any row, a step or
+  beside, that takes what another way to all the reaction makes goes by, for any product, where
+  further rows bring what it makes to what that way makes of it by another way still, without some
+  row that one needs, and where it makes nothing else that way goes by, but what that only makes it
+  of (G6PD of `G6P -> PGL by G6PD`, `PGL -> F6P by TALDO1` beside `G6P -> F6P by GPI`, for more or
+  less F6P; L of `A -> B by L`, `B -> C by K` beside `A -> C by J`, and PP of `B -> A by PP` beside
+  them, each for the other way, the slower or the faster, but PP against it without J's, as a
+  phosphatase before the same kinases again; not GPI nor TALDO1, making the F6P both ways come to,
+  nor HK1's `GLC + ATP -> G6P + ADP` beside HK2's `GLC -> G6P`, nor TT's `NADH -> NAD` beside `S +
+  NAD -> P + NADH`, `Q + NADH -> R + NAD`, which turn that over; nor an enzyme that comes back, one
+  row with those giving it back, K of `K + S -> KS`, `KS -> K + P` beside `S -> P`; nor one taking
+  the product itself, IL2's `TEFF -> TMIT` before `TMIT -> TEFF + TEFF`; nor any of a reaction that
+  makes nothing, K of `S -> I by K`, `I is degraded` beside `S is degraded`), and so does what
+  drives it by that. A row beside using up what the reaction
   makes works against it (PP2A, and FBXW7 of `FBXW7 decreases CCNE1{pT380}`, beside `CDK2
   phosphorylates CCNE1 at T380`; G of `P + G -> PG` beside `S -> P by E`), one making it, all that
   one step makes of it but by-products, for it (J of `J increases P` beside `S -> P by E`, not `S ->
@@ -205,32 +227,38 @@ Principles to hold onto when extending this package.
   P alone still works against: more of one product is no more of the step making both; but IL6 of
   `IL6 increases G3P`, or of `IL6 increases BPG`, beside `FBP -> DHAP + G3P`, `DHAP -> GOLP`,
   `G3P -> BPG`, whose last step makes BPG alone); a row beside is told with those beside that take
-  on what it makes, itself and on the way, each way they do, as one row would be (ACKA of `ACETATE +
-  ATP -> ACP + ADP`, `ACP -> ACCOA` beside `PYR -> ACETATE`, `ACETATE -> ACCOA`, an activator, for
-  all the acetate it uses up, `ACP + ADP -> ACETATE + ATP` beside it or not; TPI1 of `DHAP -> Y`,
-  `Y -> G3P`, unsigned as in one row), but for those between them changing nothing the reaction
-  does;
+  on what it makes, itself and on the way, each way they do, as one row would be (PTA of `ACETATE +
+  ATP -> ACP + ADP by ACKA`, `ACP -> ACCOA by PTA` beside `PYR -> ACETATE`, `ACETATE -> ACCOA`, an
+  activator, ACKA, taking the acetate, unsigned, `ACP + ADP -> ACETATE + ATP` beside them or not;
+  TPI1 of `DHAP -> Y`, `Y -> G3P`, unsigned as in one row), but for those between them changing
+  nothing the reaction does;
   its own way back alone changes nothing it is told by (CKB's `CRE + ATP -> PCR + ADP` beside
   `F6P + ATP -> FBP + ADP`, an inhibitor for the ATP, with `PCR + ADP -> CRE + ATP`, in one row or
   its enzyme's several, or without);
   what only gives back what a row beside took, of the product or of what the reaction takes, tells
   nothing of a molecule that does more elsewhere
   (ALA of `PYR -> ALA`, `ALA -> PYR` and `ALA inhibits PKM` beside `PEP + ADP -> PYR + ATP by PKM`,
-  an inhibitor); an
-  enzyme that rows beside alone hold and give back is told, itself and on the way, by all its round
-  does, and read as one row's is (E of `K increases X`, `E + X -> EX`, `EX -> E + P`; NS5B of
-  `NS5B +
-  RNA -> RC`, `RC -> NS5B + RNA + RNA` beside `DNA -> RNA by POLR2A`, an activator, whether RC may
-  also come apart or not), that does what its other rows do not alone (not DEC's, holding the XIAP
-  that HTRA2 turns to XC, held or not); of
+  an inhibitor); rows
+  beside that turn an enzyme between its forms, itself and the complexes they make of it, and give
+  it back as it was are each read as the whole turnover, its net change by that enzyme, for what a
+  row does itself, where it leads and what covers it, as one row would be (E of `K increases X`,
+  `E + X -> EX`, `EX -> E + P`, as of `X -> P by E`; NS5B of `NS5B + RNA -> RC`, `RC -> NS5B + RNA +
+  RNA` beside `DNA -> RNA by POLR2A`, an activator), a row only undoing another (`RC -> NS5B + RNA`)
+  as changing nothing. Where anything else acts by one of these forms, or turns it, it sees that one
+  used up by the row taking it, given back by the others (X of `E + X -> EX`, `EX -> E + Y` keeps E
+  from `E + P -> W`, an activator beside `S -> P`); where it does by two, or the reaction holds or
+  acts by one, or fewer of these rows do the same alone (DEC's, holding the XIAP that HTRA2 turns to
+  XC, held or not), they are read as written; of
   those doing neither, one that, of what the product is made of on the way, runs steps back and uses
   things up works against it (LDH, the NADH of GAPDH and MDH1; PPP2CA, one mark of a FOXO3 three
   kinases mark), one that runs steps on and makes things for it (K of `S -> I + Q by K` beside `S
   -> I by J`, `I -> P by L`; not GSK3B, only turning
   CTNNB1{-pS33} into the CTNNB1{pS33} that `CTNNB1 -> CTNX by CREBBP` takes alike and `BTRC
-  decreases CTNNB1{pS33}` removes, an inhibitor, nor PPP2CA, which turns it back, an activator), and
+  decreases CTNNB1{pS33}` removes, an inhibitor of `CTNNB1 -> CTNX`, nor PPP2CA, which turns it
+  back, an activator), and
   one that does both tells nothing (TPI1 beside
-  ALDOA's `DHAP + G3P -> FBP`, each made by a step), nor does making or using up what the reaction
+  ALDOA's `DHAP + G3P -> FBP`, each made by a step; these are signs, with no amounts to add up: one
+  against is not made up for by two for it), nor does making or using up what the reaction
   takes, but where the rest is both. An input acting by no such row, but by enzymes that it alone
   changes, has the sign of these (RHOA of `RHOA activates DGKA`, an activator as DGKA, a step, is,
   though `PA inhibits ITPKA` for `PIP2 -> PA + IP4`; H89 of `H89 inhibits CKB`, an activator beside
@@ -297,8 +325,10 @@ Principles to hold onto when extending this package.
   naming the cytoplasm; a seed or a readout places nothing, a move with no `from` leaves the
   cytoplasm, as INDRA moves it, and one with a `from` starts it there), an input the reaction takes
   whose read does not move its net rate or moves it against its sign (S of `S inhibits K`, `K
-  phosphorylates S`, read in any step as an amount apart from the S taken; an input of several rows
-  by the signs of all; what only steps feed, S of `S -> I by E`, `I -> B by K`, claims none); a row
+  phosphorylates S`, read in any step as an amount apart from the S taken; so is one the reaction
+  takes in no such form but a rate counts, S{pS5} of `S{pS5} inhibits K` in `amount(S)`; an input
+  of several rows by the signs of all; what only steps feed, S of `S -> I by E`, `I -> B by K`,
+  claims none); a row
   putting back what another makes (a phosphatase beside its kinase, an inhibitor beside an
   activator) acts on the substrate, and only the states it does not put back count. Where that
   rate cannot be read, nothing is claimed: each input is

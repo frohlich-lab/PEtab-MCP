@@ -27,6 +27,7 @@ from laws import assemble, scheme_for, to_antimony, with_scheme
 from petab_mcp import mechanisms as M
 from petab_mcp import influence, notation, problem_sbml, regulation
 from petab_mcp.errors import MechanismError, ModelUpdateError
+from petab_mcp import operations
 from petab_mcp.operations import bound_rows
 from petab_mcp.statements import (
     JOIN, _REACTIONS, REGULATOR_NAME, taken_and_made, with_defaults,
@@ -1248,6 +1249,26 @@ def _seeds(*agents: str) -> list[tuple]:
 
 def _end(emissions):
     return next(e for e in emissions if e.joint)
+
+
+_J = ("j: J phosphorylates S at S5",)
+
+
+@pytest.mark.parametrize("form, read, beside", [
+    ("S{pS5}", "sub_1", ()), ("S{pS5}", "sub_1", _J), ("S{pS5}", "subj_0", _J),
+    *(("S{-pS5}", read, beside) for read in ("sub_1", "subj_0") for beside in ((), _J)),
+    ("S{pS5, @nucleus}", "sub_1", ()), ("S{mut:V600E}", "sub_1", ())])
+def test_an_inhibitor_is_held_to_the_rate_in_whatever_form_it_is_written_or_read(
+        form, read, beside):
+    """What covers a row is what the rate is checked against, by whatever amount it reads."""
+    record = _record([((f"y: {form} inhibits K", "p: K phosphorylates S at S1"), "fold"),
+                      *((row, "indra_default") for row in beside)],
+                     _scheme("Phosphorylation", f"S(S1='u') >> S(S1='p') @ k*(1+amount({read}))",
+                             "k", policy="fold"))
+    signed, failed = regulation.resign(record, _Problem([_parameter("y_p_k", .01, 10)]))
+    assert not failed
+    with pytest.raises(MechanismError, match="lowers its reaction"):
+        operations.refuse_reversed_chains(signed)
 
 
 def _kinds(emission) -> dict:

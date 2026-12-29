@@ -966,8 +966,9 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                                       net.becomes(x)) if (by := [
                 (k, y) for k, of in enumerate(acts) for y in of if net.forms(y, k) & its])), [])
             return {i for k, y in by for on in [net.stands_for(y).get(k, () if any(
-                k in net.stands_for(z) for z in acts[k]) else {k})] for i in on if i == k or not (
-                _subjects(chain[k]) and i in net.fed(y, k)) and net.carried(i, k, on, acts[i])}
+                k in net.stands_for(z) for z in acts[k]) else {k})] for i in on
+                if i in net.round[k] or not (_subjects(chain[k]) and i in net.fed(y, k))
+                and net.carried(i, k, on, acts[i])}
 
         def shown(xs: Iterable[Agent]) -> set[int]:
             led = set().union(*map(passes, xs))
@@ -1445,6 +1446,10 @@ def _acts(over: tuple[Statement, ...], net: Network, back: dict[int, set[int]], 
         own = [x for x in own if k in steps or not net.forms(x[1]) & gone] or (
             [] if k in constant or len(own) < len(every) else own)
         out[k] = [a for a, _ in [x for x in own if not net.forms(x[1]) & acting] or own]
+    for k in (k for k, s in enumerate(over) if net.enzyme[k] and not _subjects(s)):
+        out[k] = [*{name_key(a): a for a in [*out[k], *(
+            a for j in sorted(net.round[k]) for a in taken_and_made(over[j])[0]
+            if net.forms(a) & net.enzyme[k])]}.values()]
     return out, constant
 
 

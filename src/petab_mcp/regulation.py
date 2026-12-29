@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from itertools import count
@@ -113,46 +114,56 @@ def net_rate(model: pysb.Model, rules, stmt,
         return sympy.Symbol(f"[{model.species[i]}]", **sign)
 
     amounts = {i: sympy.Integer(0) if i in products else held(i) for i in made | used | observed}
+    #: What an input the reaction takes none of is: what a rate reads of it, a product too.
+    beside = {key: found for key, (_, found, _) in (taken or {}).items() if not found & used}
+    said = {i: held(i) for found in beside.values() for i in found}
     inputs = {key: (sympy.Symbol(f"[{key}]", positive=True), free - products, found)
               for key, (free, found, _) in (taken or {}).items()}
     raising = [inputs[key][:2] for key, (*_, raises) in (taken or {}).items() if raises]
     for i in used & set().union(*(free for _, free in raising)):
         amounts[i] = held(i) * sympy.Mul(*(symbol for symbol, free in raising if i in free))
 
-    def input_read(o: pysb.Observable) -> sympy.Expr | None:
+    def input_read(o: pysb.Observable) -> tuple[sympy.Symbol, set[int]] | None:
         """The input whose molecules the reaction takes ``o`` counts, free among them (S, bound to
-        the enzyme or not), products aside: one amount, whatever its forms, beside each other form
-        it counts (S{uS5} of all S, the input S{pS5}). Of two, the one it counts more of, else the
-        narrower (S{pS5} beside S)."""
+        the enzyme or not), products aside, and its species: one amount, whatever its forms. Of
+        two, the one it counts more of, else the narrower (S{pS5} beside S)."""
         counted = set(o.species)
-        symbol, found = max(((len(found & counted), -len(found), symbol, found)
-                             for symbol, free, found in inputs.values()
-                             if free & counted and found & counted & used),
-                            key=lambda at: at[:2], default=(None, None))[-2:]
-        return symbol and symbol + sympy.Add(*(
-            c * amounts.get(i, 0) for i, c in zip(o.species, o.coefficients) if i not in found))
+        return max(((len(found & counted), -len(found), symbol, found)
+                    for symbol, free, found in inputs.values()
+                    if free & counted and found & counted & used),
+                   key=lambda at: at[:2], default=(None, None))[-2:]
+
+    def amount(o: pysb.Observable) -> sympy.Expr:
+        """What ``o`` counts: of the input it reads, that one amount, beside each other form
+        (S{uS5} of all S, the input S{pS5})."""
+        symbol, found = input_read(o)
+        return (symbol or 0) + sympy.Add(*(
+            c * (held(i) if o in stated and not symbol else said.get(i, amounts.get(i, 0)))
+            for i, c in zip(o.species, o.coefficients) if not symbol or i not in found))
 
     stated = {o for observables in read.values() for o in observables}
     written = [_inlined(rx["rate"]) for rx in reactions]
     names = _named(model.parameters, written)
     change = dict.fromkeys(made | used, sympy.Integer(0))
     seen = {x for rate in written for o in rate.atoms(pysb.Observable)
-            for x in getattr(input_read(o), "free_symbols", ())} | {
+            for x in amount(o).free_symbols} | {
                 inputs[key][0] for key, (free, _, raises) in (taken or {}).items()
                 if raises and free & used}
     for rx, rate in zip(reactions, written):
-        rate = over(rate, {
-            o.name: input_read(o) or sympy.Add(*(
-                c * (held(i) if o in stated else amounts[i])
-                for i, c in zip(o.species, o.coefficients)))
-            for o in rate.atoms(pysb.Observable)
-        } | {f"__s{i}": amount for i, amount in amounts.items()} | names | {time.name: TIME})
+        rate = over(rate, {o.name: amount(o) for o in rate.atoms(pysb.Observable)} | {
+            f"__s{i}": of for i, of in amounts.items()} | names | {time.name: TIME})
         for i in change:
             change[i] += (rx["products"].count(i) - rx["reactants"].count(i)) * rate
-    regulated = {s: tuple({x for o in observables if (x := input_read(o)) is not None}) or tuple(
-        held(i) for i in sorted({i for o in observables for i in o.species}))
-        for s, observables in read.items()} | {
-            key: (symbol,) if symbol in seen else () for key, (symbol, *_) in inputs.items()}
+
+    def reads(observables, among=None) -> tuple[sympy.Symbol, ...]:
+        """The amounts ``observables`` count, of the species ``among`` alone if given."""
+        return tuple(sorted({symbol if symbol and i in found else held(i) for o in observables
+                             for symbol, found in [input_read(o)] for i in o.species
+                             if among is None or i in among}, key=str))
+
+    regulated = {s: reads(observables) for s, observables in read.items()} | {
+        key: reads(_all_observables(model, rules), beside[key]) if key in beside else (
+            symbol,) if symbol in seen else () for key, (symbol, *_) in inputs.items()}
     # A stated agent is every form of it the row makes or takes, alone or in a complex (ERK
     # phosphorylated at T185, Y187 either way, bound to DUSP or not): one lump, its net rate the
     # sum over its forms.
@@ -377,7 +388,8 @@ def record(model: pysb.Model, built, emissions, times=None) -> list:
     (:func:`binding_model`), ``time`` over ``times`` (:func:`times`)."""
     out = []
     for b, emission in zip(built, emissions):
-        own = binding_model(model, emission.rules) if emission.joint else None
+        own = binding_model(model, emission.rules, [
+            Agent._from_json(x["agent"]) for x in emission.drivers]) if emission.joint else None
         taken = _taken(own, emission) if emission.joint else []
         positions = [f"{kind}_{i}" for kind, on in emission.implied.items() for i in range(len(on))]
         if not (taken or positions):
@@ -417,11 +429,17 @@ def _taken(own: pysb.Model, emission) -> list[tuple[str, dict, tuple[set[int], s
     from .mechanisms import _agent_said
 
     binding, inputs = emission.prefix, {}
+    #: What the rate reads by itself, not only in a complex, but for what a regulator stands for.
+    read = {(o.reaction_pattern.complex_patterns[0].monomer_patterns[0].monomer.name, i)
+            for o in _all_observables(own, emission.rules) for i in o.species} - {
+                (_n(a["name"]), i) for on in emission.implied.values() for a in on
+                for i in _containing(own, [Agent._from_json(a)])}
     rules = [rx for rx in own.reactions if set(rx["rule"]) & set(emission.rules)]
     for driver in emission.drivers:
         agent = Agent._from_json(driver["agent"])
         holding = _containing(own, [agent])
-        if any(rx["reactants"].count(i) > rx["products"].count(i) for rx in rules for i in holding):
+        if any((_n(agent.name), i) in read or any(rx["reactants"].count(i) > rx["products"].count(i)
+                                                  for rx in rules) for i in holding):
             free = _containing(own, [agent], alone=True)
             inputs.setdefault((*map(frozenset, (free, holding)),), []).append((agent, driver))
     out = []
@@ -450,10 +468,11 @@ def copied(model: pysb.Model) -> pysb.Model:
     return out
 
 
-def binding_model(model: pysb.Model, rules) -> pysb.Model:
+def binding_model(model: pysb.Model, rules, inputs: Iterable[Agent] = ()) -> pysb.Model:
     """``model``'s ``rules`` alone, expanded from one molecule of each pattern they take and of
-    each amount their rates read (:func:`_concrete`): the species the binding forms itself, no
-    form another row makes (K bound to X by a row `X binds K` beside it)."""
+    each amount their rates read, and of each of ``inputs`` a form they take (S{pS5}, by a rule
+    taking S{-pS1}; :func:`_concrete`): the species the binding forms itself, no form another row
+    makes (K bound to X by a row `X binds K` beside it)."""
     from .overlap import partners
     from .problem_sbml import _expand
 
@@ -465,9 +484,9 @@ def binding_model(model: pysb.Model, rules) -> pysb.Model:
             own.add_component(component)
     own.reset_equations()  # the observables' species, were ``model`` expanded
     seeded: list[pysb.ComplexPattern] = []
-    for cp in [*(cp for rule in own.rules for cp in rule.reactant_pattern.complex_patterns),
-               *(cp for o in _all_observables(own, rules)
-                 for cp in o.reaction_pattern.complex_patterns)]:
+    takes = [cp for rule in own.rules for cp in rule.reactant_pattern.complex_patterns if cp]
+    reads = [cp for o in _all_observables(own, rules) for cp in o.reaction_pattern.complex_patterns]
+    for cp in [*takes, *reads, *_both(own, [*takes, *reads], inputs)]:
         if cp is None or (species := _concrete(own, cp, bonds)) is None or any(
                 species.is_equivalent_to(x) for x in seeded):
             continue
@@ -477,6 +496,22 @@ def binding_model(model: pysb.Model, rules) -> pysb.Model:
         own.add_initial(pysb.Initial(species, amount, _export=False))
     _expand(own)
     return own
+
+
+def _both(model: pysb.Model, takes, inputs) -> list[pysb.ComplexPattern]:
+    """Each pattern of ``takes``, of one molecule, as each of ``inputs`` that may be it too."""
+    from .mechanisms import agent_pattern
+
+    out = []
+    for cp, x in ((cp, x) for cp in takes if len(cp.monomer_patterns) == 1 for x in inputs):
+        (mp,), its = cp.monomer_patterns, agent_pattern(model, x)
+        same = mp.site_conditions
+        if its[0].monomer is mp.monomer and all(
+                same.get(site, state) == state for site, state in its[0].site_conditions.items()):
+            out.append(pysb.ComplexPattern([
+                pysb.MonomerPattern(mp.monomer, {**same, **its[0].site_conditions}, None),
+                *its[1:]], None))
+    return out
 
 
 def _concrete(model: pysb.Model, cp: pysb.ComplexPattern, bonds: dict
