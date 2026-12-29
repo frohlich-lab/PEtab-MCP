@@ -887,7 +887,7 @@ def _refuse_chains(model: pysb.Model, emissions: list[M.Emission]) -> None:
     rows = sorted({e.prefix for e in emissions if rules & set(e.rules)})
     chain = "-".join(node[0] for node, _ in cycle) + f"-{cycle[0][0][0]}-..."
     raise ModelUpdateError(
-        f"These statements form complexes that grow without bound: rows {rows} bind "
+        f"These statements form complexes that grow without bound: bindings {rows} bind "
         f"{sorted({node[0] for node, _ in cycle})} into chains ({chain}), each molecule bound on "
         "one site still free to bind on another. Require each partner to be free of its other "
         "partners where it binds: `A{~B} binds A{~B}`, `A{~A} binds B{~B}`, `B{~A} binds B{~A}`."

@@ -1497,6 +1497,15 @@ def bound_rows(
                 f"`{minted}` names its own: rename that row. NOTHING was applied.",
                 cause="duplicate_prefix",
             )
+    orders: dict[tuple[str, ...], list[str]] = {}
+    for key, parts in joined.items():
+        orders.setdefault(tuple(sorted(parts)), []).append(key)
+    if twice := next((keys for keys in orders.values() if len(keys) > 1), None):
+        raise OperationError(
+            f"make_changes: `bindings` {twice} join the same rows, so their reaction would run "
+            "twice: keep one. NOTHING was applied.",
+            cause="unreadable_binding",
+        )
     keys_of = {p: [k for k, parts in joined.items() if p in parts] for p in prefixes}
     unbound = [p for p in prefixes if not keys_of[p]]
     if unbound:
@@ -1952,21 +1961,26 @@ def apply_statement_edits(
                 summary.append(f"{op} {prefix}")
             elif op in ("rebind", "unbind"):
                 prefix = edit.get("prefix")
-                once(i, edit, "binding", prefix)
-                for part in str(prefix).split(JOIN):
+                parts = sorted(str(prefix).split(JOIN))
+                once(i, edit, "binding", JOIN.join(parts))
+                for part in parts:
                     if part not in rows:
                         raise fail(i, edit, no_row(part))
+                # The binding of the same rows, in whichever order it names them.
+                its = [k for k in bindings if sorted(str(k).split(JOIN)) == parts]
                 if op == "unbind":
-                    if prefix not in bindings:
+                    if not its:
                         raise fail(i, edit, f"no binding {prefix!r}; the bindings are "
                                    f"{sorted(bindings)}")
-                    unbind(i, edit, [prefix])
+                    unbind(i, edit, its)
                 else:
                     if not edit.get("binding"):
                         raise fail(i, edit, "`binding` is the row's policy and parameter "
                                    "bindings, `<policy> <kind>=<binding> ...`")
-                    for part in str(prefix).split(JOIN):
+                    for part in parts:
                         unbound_added.pop(part, None)
+                    for key in its:
+                        del bindings[key]
                     bindings[prefix] = edit["binding"]
                 summary.append(f"{op} {prefix}")
             elif op == "remove_row":
@@ -2754,9 +2768,9 @@ def _parameter_edit(
             )
         # One transactional write for the whole batch — a single parameter-table snapshot. The
         # live table is the one before this call's model edits, for the unknown-id refusal.
-        rows = (session.model_statements or {}).get("rows") or []
+        its = (session.model_statements or {}).get("bindings") or {}
         before = {str(k) for k in session.problem.parameter_df.index}
-        update_parameters(problem, updates, [row["prefix"] for row in rows], before)
+        update_parameters(problem, updates, [str(k).replace("+", "_") for k in its], before)
         for pid, scale in scale_checks:
             # Positive-box check reads the NEW scale + bounds (a bound alone: against the row's
             # scale), so it runs AFTER the update.

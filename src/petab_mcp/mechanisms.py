@@ -1439,11 +1439,11 @@ def _acts(over: tuple[Statement, ...], net: Network, back: dict[int, set[int]], 
     constant = {*back, *through}.union(*(of for k, of in back.items() if not {k, *of} & steps))
     for k in [k for k, of in enumerate(out) if not of]:
         s, idle = over[k], {j for j, of in back.items() if k not in back and k in of}
-        own = [(a, t) for a, t in zip(s.obj_from if isinstance(s, Conversion) else
-                                      s.real_agent_list(), taken_and_made(s)[0])
-               if not net.fed(t, k, idle)]
+        every = [(a, t) for a, t in zip(s.obj_from if isinstance(s, Conversion) else
+                                        s.real_agent_list(), taken_and_made(s)[0])]
+        own = [(a, t) for a, t in every if not net.fed(t, k, idle)]
         own = [x for x in own if k in steps or not net.forms(x[1]) & gone] or (
-            [] if k in constant else own)
+            [] if k in constant or len(own) < len(every) else own)
         out[k] = [a for a, _ in [x for x in own if not net.forms(x[1]) & acting] or own]
     return out, constant
 
@@ -2112,6 +2112,17 @@ def default_state(monomer: pysb.Monomer) -> dict:
     return {site: monomer.site_states.get(site, [None])[0] for site in monomer.sites}
 
 
+def refuse_shared_site(a: Agent) -> None:
+    """Refuse ``a`` asked bound at once to two partners the model gives one site."""
+    held: dict[str, str] = {}
+    for b in (b.agent for b in a.bound_conditions if b.is_bound):
+        if held.setdefault(site := get_binding_site_name(b), b.name) != b.name:
+            raise MechanismError(
+                f"{a.name} is asked bound to {held[site]} and {b.name} at once, and the model "
+                f"gives it one site for both (`{site}`), named after either: rename one, or ask "
+                "for one of them")
+
+
 def agent_pattern(
     model: pysb.Model, agent: Agent, fresh=lambda name: False, partners: bool = True
 ) -> list:
@@ -2141,14 +2152,8 @@ def agent_pattern(
             for site, value in default_state(monomer).items():
                 state.setdefault(site, value)
         bound = []
-        held: dict[str, str] = {}
+        refuse_shared_site(a)
         for condition in a.bound_conditions:
-            site, name = get_binding_site_name(condition.agent), condition.agent.name
-            if condition.is_bound and held.setdefault(site, name) != name:
-                raise MechanismError(
-                    f"{a.name} is asked bound to {held[site]} and {name} at once, and the model "
-                    f"gives it one site for both (`{site}`), named after either: rename one, or "
-                    "ask for one of them")
             if condition.is_bound and not partners:
                 state[get_binding_site_name(condition.agent)] = ANY
             elif condition.is_bound:

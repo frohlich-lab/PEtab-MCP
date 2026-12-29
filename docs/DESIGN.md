@@ -73,26 +73,26 @@ Principles to hold onto when extending this package.
   nearest one there is, and so is one that is two sums (`X + S -> Y + P` of `X -> Y`, `S -> P`), one
   writing a state or bond of a molecule on one side only, one making a molecule new in a state left
   open or without the activity a row reads of it, one that takes what a row beside makes of what is
-  there (a pool others turn round and round too), or does by other rows, none of it anything the
+  there (a pool others turn round and round too; not what is made of what it takes, the HSC of
+  `CXCL12 + HSC -> CH`, `CH -> CQ + MPP`, `CQ -> CXCL12 + HSC` beside `HSC -> MPP`), or does by
+  other rows, none of it anything the
   reaction makes, that row no step of it (`B -> C` after `A -> B by J`, which would build with J an
   activator and A never used up, or `A -> B` after `J increases A`), and one beside a row making
   some of what it makes another way (`S -> P by J` beside `S -> P + Q by K`; `D -> C` beside `A ->
-  C`, `C -> B`; a flux mode of its own that makes some of the product, however far before it it
-  comes in, as PGM1's `G1P -> G6P` beside `GLC -> G6P -> F6P`, whatever other steps, drains or ways
-  back there are, and whatever what it gives off beside that goes into, `Q + P -> W` after `X -> P +
-  Q`; not where all it uses beside is a drain's, INH of `INH + DHAP -> INHD` with `IL6 increases
-  FBP`;
-  not one only feeding a step of what the reaction takes, and from that, XFP's `X5P -> G3P +
-  ACP`
-  beside TKT's and TPI1's `R5P + X5P -> S7P + DHAP`, nor HK1's `GLC + ATP -> G6P + ADP` beside HK2's
-  `GLC -> G6P`, nor LYN's `ATP -> ADP` on FCER1G before SYK's on LAT). A row beside is judged on the
-  forms that are there or the rows make, its molecules as the scheme writes them, a site it leaves
-  out counting for nothing (K1's S1 beside `S -> S{pS2}`). A row that only binds, however written,
-  may always drive the reaction instead of being its step, its partner an input (`EGFR ->
-  EGFR{pY1068}`, EGF read, as well as `EGF + EGFR -> EGFR{!EGF, pY1068}`). Several rules, or a `|`,
-  are rows bound apart. BioNetGen multiplies the rate by what the rule takes, an enzyme written on
-  both its sides, in whatever spelling, among them, each species once, and by nothing else. A step
-  turns with the reaction, so drives it up; its row on a molecule in another state than the scheme's
+  C`, `C -> B`; XFP's `X5P + PI -> G3P + ACP` beside TKT's and TPI1's `R5P + X5P -> S7P + DHAP`,
+  making the DHAP alone, by a step; a flux mode of its own that makes some of the product, however
+  far before it it comes in, as PGM1's `G1P -> G6P` beside `GLC -> G6P -> F6P`, whatever other
+  steps, drains or ways back there are, and whatever what it gives off beside that goes into, `Q +
+  P -> W` after `X -> P + Q`; not where all it uses beside is a drain's, INH of `INH + DHAP ->
+  INHD` with `IL6 increases FBP`; nor HK1's `GLC + ATP -> G6P + ADP` beside HK2's `GLC -> G6P`, nor
+  LYN's `ATP -> ADP` on FCER1G before SYK's on LAT). A row beside is judged on the forms that are
+  there or the rows make, its molecules as the scheme writes them, a site it leaves out counting for
+  nothing (K1's S1 beside `S -> S{pS2}`). A row that only binds, however written, may always drive
+  the reaction instead of being its step, its partner an input (`EGFR -> EGFR{pY1068}`, EGF read, as
+  well as `EGF + EGFR -> EGFR{!EGF, pY1068}`). Several rules, or a `|`, are rows bound apart.
+  BioNetGen multiplies the rate by what the rule takes, an enzyme written on both its sides, in
+  whatever spelling, among them, each species once, and by nothing else. A step turns with the
+  reaction, so drives it up; its row on a molecule in another state than the scheme's
   reaction takes and leaves it in is a row beside it (`TAU binds SHC1` on TAU{pS9}, the scheme
   writing TAU{-pS9}, competes for SHC1), as is one on a form of what it makes that the steps alone
   never make (P{pT2}, which only J makes, of `S() >> P(T2='u', S1='p')`).
@@ -192,7 +192,11 @@ Principles to hold onto when extending this package.
   (LPIN1 of `PA -> DAG by LPIN1` beside `PA activates PLCG1`, `PC -> DAG by PLCG1`; CS of `2 ACCOA
   -> OAA`, which runs through `OAA + ACCOA -> CIT by CS`), and so does what turns it faster (K of `K
   activates CS`), whatever then uses up more of what it makes (K of `K activates ALDOA` before
-  `DHAP -> GOLP`, `G3P -> BPG` and beside `GOLP + BPG -> LIPID`). A row beside using up what the
+  `DHAP -> GOLP`, `G3P -> BPG` and beside `GOLP + BPG -> LIPID`); but both ways where its row, on
+  another form, takes what the reaction makes (P of `A -> X by P`, `X -> A{mut:V600E}`, which takes
+  the A{mut:V600E} too, and not where it writes the form it takes; SRC of `EGFR binds EGFR`, `SRC
+  phosphorylates EGFR{!EGFR} at Y845` for the dimer marked once), and nothing where it only clears a
+  by-product (`Y is degraded`, for Y or what degrades it). A row beside using up what the
   reaction
   makes works against it (PP2A, and FBXW7 of `FBXW7 decreases CCNE1{pT380}`, beside `CDK2
   phosphorylates CCNE1 at T380`; G of `P + G -> PG` beside `S -> P by E`), one making it, all that
@@ -204,7 +208,8 @@ Principles to hold onto when extending this package.
   on what it makes, itself and on the way, each way they do, as one row would be (ACKA of `ACETATE +
   ATP -> ACP + ADP`, `ACP -> ACCOA` beside `PYR -> ACETATE`, `ACETATE -> ACCOA`, an activator, for
   all the acetate it uses up, `ACP + ADP -> ACETATE + ATP` beside it or not; TPI1 of `DHAP -> Y`,
-  `Y -> G3P`, unsigned as in one row), but for those giving back all it took of the reaction;
+  `Y -> G3P`, unsigned as in one row), but for those between them changing nothing the reaction
+  does;
   its own way back alone changes nothing it is told by (CKB's `CRE + ATP -> PCR + ADP` beside
   `F6P + ATP -> FBP + ADP`, an inhibitor for the ATP, with `PCR + ADP -> CRE + ATP`, in one row or
   its enzyme's several, or without);
@@ -220,13 +225,19 @@ Principles to hold onto when extending this package.
   that HTRA2 turns to XC, held or not); of
   those doing neither, one that, of what the product is made of on the way, runs steps back and uses
   things up works against it (LDH, the NADH of GAPDH and MDH1; PPP2CA, one mark of a FOXO3 three
-  kinases mark), one that runs steps on and makes things for it (XFP of `X5P -> G3P + ACP by XFP`
-  beside `R5P + X5P -> S7P + G3P by TKT`, `G3P -> DHAP by TPI1`; not GSK3B, only turning
+  kinases mark), one that runs steps on and makes things for it (K of `S -> I + Q by K` beside `S
+  -> I by J`, `I -> P by L`; not GSK3B, only turning
   CTNNB1{-pS33} into the CTNNB1{pS33} that `CTNNB1 -> CTNX by CREBBP` takes alike and `BTRC
   decreases CTNNB1{pS33}` removes, an inhibitor, nor PPP2CA, which turns it back, an activator), and
   one that does both tells nothing (TPI1 beside
   ALDOA's `DHAP + G3P -> FBP`, each made by a step), nor does making or using up what the reaction
-  takes, but where the rest is both. An input acting by no such row is signed, along each path its
+  takes, but where the rest is both. An input acting by no such row, but by enzymes that it alone
+  changes, has the sign of these (RHOA of `RHOA activates DGKA`, an activator as DGKA, a step, is,
+  though `PA inhibits ITPKA` for `PIP2 -> PA + IP4`; H89 of `H89 inhibits CKB`, an activator beside
+  PFKL's `F6P + ATP -> FBP + ADP`); one whose rows, with those taking what only they make, can
+  between them only use up what the reaction is made of, however often each turns, works against it
+  (RB1 of `GSH -> PA by RB1`, `PA -> GSH`, `PA + GSH -> MAL` beside `GSH -> IP3`). Any other is
+  signed, along each path its
   changes take, by what the rows on it, turned faster or slower, change between them of what the
   reaction makes (SOCS3, slowing the JAK2 that marks the STAT3 a move takes, whatever the move then
   makes less of); one the reaction holds, in whatever complex (STAT3{!RAF1} of `STAT3{!RAF1}
@@ -236,9 +247,7 @@ Principles to hold onto when extending this package.
   phosphorylates GSK3B at S9`, `GSK3B{pS9} activates GSK3B` before `GSK3B{-pS9} phosphorylates GYS1
   at S641`, as of `GSK3B{pS9} increases Y`, `Y -> GSK3B{-pS9}` for its second: how often a catalyst
   turns no row says, so what it makes and what was changed before it are told apart, and together
-  only where they make all of several products; RHOA of `RHOA activates DGKA`, `PA inhibits
-  ITPKA` for `PIP2 -> PA + IP4`, though DGKA,
-  a step, is an activator).
+  only where they make all of several products).
   Beside something else, what it takes and leaves inactive (K of `K{activity:on} +
   C{activity:off} -> K{activity:off} + C{activity:on}`) is not what the reaction makes, nor what
   some of the rows make without another of these, and not that without it, leaving all its steps and
@@ -250,7 +259,8 @@ Principles to hold onto when extending this package.
   activator, FBP1's way back `FBP -> F6P + PI` an inhibitor; the BPG GAPDH makes with LDH, and no
   MAL), but for the rows that use
   it up (BTRC, the IKBAP of `NI -> NFKB + IKBAP` made again by `NFKB + IKBA -> NI`, an inhibitor,
-  as what activates it is, though CUL3's `NFKB + IKBAP -> NX` then takes less NFKB; CKM's `ADP ->
+  as what activates it is, and what inhibits it an activator, though CUL3's
+  `NFKB + IKBAP -> NX` then takes less NFKB; CKM's `ADP ->
   ATP` beside `F6P + ATP -> FBP + ADP`, as PTEN beside `PIP2 + ATP -> PIP3 + ADP`, but a step, so
   an activator, of `F6P -> FBP`) or lead to nothing else,
   and the inputs of these rows alone (not X of `X inhibits IKBKB` and

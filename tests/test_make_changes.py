@@ -2353,8 +2353,15 @@ def test_a_joint_binding_names_distinct_rows(tmp_path):
 
     out = make({"conv": "mass_action", "conv+back": "rev"})
     assert out["applied"] is True, out.get("error")
+    # The same rows in another order are the same binding.
+    out = _call(mcp, "make_changes", {"justification": "x", "statement_edits": [
+        {"op": "rebind", "prefix": "back+conv", "binding": "rev"}]})
+    assert out["applied"] is True, out.get("error")
+    assert set(_stored_bindings(tmp_path, 1)) == {"conv", "back+conv"}
     out = make({"conv+conv": "rev", "back": "mass_action"})
     assert "`bindings` 'conv+conv' joins no two distinct rows" in out["error"]
+    out = make({"conv+back": "rev", "back+conv": "rev"})
+    assert "`bindings` ['conv+back', 'back+conv'] join the same rows" in out["error"]
     out = make({"conv+gone": "rev", "back": "mass_action"})
     assert out["error_cause"] == "unbound_binding" and "['conv+gone'] name no row" in out["error"]
 

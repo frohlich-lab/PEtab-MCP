@@ -107,7 +107,7 @@ def test_chained_dimers_are_refused_before_the_expansion():
     a, b = "STAT5A", "STAT5B"
     entities = {a: Agent(a), b: Agent(b)}
     start = time.perf_counter()
-    with pytest.raises(ModelUpdateError, match=r"rows \['aa', 'ab', 'bb'\] bind .* into chains"):
+    with pytest.raises(ModelUpdateError, match=r"bindings \['aa', 'ab', 'bb'\] bind .* chains"):
         to_antimony(
             [
                 (Complex([Agent(a), Agent(a)]), INDRA_DEFAULT, "aa"),
@@ -570,7 +570,7 @@ def test_trimers_assembled_from_free_partners_are_not_refused():
 
     trimer = Complex([free("A", "B", "C"), free("B", "A", "C"), free("C", "A", "B")])
     linked = [(trimer, "assembly", "abc"), (Complex([Agent("B"), Agent("C")]), INDRA_DEFAULT, "bc")]
-    with pytest.raises(ModelUpdateError, match=r"rows \['abc', 'bc'\] bind .* into chains"):
+    with pytest.raises(ModelUpdateError, match=r"bindings \['abc', 'bc'\] bind .* into chains"):
         to_antimony(linked, {"A": Agent("A")})
 
 
