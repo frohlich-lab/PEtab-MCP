@@ -1401,6 +1401,14 @@ def statements_to_antimony(
             "their reaction: no row is checked to drive it, and each input is recorded by its rate "
             "alone, `modulated by` where that shows no direction. Bind some rows apart for that.",
         ))
+    for e in emissions:
+        if e.unsolved:
+            warnings.append(M.warning(
+                M.SOURCE_EDIT,
+                f"the rows of binding {e.prefix} make a network too big to work out which way "
+                f"{', '.join(e.unsolved)} drive{'s' * (len(e.unsolved) == 1)} its reaction: "
+                "recorded by its rate alone, `modulated by` where that shows no direction.",
+            ))
     if added:
         listed = ", ".join(
             f"{molecule} {site} {states or '(binding)'} (`statements[{', '.join(map(str, at))}]`)"

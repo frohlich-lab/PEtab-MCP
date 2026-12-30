@@ -66,8 +66,8 @@ table never sets.
     statements=["c: C inhibits E", "r1: E phosphorylates S{-pT20} at T20"], bindings={"c+r1": "mm_i"}
 
 One binding over rows that link up, in any order, folds them into one reaction and its rate. An
-activation or inhibition is an input, read by its role; a rate moving with it as no path of the rows
-does is refused, as is a row, no step, that nothing read drives. Write the form a row takes or acts
+activation or inhibition is an input, read by its role; a rate moving with it against what the rows
+do is refused, as is a row, no step, that nothing read drives. Write the form a row takes or acts
 in: RAF turning MEK to `MEK{pS218}` drives `MEK{pS218} phosphorylates ERK` (`enz_0` RAF), not bare
 `MEK`; `F activates C` drives `C{activity:on} -> B`, not `C -> B`. Its scheme is one `>>` rule, the
 reaction its steps add up to (`A -> C` for `A -> B` and `B -> C`), else refused, naming the nearest;

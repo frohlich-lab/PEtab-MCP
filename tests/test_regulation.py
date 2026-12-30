@@ -1255,15 +1255,16 @@ _J = ("j: J phosphorylates S at S5",)
 
 
 @pytest.mark.parametrize("form, read, beside", [
-    ("S{pS5}", "sub_1", ()), ("S{pS5}", "sub_1", _J), ("S{pS5}", "subj_0", _J),
-    *(("S{-pS5}", read, beside) for read in ("sub_1", "subj_0") for beside in ((), _J)),
-    ("S{pS5, @nucleus}", "sub_1", ()), ("S{mut:V600E}", "sub_1", ())])
+    ("S{pS5}", "obj_from_1", ()), ("S{pS5}", "obj_from_1", _J), ("S{pS5, -pS1}", "subj_0", _J),
+    *((form, read, beside) for form, read in (("S{-pS5}", "obj_from_1"),
+                                              ("S{-pS5, -pS1}", "subj_0")) for beside in ((), _J)),
+    ("S{pS5, @nucleus}", "obj_from_1", ()), ("S{mut:V600E}", "obj_from_1", ())])
 def test_an_inhibitor_is_held_to_the_rate_in_whatever_form_it_is_written_or_read(
         form, read, beside):
     """What covers a row is what the rate is checked against, by whatever amount it reads."""
-    record = _record([((f"y: {form} inhibits K", "p: K phosphorylates S at S1"), "fold"),
+    record = _record([((f"y: {form} inhibits K", "p: S{-pS1} -> S{pS1} by K"), "fold"),
                       *((row, "indra_default") for row in beside)],
-                     _scheme("Phosphorylation", f"S(S1='u') >> S(S1='p') @ k*(1+amount({read}))",
+                     _scheme("Conversion", f"S(S1='u') >> S(S1='p') @ k*(1+amount({read}))",
                              "k", policy="fold"))
     signed, failed = regulation.resign(record, _Problem([_parameter("y_p_k", .01, 10)]))
     assert not failed
@@ -1347,15 +1348,15 @@ def test_a_composite_keeps_what_its_steps_take_and_make(case):
 
 @pytest.mark.parametrize("rows, law, rule, kinds", [
     # LATS1 phosphorylates the YAP1 that 14-3-3 then holds; composed into the
-    # move it keeps YAP1 from, it moved YAP1{pS127}, its own inhibited form.
+    # move it keeps YAP1 from, it moved YAP1{pS127}, its own inhibited form, which moves as fast.
     (["a: LATS1 phosphorylates YAP1 at S127", "b: YWHAB binds YAP1{pS127}",
       "c: YAP1{~YWHAB} moves from cytoplasm to nucleus"], "k/(1+enz_0/K)/(1+members_0_1/K)",
      "YAP1(ywhab=None, loc='cytoplasm') >> YAP1(ywhab=None, loc='nucleus')",
-     {"inhibited_by": ["LATS1", "YWHAB"]}),
+     {"modulated_by": ["LATS1"], "inhibited_by": ["YWHAB"]}),
     # The nuclear S binds J; the last row takes S where it was before its move.
-    (["a: S moves from cytoplasm to nucleus", "b: S{@nucleus} binds J",
+    (["a: S{-pS1} moves from cytoplasm to nucleus", "b: S{@nucleus} binds J",
       "c: J{!S} phosphorylates S{@cytoplasm} at S1"], "k*agent_0",
-     "S(loc='cytoplasm', S1='u') >> S(loc='cytoplasm', S1='p')", {}),
+     "S(S1='u', loc='cytoplasm') >> S(S1='p', loc='cytoplasm')", {}),
     # The last row keeps the state it asks for, which P only gives back.
     (["a: K phosphorylates S at S1", "b: P dephosphorylates S at S1", "c: S{-pS1} is degraded"],
      "k*enz_1/(1+enz_0/K)", "S(S1='u') >> None",
@@ -1489,13 +1490,13 @@ def test_a_chain_reaction_is_signed_again_on_a_versions_bounds():
     negative is refused at the commit."""
     from petab_mcp.operations import refuse_reversed_chains
 
-    record = _record([(("x: S inhibits E", "r: E phosphorylates S at Y1"), "fold")],
-                     _rate_of("Phosphorylation", "k*exp(-a*sub)", "k", "a"))
+    record = _record([(("x: S{-pY1} inhibits E", "r: E phosphorylates S at Y1"), "fold")],
+                     _rate_of("Phosphorylation", "k*exp(-a*subj)", "k", "a"))
     refuse_reversed_chains(regulation.resign(record, _Problem([_parameter("x_r_a", 1e-3, 1.0)]))[0])
     signed, failed = regulation.resign(record, _Problem([_parameter("x_r_a", -1.0, -0.01)]))
     assert failed == []
-    with pytest.raises(MechanismError, match=r"by row 'x', S lowers its reaction, but "
-                                             r"its net rate rises as S rises"):
+    with pytest.raises(MechanismError, match=r"by row 'x', S\{-pY1\} lowers its reaction, but "
+                                             r"its net rate rises as S\{-pY1\} rises"):
         refuse_reversed_chains(signed)
 
 
@@ -1536,10 +1537,10 @@ def test_a_chain_on_a_seeded_complex_is_signed():
 def test_a_chain_reaction_whose_sign_cannot_be_shown_is_said():
     from petab_mcp.operations import regulator_warning
 
-    record = _record([(("x: S inhibits E", "r: E phosphorylates S at Y1"), "fold")],
-                     _rate_of("Phosphorylation", "k*sub/(K + sub^2)", "k", "K"))
+    record = _record([(("x: S{-pY1} inhibits E", "r: E phosphorylates S at Y1"), "fold")],
+                     _rate_of("Phosphorylation", "k*subj/(K + subj^2)", "k", "K"))
     signed, _ = regulation.resign(record, _Problem([_parameter("x_r_K", 1e-3, 1e3)]))
-    assert "its net rate cannot be shown to move one way as S rises" in (
+    assert "its net rate cannot be shown to move one way as S{-pY1} rises" in (
         regulator_warning(signed, None))
 
 
@@ -1577,8 +1578,8 @@ def test_a_reading_whose_sign_cannot_be_shown_is_said_once():
     left as it was."""
     from petab_mcp.operations import regulator_warning
 
-    rows = [(("x: S inhibits E", "r: E phosphorylates S at Y1"), "fold")]
-    definition = _rate_of("Phosphorylation", "k*sub/(K + sub^2)", "k", "K")
+    rows = [(("x: S{-pY1} inhibits E", "r: E phosphorylates S at Y1"), "fold")]
+    definition = _rate_of("Phosphorylation", "k*subj/(K + subj^2)", "k", "K")
     problem = _Problem([_parameter("x_r_K", 1e-3, 1e3)])
     before = regulation.resign(_record(rows, definition), problem)[0]
     after = regulation.resign(_record([*rows, ("b: S binds X", "indra_default")], definition),

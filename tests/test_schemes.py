@@ -702,7 +702,8 @@ _PP_MEK = Agent("MEK", mods=[ModCondition("phosphorylation", "S", "218"),
         ((_RAF_MEK, Dephosphorylation(_RAF, _MEK, "S", "218"), _MEK_ERK),
          "kcat*enz_0", "ERK(T185='u') >> ERK(T185='p')", {"modulated_by": ["RAF"]}),
         # RAF, the input, is what the end changes: read, it takes part, no regulator of it.
-        ((_RAF_MEK, Phosphorylation(_P_MEK, _RAF, "S", "338")),
+        ((Phosphorylation(Agent("RAF", mods=[ModCondition("phosphorylation", "S", "338", False)]),
+                          _MEK, "S", "218"), Phosphorylation(_P_MEK, _RAF, "S", "338")),
          "kcat*enz_0", "RAF(S338='u') >> RAF(S338='p')", {}),
         # A self-modification is driven by its enzyme, here the active EGFR EGF makes.
         ((Activation(Agent("EGF"), Agent("EGFR"), "kinase"),

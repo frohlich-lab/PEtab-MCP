@@ -1648,9 +1648,9 @@ def test_the_statements_view_names_an_input_of_a_chain_by_its_form(tmp_path):
                         "policy": "fold", "parameters": ["k"],
                         "scheme": "sub(mod_2='off') >> sub(mod_2='on') @ "
                                   "k*amount(subj_1)/(1 + amount(subj_0))"}]})["applied"] is True
-    # A D{pS5} is a D too, so either form moves K both ways.
-    assert "binding x+y+p: fold; modulated by D{pS5}, modulated by D\n" in _text(
-        mcp, "get_model", {"format": "statements"})
+    # A D{pS5} is a D too: it turns K on as any D does, and off besides.
+    assert ("binding x+y+p: fold; inhibited by D{pS5} (modulated, from its rate), modulated by D\n"
+            in _text(mcp, "get_model", {"format": "statements"}))
 
 
 def test_a_mechanism_the_agent_writes_stays_in_the_run_library(tmp_path):
@@ -2393,6 +2393,26 @@ def test_a_row_bound_alone_too_is_refused_under_the_binding_that_is_stuck(tmp_pa
                         "parameters": ["k"], "scheme": "obj_from_0() >> obj_to_1() @ k"}]})
     assert out["applied"] is False
     assert "which nothing forms" in out["error"] or "never fire" in out["error"], out["error"]
+
+
+def test_a_chain_too_big_to_sign_says_its_signs_are_its_rates(tmp_path):
+    """Its rows are followed, but the change of its flux has too many terms to add up."""
+    at = range(1, 5)
+    rows = [*(f"b{i}: K{i} phosphorylates S at S{i}" for i in at),
+            f"z: S{{{', '.join(f'pS{i}' for i in at)}}} phosphorylates T at Y1"]
+    key, mcp = "+".join([*(f"b{i}" for i in at), "z"]), _statements_server(tmp_path)
+    out = _call(mcp, "make_changes", {
+        "justification": "x", "statements": [*rows, "a: A -> B"],
+        "bindings": {key: "fold", "a": "mass_action"},
+        "mechanisms": [{"statement_type": "+".join(["Phosphorylation"] * 5), "policy": "fold",
+                        "parameters": ["k"], "scheme": "T(Y1='u') >> T(Y1='p') @ k" + "".join(
+                            f"*amount(enz_{i - 1})" for i in at)}]})
+    assert out["applied"] is True, out.get("error")
+    said = " ".join(m["message"] for m in out["messages"])
+    assert (f"rows of binding {key} make a network too big to work out which way K1, K2, K3, K4 "
+            "drive its reaction: recorded by its rate alone") in said
+    assert "modulated by K1 (activated, from its rate)" in _text(
+        mcp, "get_model", {"format": "statements"})
 
 
 def test_a_chain_of_too_many_forms_says_its_signs_are_its_rates(tmp_path):
