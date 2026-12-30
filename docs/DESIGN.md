@@ -85,9 +85,12 @@ Principles to hold onto when extending this package.
   steps, drains or ways back there are, and whatever what it gives off beside that goes into, `Q +
   P -> W` after `X -> P + Q`; not where all it uses beside is a drain's, INH of `INH + DHAP ->
   INHD` with `IL6 increases FBP`; nor HK1's `GLC + ATP -> G6P + ADP` beside HK2's `GLC -> G6P`, nor
-  LYN's `ATP -> ADP` on FCER1G before SYK's on LAT). A row beside is judged on the forms that are
-  there or the rows make, its molecules as the scheme writes them, a site it leaves out counting for
-  nothing (K1's S1 beside `S -> S{pS2}`). A row that only binds, however written, may always drive
+  LYN's `ATP -> ADP` on FCER1G before SYK's on LAT), or beside rows with nothing in common with its
+  steps but what it makes, which they make as well: another reaction (`J increases P`, or `P -> X by
+  F`, `X -> P by G`, beside `S -> P by E`; not with `X inhibits E` too, nor where they only copy it,
+  `P -> P + P by J`, or use it up). A row beside is judged on the forms that are there or the rows
+  make, its molecules as the scheme writes them, a site it leaves out counting for nothing (K1's S1
+  beside `S -> S{pS2}`). A row that only binds, however written, may always drive
   the reaction instead of being its step, its partner an input (`EGFR -> EGFR{pY1068}`, EGF read, as
   well as `EGF + EGFR -> EGFR{!EGF, pY1068}`). Several rules, or a `|`, are rows bound apart.
   BioNetGen multiplies the rate by what the rule takes, an enzyme written on both its sides, in
@@ -134,12 +137,12 @@ Principles to hold onto when extending this package.
   P + S`, or `J increases P` with `P -> S`, beside `S -> P`). What
   the rows of the binding turn off, none turning it on nor a step making it off, starts on (C of `F
   inhibits C` before `C{activity:on} -> B`). A form a chain folds away, or only a way back of it
-  makes, its rate may read or not, signed as any input (VAMP2 of
-  `VAMP2 + STX1A + VES -> CIS + FUSED`, `CIS + ATP ->
-  VAMP2 + STX1A + ADP by NSF`, and CIS), but not one its steps make of nothing, to which they then
-  add nothing (CKS1 of `SKP2 + CKS1 -> SC` beside `E2F1 increases CKS1`: a rate of `SKP2 -> SC`
-  reads E2F1, or `SKP2 + CKS1 -> SC` takes it, E2F1's row bound apart): what the model holds of
-  it, as what else makes, takes or
+  makes, its rate may read or not, signed as any input (VAMP2 of `VAMP2 + STX1A + VES -> CIS +
+  FUSED`, `CIS + ATP -> VAMP2 + STX1A + ADP by NSF`, and CIS), but not one its steps make and use up
+  on the way to what it makes: given that, the rows up to it change nothing (G6P of `GLC -> G6P by
+  HK1`, `G6P -> F6P by GPI` beside `G6P inhibits HK1`: bind HK1's row and the inhibition apart from
+  GPI's; CKS1 of `SKP2 + CKS1 -> SC` beside `E2F1 increases CKS1`, whose rate reads E2F1): what the
+  model holds of it, as what else makes, takes or
   reads one, or does with an enzyme the rate leaves out, is no claim of the binding's, which answers
   alike whatever stands beside it. Only a state nothing in the model forms is refused, as one row's
   rate reading it is (SPRY{pY55}, no row marking SPRY). A scheme writes each state its rows take
@@ -197,7 +200,10 @@ Principles to hold onto when extending this package.
   being more of them all; but what such a form holds is lost as when it is free, unless its turn
   makes something that leads to a product (L of `L binds R`, `R{!L} is degraded` before `R
   phosphorylates S at S1`, and X of `S + X -> SX`, `SX -> S + X` beside `S -> P`, inhibitors; not
-  the E of `E + S -> ES`, `ES -> E + P`). The flux is the least any product flows out with, for each
+  the E of `E + S -> ES`, `ES -> E + P`). An enzyme another row makes or uses up holds things on the
+  same terms: a form it works by flows out as the free one alone (the RC of `NS5B + RNA -> RC`, `RC
+  -> NS5B + RNA + RNA` beside `X increases NS5B`; not MDM2 with the TP53 that UBE2D1 degrades there,
+  beside `E2F1 increases MDM2`). The flux is the least any product flows out with, for each
   time the reaction makes it, and all on the right of its arrow is a product: CKM's `PCR + ADP ->
   CRE + ATP` beside `F6P + ATP -> FBP + ADP` inhibits it, as SOS, a GEF for RAS, does
   `RAS{gtpbound:on} + D{activity:off} -> RAS{gtpbound:off} + D{activity:on}`; they activate `F6P ->
@@ -208,22 +214,21 @@ Principles to hold onto when extending this package.
   of its derivative (Cramer's rule, terms of the same rates added up, what all share with what they
   are divided by left out), nothing sampled and no value read; where it may go either way the input
   is unsigned: G6PD of `G6P -> PGL by G6PD`, `PGL -> F6P by TALDO1` beside `G6P -> F6P by GPI`, a
-  slower or a faster way; K of `K phosphorylates S at S1` beside `K{-pT5} dephosphorylates S at S1`;
-  A of `A binds B`, `A binds C` before what takes all three, too much of it keeping B from C. A row
-  is judged as it is written, so one split over the complex it makes may be told otherwise: HK1's
-  `GLC + ATP -> G6P + ADP` beside HK2's, PK's `PEP + ADP -> PYR + ATP` making the ATP again,
-  activates, and as `HK1 + GLC + ATP -> QX`, `QX -> HK1 + G6P + ADP` is unsigned, QX keeping that
-  ATP from HK2. A change of more terms than are added up
-  (`influence._MOST_TERMS`) is unsigned too, and the edit says so.
+  slower or a faster way; K of `K phosphorylates S at S1` beside `K{-pT5} dephosphorylates S at S1`
+  before `S{pS1} phosphorylates T at T1`; A of `A binds B`, `A binds C` before what takes all three,
+  too much of it keeping B from C. A row is judged as it is written, so one split over the complex
+  it makes may be told otherwise: HK1's `GLC + ATP -> G6P + ADP` beside HK2's, PK's `PEP + ADP ->
+  PYR + ATP` making the ATP again (`GLC + PEP -> G6P + PYR`), activates, and as `HK1 + GLC + ATP ->
+  QX`, `QX -> HK1 + G6P + ADP` is unsigned, QX keeping that ATP from HK2. A change of more terms
+  than are added up (`influence._MOST_TERMS`) is unsigned too, and the edit says so.
   A row beside the steps is refused where, running steadily, turning faster it changes neither that
   flux nor how much there is of anything the rate reads (CKB's `CRE + ATP -> PCR + ADP` with CKM's
   way back, beside PFKL, unless the rate reads CRE or PCR), and where all it does is turn what the
   rate reads or the reaction takes into another such amount (`PYR -> ALA by GPT`, `ALA -> PYR by
   GPT2` beside `PYR + NADH -> LAC + NAD by LDHA`, `ALA inhibits LDHA`, the rate reading ALA). So is
-  a row going on from what another makes of a molecule but asking for it bound to what that one does
-  not write and none binds (`IKB{!BTRC, !NFKB} is degraded` after `BTRC binds IKB{pS32}`), and a
-  rate reading an amount that counts both what the reaction takes and what it makes (S, beside
-  `S{-pS1} -> S{pS1}`), but for an enzyme turning its own kind in either state.
+  a rate reading an amount that counts both what the reaction takes and what it makes (S, beside
+  `S{-pS1} -> S{pS1}`, or `S + X -> SX` written as a bond), but for an enzyme turning its own kind
+  in any state. A partner a row asks for need be bound by none of its binding's rows.
   Whether a row leads to the reaction at all, and which rows an input stands for, is read off the
   same network: more or less of a form turns the reactions taking it faster or slower, by how many
   of it they take, an enzyme on every form its row takes at once, and that changes every form by

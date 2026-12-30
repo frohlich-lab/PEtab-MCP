@@ -902,11 +902,16 @@ def _takes_folded(emission: M.Emission, over: list[Statement],
     from .schemes import taken_roles
 
     over, given = tuple(over), [M._given(*M._bound_both(row)) for row in over]
-    for x in M._molecules(Composed.from_json(emission.reaction).takes):
+    composed = Composed.from_json(emission.reaction)
+    turned = M._given(composed.takes, composed.makes)
+    for x in M._molecules(composed.takes):
         if all(formed(x)):
             continue
         head = f"Binding {emission.prefix!r} takes `{M._agent_said(x)}`, which "
-        if by := [i for i, of in enumerate(given) if M._feeds(of, x)]:
+        makes = [i for i, of in enumerate(given) if M._feeds(of, x)]
+        # A row that only turns back what the reaction makes is no source.
+        if by := [i for i in makes if not any(
+                M._feeds(turned, t) for t in taken_and_made(over[i])[0])]:
             its = [[(t, role) for t, role in taken_roles(over, i)
                     if not any(M._feeds(given[j], t) for j in by if j != i)] for i in by]
             roles = dict.fromkeys(" and ".join(f"`{role}`" for _, role in of) for of in its if of)
@@ -923,7 +928,9 @@ def _takes_folded(emission: M.Emission, over: list[Statement],
         slip = not M._states(x).items() <= {of for _, t, _ in mine for of in M._states(t).items()}
         as_ = next((f", or in its scheme write {x.name} as row {emission.rows[i]!r} takes it, "
                     f"`{role}`" for i, t, role in mine if slip and M._compatible(t, x, set())), "")
-        return f"{head}nothing forms: seed it{as_}."
+        but = "".join(f" but row {emission.rows[i]!r}, of what the reaction makes"
+                      for i in makes[:1])
+        return f"{head}nothing forms{but}: seed it{as_}."
     return None
 
 

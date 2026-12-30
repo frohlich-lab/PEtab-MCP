@@ -496,9 +496,10 @@ def test_a_binding_reads_no_name_the_model_builds():
               "mass_action", "conv", {"k": "kk*__s1"})], {}, library)
 
 
-def test_a_rate_may_read_what_its_chain_folds_away():
-    """B of A -> B -> C, read by the rate, starts as any molecule no rule makes does."""
-    assert _kinds(_end(_chain([_A_B, _B_C], "k*obj_to_0_0"))) == {"activated_by": ["B"]}
+def test_a_rate_reading_what_its_steps_make_on_the_way_is_refused():
+    """Given how much there is of B of A -> B -> C, A -> B changes nothing."""
+    with pytest.raises(MechanismError, match="reads B, made by row 'r1' on the way to what"):
+        _chain([_A_B, _B_C], "k*obj_to_0_0")
 
 
 def test_what_only_folded_rows_name_is_no_species():
@@ -1214,7 +1215,9 @@ def test_a_row_that_binds_is_a_step_or_drives_the_reaction():
 
     bound = "members_0_0(egfr=1) % enz(Y1068='p', egf=1)"
     free = "members_1_0(Y1068='u', egf=None) + members_0_0(egfr=None)"
-    assert _kinds(_end(built(f"{free} >> {bound}"))) == {}
+    assert _kinds(_end(built(f"{free} >> {bound}", "k"))) == {}
+    with pytest.raises(MechanismError, match="reads EGF, which counts both the EGF{~EGFR} .* and"):
+        built(f"{free} >> {bound}")
     held = "members_1_0(Y1068='u') >> members_1_0(Y1068='p')"
     assert _kinds(_end(built(held))) == {"activated_by": ["EGF"]}
     with pytest.raises(MechanismError, match=(
@@ -1302,7 +1305,6 @@ _PHOS = _rate_of("Phosphorylation", "k", "k")
          "None >> S(T2='p')", "k*subj_0"),
         (["r1: T increases S{activity:on}", "r2: K increases S{activity:on}"],
          "None >> S(activity='active')", "k*subj_0"),
-        (["r1: T increases S{pT2}", "r2: X becomes S{pT2}"], "X() >> S(T2='p')", "k*subj"),
         # A source whose product a control row turns on before the last takes it.
         (["r1: Q becomes S", "r2: P activates S", "r3: S{activity:on} becomes L"],
          "Q() >> L()", "k*subj"),
@@ -1419,14 +1421,6 @@ def test_a_step_using_up_what_the_next_row_takes_is_an_inhibitor_of_it():
     assert emission.derived == {}
 
 
-
-
-@pytest.mark.parametrize("seeds", [[], [("S", Agent("S"), 1.0)]])
-def test_a_rate_reads_what_a_chain_composes_away_seeded_or_not(seeds):
-    """S, made by C -> S and moved to the nucleus in one step."""
-    _chain([{"type": "Conversion", "obj_from": [{"name": "C"}], "obj_to": [{"name": "S"}]},
-            {"type": "Translocation", "agent": {"name": "S"}, "from_location": "cytoplasm",
-             "to_location": "nucleus"}], "k*obj_to_0_0", seeds=seeds)
 
 
 def test_act_on_a_gef_or_gaps_target_is_its_gtpbound():

@@ -221,7 +221,6 @@
  "EGFR autophosphorylates at Y1068 | GRB2 binds EGFR{pY1068} | GRB2{!EGFR} phosphorylates S at S1": ["sub(mod_2='off') >> sub(mod_2='on')"],
  "EGFR binds EGF | EGFR{!EGF} autophosphorylates at Y1068": ["members_0_0(Y1068='u') >> members_0_0(Y1068='p')"],
  "EGFR binds EGF | EGFR{!EGF} binds EGFR{!EGF}": ["members_1_0(egfr=None) + members_1_0(egfr=None) + members_0_0(egf=None, egfr=None) + members_0_0(egf=None, egfr=None) >> members_1_0(egfr=1) % members_0_1(egfr=2, egf=1) % members_0_1(egf=3, egfr=2) % members_1_0(egfr=3)"],
- "EGFR binds EGFR | EGFR{!EGFR} autophosphorylates at Y1068": ["members(Y1068='u') >> members(Y1068='p')"],
  "EGFR{!ERBB2} transphosphorylates at Y877 | ERBB2{pY877} phosphorylates S at S1": ["sub(mod_1='off') >> sub(mod_1='on')"],
  "EGF{~EGFR} + EGFR{~EGF} -> EGFR{!EGF} | EGFR{!EGF} phosphorylates SHC at Y317": ["sub(mod_1='off') >> sub(mod_1='on')"],
  "EI phosphorylates HPR at H15 | HPR{pH15} + GLC -> C | C -> HPR + G6P": ["obj_from_1_1() >> obj_to_1_2()"],

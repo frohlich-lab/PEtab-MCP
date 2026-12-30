@@ -1646,7 +1646,8 @@ def _statements_text(session, version: int | None) -> str:
         # What a chain's rows imply of its reaction, as the rate signs it.
         end = binding["emission"]
         folded = [
-            f"{REGULATORS[shown or k]} {said} (from its rate alone)" if end["unfollowed"] else
+            f"{REGULATORS[shown or k]} {said} (from its rate alone)" if end["unfollowed"] or (
+                said in end["unsolved"]) else
             f"{REGULATORS[k]} {said}" + (
                 f" ({REGULATORS[shown].split()[0]}, from its rate)" if shown else "")
             for k, given in end["implied"].items() for i, a in enumerate(given)

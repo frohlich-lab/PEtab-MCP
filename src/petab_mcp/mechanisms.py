@@ -35,7 +35,7 @@ from __future__ import annotations
 import keyword
 import math
 import re
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator
 from collections import Counter
 from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
@@ -985,42 +985,46 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                            for t in [*taken_and_made(row)[0], *_subjects(row)]
                            if not net.fed(t, k)}
         led = shown(read := [agents[s.name] for s in value.free_symbols if s.name in agents])
-        if got := _unwritten(chain):
-            i, k, x, of = got
-            raise MechanismError(
-                f"binding {prefix!r}: row {rows[k]!r} goes on from the {x} row {rows[i]!r} makes, "
-                f"but asks for it bound to {of}, which row {rows[i]!r} does not write and no row "
-                f"binds: write {of} in row {rows[i]!r}, or bind the rows apart")
         # An enzyme of its own kind turns it in both states.
-        turning = {name_key(x) for k in steps for x in _subjects(chain[k])}
-        if both := next((x for x in read if (on := net.forms(x)) & taken - formed
-                         and on & formed - taken and name_key(x) not in turning), None):
-            of, to = (_agent_said(next(x for x in xs if net.forms(x) & net.forms(both)))
-                      for xs in (takes, [m for m, e in composed.makes if e > 0]))
-            raise MechanismError(
-                f"binding {prefix!r}: its rate reads {_agent_said(both)}, which counts both the "
-                f"{of} its reaction takes and the {to} it makes: write one of the two in the row "
-                "it is read from")
+        turning = {_n(x.name) for k in steps for x in _subjects(chain[k])}
 
-        def of_nothing(x: Agent) -> set[int]:
-            """The steps making ``x``, some form of it not the reaction's, of nothing."""
-            return set().union(*map(net.made_of_nothing, net.forms(x) - taken - formed))
+        def both(x: Agent) -> list[str]:
+            """The molecule ``x`` as the reaction takes it and as it makes it, where ``x`` counts
+            these alike."""
+            on = net.counted(x)
+            its = [{_agent_said(y): _states(y) for y in _molecules(xs) if _n(y.name) == _n(x.name)}
+                   for xs in (takes, [m for m, e in composed.makes if e > 0])]
+            if _n(x.name) in turning or not (on & taken - formed and on & formed - taken) or (
+                    [*its[0].values()] == [*its[1].values()]):
+                return []
+            return [next(iter(of)) for of in its if of]
+
+        if got := next(((x, *of) for x in read if (of := both(x))), None):
+            x, of, to = got
+            raise MechanismError(
+                f"binding {prefix!r}: its rate reads {_agent_said(x)}, which counts both the {of} "
+                f"its reaction takes and the {to} it makes: write one of the two in the row it is "
+                "read from")
 
         for x in read:
-            if made := of_nothing(x):
+            if made := net.midway(x):
                 raise MechanismError(
-                    f"binding {prefix!r}: its rate reads {_agent_said(x)}, which "
-                    f"{sorted(rows[j] for j in made)} make of nothing, adding nothing to it: "
-                    "write it in the reaction and bind them apart, or read what makes it instead")
+                    f"binding {prefix!r}: its rate reads {_agent_said(x)}, made by row "
+                    f"{' and '.join(repr(rows[j]) for j in sorted(made))} on the way to what its "
+                    f"reaction makes: given how much {_agent_said(x)} there is, what makes it "
+                    "changes nothing. Read what acts on that instead, or bind the rows apart")
         if apart := [k for k, of in enumerate(acts) if k not in steps | led and (
                 of or k not in constant)]:
             k, of = next(((k, of) for k in apart if (of := [
                 x for x in {name_key(x): x for x in [*acts[k], *agents.values()]}.values()
-                if k in shown([*read, x]) and not of_nothing(x)])), (apart[0], []))
+                if k in shown([*read, x]) and not net.midway(x)])), (apart[0], []))
+            of = [x for x in of if not both(x)] or of
             raise MechanismError(
                 f"binding {prefix!r}: row {rows[k]!r} folds into its rate with nothing carrying "
                 "its effect: "
-                + (f"{_agent_said(of[0])}, an input of it, is read nowhere: " + by_role(of[0], of)
+                + (f"{_agent_said(of[0])}, an input of it, is read nowhere: "
+                   + f"write it as {' or '.join(both(of[0]))} and " * bool(both(of[0]))
+                   + by_role(of[0], of)
                    if of else "it acts by nothing a rate reads: bind it "
                    + "".join(f"and the rows making or taking {x.name} " for x in acts[k][:1])
                    + "apart"))
@@ -1039,8 +1043,9 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                      for x in [*t, *(y for y, _ in m)]}
             raise MechanismError(
                 f"binding {prefix!r}: all that rows {[rows[k] for k in between]} do is turn what "
-                f"its rate reads already ({', '.join(map(_agent_said, moved.values()))}) into each "
-                "other: read what turns them in place of what they make, or bind them apart")
+                "its reaction takes or its rate reads already "
+                f"({', '.join(map(_agent_said, moved.values()))}) into each other: read what turns "
+                "them in place of what they make, or bind them apart")
         if idle := next((x for s in value.free_symbols if (x := agents.get(s.name)) and not (
                 net.stands_for(x) or net.forms(x) & (taken | formed))), None):
             raise MechanismError(
@@ -1363,41 +1368,6 @@ def _left_from(stmts) -> dict[str, set[str]]:
         s.to_location for s in moves if s.agent.name == n} for n in {s.agent.name for s in moves}}
 
 
-def _views(x: Agent, within: Iterable[str] = ()) -> list[tuple[str, set]]:
-    """``x``, then each molecule it is written with, and what is written of it: its states, and
-    those it is in a complex with."""
-    held = [b.agent for b in x.bound_conditions if b.is_bound]
-    names = [_n(y.name) for y in held]
-    return [(_n(x.name), {
-        *(("mod", m.mod_type, m.residue, m.position, m.is_modified) for m in x.mods),
-        *([("activity", x.activity.is_active)] if x.activity else []),
-        *([("at", x.location)] if x.location else []),
-        *(("with", of) for of in [*within, *names]),
-    }), *(v for i, y in enumerate(held)
-          for v in _views(y, [_n(x.name), *names[:i], *names[i + 1:]]))]
-
-
-def _unwritten(chain: Sequence[Statement]) -> tuple[int, int, str, str] | None:
-    """Two rows, the second going on from what the first makes of a molecule but asking for it
-    bound to another that the first does not write and no other row binds it to; and the two."""
-    from .constraints import _subjects
-    from .statements import taken_and_made
-
-    takes = [[v for t in taken_and_made(row)[0] for v in _views(t)] for row in chain]
-    makes = [[v for m, _ in taken_and_made(row)[1] for v in _views(m)] for row in chain]
-    for k, row in enumerate(chain):
-        for name, asked in [_views(t)[0] for t in [*taken_and_made(row)[0], *_subjects(row)]]:
-            bound = {w for j, of in enumerate(makes) if j != k for n, its in of if n == name
-                     for w in its if w[0] == "with"}
-            for i, of in enumerate(makes):
-                had = set().union(*(its for n, its in takes[i] if n == name))
-                for n, its in of:
-                    if i != k and n == name and (its - had) & asked and (
-                            short := {w for w in asked if w[0] == "with"} - bound):
-                        return i, k, name, min(short)[1]
-    return None
-
-
 def _coarse_grained(
     over: tuple[Statement, ...], prefix: str, model: pysb.Model, joint: Joint
 ) -> tuple[list[tuple[Agent, list[str], int | None]], Composed, set[str], set[int],
@@ -1490,9 +1460,8 @@ def _coarse_grained(
             inside and net.making(used, j)) and any(
             name_key(a) == form for a in named_agents(over[j]))}
         if ways := by | alike or (set() if inside else on):
-            acting = {j for j in ways if any(net.forms(c) & of for c in _subjects(over[j]))}
             drivers.append((x, [rows[j] for j in sorted(ways)], net.sign(
-                x, ways if not uses.isdisjoint(mine) else inside and acting or None)))
+                x, None if uses.isdisjoint(mine) else ways)))
     return drivers, composed, folded, steps, back, (acts, constant), net, sides
 
 
@@ -1502,14 +1471,17 @@ def _acts(over: tuple[Statement, ...], net: Network, back: dict[int, set[int]], 
     makes (a way ``back`` makes nothing anew for those it turns back, nor, acting by nothing, for
     others), and, where any is left, neither, beside the ``steps``, the reaction takes (``takes``)
     nor acts in another row (R of `L binds R`, `R{~L} phosphorylates S`). And the rows the constant
-    stands for, where they act by nothing else: those turning, or only turned, back, and another
-    way ``through``."""
+    stands for, where they act by nothing else: those turning, or only turned, back, another way
+    ``through``, and one binding only what the reaction takes to each other."""
     from .constraints import _subjects
     from .statements import taken_and_made
 
     out, gone = [_subjects(s) for s in over], {i for t in takes for i in net.forms(t)}
     acting = {i for of in out for a in of for i in net.forms(a)}
-    constant = {*back, *through}.union(*(of for k, of in back.items() if not {k, *of} & steps))
+    constant = {*back, *through}.union(
+        *(of for k, of in back.items() if not {k, *of} & steps),
+        {k for k, s in enumerate(over) if isinstance(s, Complex) and all(
+            net.forms(t) & gone for t in taken_and_made(s)[0])})
     for k in [k for k, of in enumerate(out) if not of]:
         s, idle = over[k], {j for j, of in back.items() if k not in back and k in of}
         every = [(a, t) for a, t in zip(s.obj_from if isinstance(s, Conversion) else

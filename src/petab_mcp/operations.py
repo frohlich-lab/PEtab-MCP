@@ -1611,13 +1611,14 @@ def refuse_reversed_chains(record: dict) -> None:
                 r, agent = role(key, agent), _agent_said(agent)
                 raise MechanismError(
                     f"binding {key!r}: its rows support only "
-                    f"`{REGULATORS[kind]} {agent}`: by them, {agent} "
+                    f"`{REGULATORS[kind]} {agent}`: by all of them, {agent} "
                     f"{'lowers' if kind == 'inhibited_by' else 'raises'} the reaction, but its "
                     f"rate never {'falls' if kind == 'inhibited_by' else 'rises'} as {agent} "
                     "rises. Rewrite the rate "
                     + (f"so it falls as the input rises (`k/(1 + amount({r})/K)`)"
                        if kind == "inhibited_by" else
                        f"so it rises as the input rises (`k*amount({r})/(K + amount({r}))`)")
+                    + ", or bind apart the rows by which it does"
                 )
 
 
@@ -1685,8 +1686,9 @@ def regulator_warning(record: dict, base: dict | None, failed=()) -> str | None:
             broken.append(key)
             continue
         for name, shown in derived.items():
-            changed.setdefault((*said(emission, name), shown, rate.get("none", ""),
-                                emission["unfollowed"]), []).append(key)
+            if (of := said(emission, name))[1] not in emission["unsolved"]:  # which says so itself
+                changed.setdefault((*of, shown, rate.get("none", ""), emission["unfollowed"]),
+                                   []).append(key)
     parts = [
         f"`{', '.join(prefixes)}`: "
         + (f"what its rows make of {agent} is not followed, and " if unfollowed else

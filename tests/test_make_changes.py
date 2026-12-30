@@ -2411,7 +2411,8 @@ def test_a_chain_too_big_to_sign_says_its_signs_are_its_rates(tmp_path):
     said = " ".join(m["message"] for m in out["messages"])
     assert (f"rows of binding {key} make a network too big to work out which way K1, K2, K3, K4 "
             "drive its reaction: recorded by its rate alone") in said
-    assert "modulated by K1 (activated, from its rate)" in _text(
+    assert "its rows give" not in said
+    assert "activated by K1 (from its rate alone)" in _text(
         mcp, "get_model", {"format": "statements"})
 
 
@@ -2894,8 +2895,8 @@ def test_a_rate_that_reverses_its_chain_is_refused(tmp_path):
         },
     )
     assert out["applied"] is False and out["error_cause"] == "malformed_mechanism"
-    assert ("binding 'x+conv': its rows support only `inhibited by C`: by them, C lowers the "
-            "reaction, but its rate never falls as C rises") in out["error"]
+    assert ("binding 'x+conv': its rows support only `inhibited by C`: by all of them, C lowers "
+            "the reaction, but its rate never falls as C rises") in out["error"]
 
 
 def test_a_regulator_enters_through_a_row_of_its_own(tmp_path):
@@ -3685,8 +3686,8 @@ def test_a_chain_folded_into_a_rate_keeps_its_signs(tmp_path):
     for binding in ("fold", "fold k=k_on"):
         out = make("k*amount(subj_0)", "k", binding=binding)
         assert out["applied"] is False and out["error_cause"] == "malformed_mechanism"
-        assert ("binding 'r1+r2': its rows support only `inhibited by S`: by them, S lowers the "
-                "reaction, but its rate never falls as S rises") in out["error"]
+        assert ("binding 'r1+r2': its rows support only `inhibited by S`: by all of them, S lowers "
+                "the reaction, but its rate never falls as S rises") in out["error"]
     out = make("k/(1 + amount(subj_0)/K)", "k", "K")
     assert out["applied"] is True, out.get("error")
     assert "Row `r2` names no state of E" not in " ".join(m["message"] for m in out["messages"])
