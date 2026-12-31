@@ -151,7 +151,7 @@ def _verdict(entry) -> tuple[dict, tuple | None]:
 
 
 def _against(rate: regulation.NetRate, stated: str, claim: int) -> int:
-    """How many of 2048 points of its own, apart from :func:`regulation.sampled`'s, show J moving
+    """How many of 2048 points of its own, apart from :class:`regulation.Sampled`'s, show J moving
     against ``claim`` as the regulator at ``stated`` rises."""
     generator = np.random.default_rng(1)
     symbols = sorted(rate.value.free_symbols, key=str)

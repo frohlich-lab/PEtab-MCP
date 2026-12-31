@@ -1164,6 +1164,19 @@ def test_a_rate_is_well_posed_at_the_ends_of_its_ranges(rate, bounds, ill_posed)
     assert _on(rate, **bounds).get("ill_posed", False) is ill_posed
 
 
+def test_points_read_against_a_direction_but_for_rounding(monkeypatch):
+    """A direction the points read against is not taken, one only rounding reads against is: X^3
+    written as a difference of near-equal terms falls in floats, and never to 50 digits."""
+    k, K, X = sympy.symbols("k K X", positive=True)
+    turns = regulation.Sampled(k * X / (K + X)**2, {})
+    assert [turns.against(X, way) for way in (1, -1, 0)] == [{-1}, {1}, {1, -1}]
+    assert turns.against(k, 1) == set()
+    cube = regulation.Sampled((X + K)**3 - K**3 - 3*K**2*X - 3*K*X**2, {})
+    assert cube.against(X, 1) == set()
+    monkeypatch.setattr(regulation, "_precise_way", lambda *_: -1)
+    assert cube.against(X, 1) == {-1}
+
+
 def test_a_bound_brought_to_a_pole_and_back_is_told():
     from petab_mcp.operations import regulator_warning
 
