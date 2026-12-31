@@ -174,19 +174,20 @@ Principles to hold onto when extending this package.
   nucleus` after `MEK phosphorylates ERK{@cytoplasm} at T185` (ERK is read where MEK marks it before
   and after alike). Forms the next row treats alike count as one amount, and none of what it goes by
   is all read, the product alone, changed by a row further back on the way or by another that what
-  is read acts in, or given back by a row out of what the next makes of it: two drains of an enzyme
-  are each read, as are a kinase and its phosphatase, however many forms apart and however far from
-  the reaction, and GRB2 of `GRB2 binds EGFR{pY1068}` beside PTPN1 freeing it; but `AKT
-  phosphorylates GSK3B at S9`, `X -> Y by GSK3B{pS9}`, `Y -> GSK3B{-pS9}` is one way, making GSK3B
-  anew. A step leads on only to what goes by something the steps make on the way (H of `G -> H by
-  E`, `H -> L by F`, `H inhibits E`, which no rate may read), not by the product (MEV of `HMGCOA ->
-  MEV by HMGCR`, `MEV inhibits HMGCR`), nor, acting, by what flows in. A row is stood for too where
-  all it goes by is read or changed by rows so stood for (`RNA is degraded` after `MYC increases
-  RNA`, before `RNA increases PROT`), but one changing what is read, using up none of what it acts
-  by, only where all that is made of is read, though reading more never asks for more: `K
-  phosphorylates M at S1`, `M{pS1} inhibits K` before `M{pS1} phosphorylates E at S2` read K, for
-  the row making M{pS1}, and M, for its inhibition. `M moves` then `M{@nucleus}` reads M, the move's
-  only cause.
+  is read acts in, or given back by the row before out of what the next makes of it: two drains of
+  an enzyme are each read, as are a kinase and its phosphatase, however many forms apart and however
+  far from the reaction, and GRB2 of `GRB2 binds EGFR{pY1068}` beside PTPN1 freeing it; but a source
+  of what both turn stands for the kinase (GA of `GDP + GA -> GAGDP` for `GAGDP + GTP -> GAGTP + GDP
+  by ADRB2`, beside RGS4), and `AKT phosphorylates GSK3B at S9`, `X -> Y by GSK3B{pS9}`, `Y ->
+  GSK3B{-pS9}` is one way, making GSK3B anew. A step leads on only to what goes by something the
+  steps make on the way (H of `G -> H by E`, `H -> L by F`, `H inhibits E`, which no rate may read),
+  not by the product (MEV of `HMGCOA -> MEV by HMGCR`, `MEV inhibits HMGCR`), nor, acting, by what
+  flows in. A row is stood for too where all it goes by is read or changed by rows so stood for
+  (`RNA is degraded` after `MYC increases RNA`, before `RNA increases PROT`), but one changing what
+  is read, using up none of what it acts by, only where all that is made of is read, though reading
+  more never asks for more: `K phosphorylates M at S1`, `M{pS1} inhibits K` before `M{pS1}
+  phosphorylates E at S2` read K, for the row making M{pS1}, and M, for its inhibition. `M moves`
+  then `M{@nucleus}` reads M, the move's only cause.
   Each input's sign is the one the rate shows, and what more of it does to the reaction must support
   it (`influence.Network`; of a molecule the reaction uses up, only through a row it catalyses or
   that binds it). Each row is built alone by mass action, and reads each molecule as it writes it,

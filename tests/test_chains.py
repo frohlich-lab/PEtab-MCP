@@ -5167,6 +5167,14 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
     *[(("a: E + S -> ES", "b: ES -> E + P", "c: P + E -> PE", f"d: PE -> E{out}"),
        "S() >> P() @ k*amount(obj_from_0_0)/(1+amount(obj_from_0_2))", (),
        {"modulated_by": ["E"], "inhibited_by": ["P"]}) for out in ("", " + W", " + P")],
+    # A source stands for the kinase of what it makes, not for its phosphatase, cofactors or not.
+    *[((load, turn, "c: GAGTP -> GAGDP by RGS4", "d: ATP -> CAMP by GAGTP"),
+       f"ATP() >> CAMP() @ k*(1+amount({role}))/(1+amount(subj_2))", (), verdict)
+      for load, turn, role, verdict in (
+          ("a: GA -> GAGDP", "b: GAGDP -> GAGTP by ADRB2", "obj_from_0",
+           {"activated_by": ["GA"], "inhibited_by": ["RGS4"]}),
+          ("a: GDP + GA -> GAGDP", "b: GAGDP + GTP -> GAGTP + GDP by ADRB2", "obj_from_1_0",
+           {"activated_by": ["GA"], "modulated_by": ["RGS4"]}))],
     # What is offered to read is there but by the rows.
     (("b: TP53{!MDM2} is degraded", "a: MDM2 binds TP53", "c: TP53{~MDM2} increases CDKN1A"),
      "None >> CDKN1A() @ k", (), "effect: MDM2, an input of it, is read nowhere: read it by its "
