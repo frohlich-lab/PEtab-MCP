@@ -2445,7 +2445,10 @@ def test_a_determinant_is_all_its_products_added_up(seed, monkeypatch):
 def _row_signs(over, rows):
     """What each row but the last, turning faster, does to the flux of the last's reaction."""
     net = _network(over, rows)
-    return [net._flux(None, {j}, *net._limiting()) for j in range(len(over) - 1)]
+    effects = [net._flux(None, {j}, *net._limiting()) for j in range(len(over) - 1)]
+    assert [net._moves(None, {j}, *net._limiting()) for j in range(len(over) - 1)] == [
+        bool(effect) for effect in effects]
+    return effects
 
 
 def test_a_degradation_takes_its_complex_apart_and_feeds_nothing():

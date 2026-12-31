@@ -18,7 +18,7 @@ from copy import copy, deepcopy
 from dataclasses import replace
 from enum import Flag, auto
 from fractions import Fraction
-from functools import cache, cached_property, reduce
+from functools import cache, cached_property, lru_cache, reduce
 from itertools import combinations, count, product
 from math import prod
 from operator import or_
@@ -106,6 +106,8 @@ _MOST_SHARED = 400
 #: (:func:`_determinant`).
 _BITS = 10
 _SLOW = (1 << _BITS) - 1
+#: A prime: a number that is no multiple of it is not 0 (:func:`_worth`).
+_PRIME = (1 << 64) - 59
 
 
 def _integral(x: np.ndarray) -> np.ndarray:
@@ -157,6 +159,13 @@ def _determinant(does: np.ndarray, takes: np.ndarray, rates: list[dict[int, int]
         terms = {on: {by: v for by, v in of.items() if v and by & _SLOW <= slow}
                  for on, of in new.items()}
     return terms.get(every, {})
+
+
+@lru_cache(100_000)
+def _worth(by: int) -> int:
+    """What is left of the product ``by`` over :data:`_PRIME` where each amount is some power
+    of 3."""
+    return pow(3, by, _PRIME)
 
 
 def _over(change: dict[int, int], whole: dict[int, int] | None) -> Effect:
@@ -1408,7 +1417,7 @@ class Network(Reactions):
         if not there[goal > 0].any():
             return Effect.NONE
         if rows is None and self.plain[0][:, x].any() and not there[x]:  # none of it to go by
-            return Effect.EITHER if self._flux([x], rows, goal) else Effect.NONE
+            return Effect.EITHER if self._moves([x], rows, goal) else Effect.NONE
         return Effect.of(_determinant(*self._terms([x], rows, goal, held=~there, ways=ways)))
 
     def _running(self, goal: np.ndarray) -> tuple[list[dict[int, int]], ...] | None:
@@ -1445,7 +1454,7 @@ class Network(Reactions):
             return True
         rows, its = self.round[k], self.narrowed
         return self._turned_by(rows) and its._turned_by(rows) or any(
-            its._flux(None, rows, 0 * self.products[0], self.counted(x)) and
+            its._moves(None, rows, 0 * self.products[0], self.counted(x)) and
             its._turned_by(rows, [x]) for x in xs if not self.turned[self._forms(x)].any())
 
     def between(self, k: int, xs: Iterable[Agent]) -> bool:
@@ -1618,6 +1627,16 @@ class Network(Reactions):
             return _over(change, _determinant(does[:, :-1], takes[:, :-1], *rates))
         return effect
 
+    def _moves(self, *asked, **given) -> bool:
+        """Whether that does anything to it, as it is taken to where that is not worked out: only
+        what is shown to do nothing keeps a row or an input from counting. A change not 0 for some
+        amounts is one; else its terms are all added up."""
+        does, takes, rates, slow = self._terms(*asked, **given)
+        some = _determinant(does, takes, [
+            {by & _SLOW: v * _worth(by) for by, v in of.items()} for of in rates], slow)
+        return any(v % _PRIME for v in (some or {}).values()) or (
+            _determinant(does, takes, rates, slow) != {})
+
     def _terms(self, forms: Iterable[int] | None, rows: set[int] | None, goal: np.ndarray,
                seen: Iterable[int] = (), spent: np.ndarray | None = None,
                back: np.ndarray | None = None, held: np.ndarray | None = None,
@@ -1711,27 +1730,27 @@ class Network(Reactions):
         ``x``."""
         of = np.isin(np.arange(len(self.species)), self._forms(x))
         held = [None, *([of & self.took] if (of & self.took).any() else [])]
-        return self.large or all(any(self._flux(None, self.round[k], w, back=of, held=on)
+        return self.large or all(any(self._moves(None, self.round[k], w, back=of, held=on)
                                      for w in self._limiting()) for on in held)
 
     def alone(self, k: int) -> bool:
         """Whether row ``k`` changes the flux of the reaction given how much there is of each form
         of what the rows only turn round."""
-        return any(self._flux(None, self.round[k], w, held=sum(self._rounds(), 0 * w) > 0)
+        return any(self._moves(None, self.round[k], w, held=sum(self._rounds(), 0 * w) > 0)
                    for w in self._limiting())
 
     def counts(self, x: Agent, read: Iterable[Agent]) -> bool:
         """Whether more of ``x`` changes the flux of the reaction, or how much there is of another
         amount ``read``, or it goes round by rows that each would (:meth:`alone`)."""
-        return self.large or any(self._flux(self._forms(x), None, w, held=held)
-                                 for held in (None, self._kept_of([x, *read]))
+        return self.large or any(self._moves(self._forms(x), None, w, held=held)
+                                 for held in (self._kept_of([]), self._kept_of([x, *read]))
                                  for w in self._limiting())
 
     def _turned_by(self, rows: set[int], given: Iterable[Agent] = ()) -> bool:
         """Whether the ``rows`` turning faster changes the flux of the reaction, ``given`` how much
         there is of these, where the rows only turn them round."""
         return len(self.plain[0]) > 0 and any(
-            self._flux(None, rows, w, held=self._kept_of(given)) for w in self._limiting())
+            self._moves(None, rows, w, held=self._kept_of(given)) for w in self._limiting())
 
     def _kept_of(self, xs: Iterable[Agent]) -> np.ndarray:
         """The forms of the amounts kept (:meth:`_rounds`) that any of ``xs`` is one of."""
