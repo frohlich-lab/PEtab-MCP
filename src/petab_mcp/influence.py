@@ -12,13 +12,14 @@ stands for it (:meth:`Network.told`)."""
 from __future__ import annotations
 
 import math
+import pickle
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from copy import copy, deepcopy
 from dataclasses import replace
 from enum import Flag, auto
 from fractions import Fraction
-from functools import cache, cached_property, lru_cache, reduce
+from functools import cache, cached_property, lru_cache, reduce, wraps
 from itertools import combinations, count, product
 from math import prod
 from operator import or_
@@ -1231,6 +1232,17 @@ def _least(every: Iterable[int], able) -> list[frozenset[int]]:
     return found
 
 
+def _remembered(answer: Callable) -> Callable:
+    """The method ``answer`` of a :class:`Network`, worked out once for what it is asked."""
+    @wraps(answer)
+    def kept(self: Network, *asked, **given):
+        key = pickle.dumps((answer.__name__, asked, given))
+        if key not in self.known:
+            self.known[key] = answer(self, *asked, **given)
+        return self.known[key]
+    return kept
+
+
 class Network(Reactions):
     """The reactions of a chain's rows, asked what drives the reaction they are (see the module
     docstring)."""
@@ -1241,7 +1253,8 @@ class Network(Reactions):
         #: The rows by which, with each row, an enzyme comes back as it was, and it with what
         #: carries it on the way (:meth:`_turn_over`).
         self.round, self.enzyme = [{j} for j in range(len(over))], [set() for _ in over]
-        self.limits: list[np.ndarray] | None = None
+        #: What it was asked, and the answers (:func:`_remembered`).
+        self.known: dict[bytes, object] = {}
         self.rounds: list[np.ndarray] | None = None
         self.shed: np.ndarray | None = None
         self.stay: np.ndarray | None = None
@@ -1420,6 +1433,7 @@ class Network(Reactions):
             return Effect.EITHER if self._moves([x], rows, goal) else Effect.NONE
         return Effect.of(_determinant(*self._terms([x], rows, goal, held=~there, ways=ways)))
 
+    @_remembered
     def _running(self, goal: np.ndarray) -> tuple[list[dict[int, int]], ...] | None:
         """How fast each reaction runs, and how much there is of each species, at the steady states
         where ``goal`` flows out the slowest alone, each a sum of the ways they may run at once,
@@ -1596,29 +1610,27 @@ class Network(Reactions):
                     [self.plain[0][0] != self.plain[0][0], *(of > 0 for of in self._rounds())], 0)
         return self.stay
 
+    @_remembered
     def _limiting(self) -> list[np.ndarray]:
         """The products that may flow out the slowest: at some steady state slower than each other
         that is not always as fast."""
-        if self.limits is None:
-            net = np.vstack([self.plain[0], self._sheds()])
-            round_ = np.any([self._stays(), *self._rounds()], 0)
-            fed = self._fed() & ~round_
-            flows = np.array([w @ net.T for w in self.products])  # each turn's, of each product
+        net = np.vstack([self.plain[0], self._sheds()])
+        round_ = np.any([self._stays(), *self._rounds()], 0)
+        fed = self._fed() & ~round_
+        flows = np.array([w @ net.T for w in self.products])  # each turn's, of each product
 
-            def slower(i: int, others: list[int]) -> bool:
-                gaps = np.column_stack([flows[i] - flows[others], np.ones(len(others))])
-                spent = np.vstack([-net[:, ~fed].T, net[:, round_].T])
-                got = _solved(np.append(np.zeros(len(net)), -1), A_ub=np.vstack([
-                    gaps, np.column_stack([spent, np.zeros(len(spent))])]),
-                    b_ub=np.zeros(len(others) + len(spent)), bounds=[(0, 1)] * (len(net) + 1))
-                return got is not None and got[-1] > _NONE
+        @cache
+        def slower(i: int, *others: int) -> bool:
+            gaps = np.column_stack([flows[i] - flows[[*others]], np.ones(len(others))])
+            spent = np.vstack([-net[:, ~fed].T, net[:, round_].T])
+            got = _solved(np.append(np.zeros(len(net)), -1), A_ub=np.vstack([
+                gaps, np.column_stack([spent, np.zeros(len(spent))])]),
+                b_ub=np.zeros(len(others) + len(spent)), bounds=[(0, 1)] * (len(net) + 1))
+            return got is not None and got[-1] > _NONE
 
-            its = range(len(self.products))
-            differ = [[j for j in its if j != i and (slower(i, [j]) or slower(j, [i]))]
-                      for i in its]
-            self.limits = [w for i, w in enumerate(self.products)
-                           if not differ[i] or slower(i, differ[i])]
-        return self.limits
+        its = range(len(self.products))
+        differ = [[j for j in its if j != i and (slower(i, j) or slower(j, i))] for i in its]
+        return [w for i, w in enumerate(self.products) if not differ[i] or slower(i, *differ[i])]
 
     def _flux(self, *asked, **given) -> Effect:
         """What more of an input, or rows turning faster, does to a flux (:meth:`_terms`)."""
@@ -1627,6 +1639,7 @@ class Network(Reactions):
             return _over(change, _determinant(does[:, :-1], takes[:, :-1], *rates))
         return effect
 
+    @_remembered
     def _moves(self, *asked, **given) -> bool:
         """Whether that does anything to it, as it is taken to where that is not worked out: only
         what is shown to do nothing keeps a row or an input from counting. A change not 0 for some
@@ -1708,11 +1721,14 @@ class Network(Reactions):
 
     def _only(self, plain: tuple[np.ndarray, ...]) -> Network:
         """The network of the reactions ``plain`` alone, on what is there or they make."""
-        out, (net, takes, *_) = copy(self), plain
+        net, takes, *_ = plain
         made = np.any([w > 0 for w in self.products], 0)
         on = ~(takes[:, ~_grown(self.start | made, net, takes)] > 0).any(1)
-        out.plain, out.limits, out.rounds, out.shed, out.stay = (
-            tuple(of[on] for of in plain), None, None, None, None)
+        if on.sum() == len(self.plain[0]):  # all of them
+            return self
+        out = copy(self)
+        out.plain, out.known = tuple(of[on] for of in plain), {}
+        out.rounds = out.shed = out.stay = None
         return out
 
     def takes_part(self, x: Agent) -> set[int]:

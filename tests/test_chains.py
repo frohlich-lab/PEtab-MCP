@@ -2365,6 +2365,7 @@ def test_a_network_answers_alike_however_often_it_is_asked(most, monkeypatch):
         return _network(over, ["a", "b", "c", "z"])
 
     net = anew()
+    assert net.narrowed is net
     first = answers(net, range(4))
     effects = [effect for effect, *_ in first]
     assert _UNSOLVED in effects if most == 20 else effects == [_RAISES, _RAISES, _LOWERS, _RAISES]
