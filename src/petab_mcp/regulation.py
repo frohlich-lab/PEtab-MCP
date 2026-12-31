@@ -96,14 +96,14 @@ def net_rate(model: pysb.Model, rules, stmt,
         raise MechanismError("its rules make no reaction in the model")
     if any(set(rx["rule"]) - rules for rx in reactions):
         raise MechanismError("BioNetGen merged one of its reactions with another row's")
+    counted = _all_observables(model, rules)
     read: dict[str, set[pysb.Observable]] = {}
-    for rule in (model.rules[name] for name in rules):
-        for obs in _observables(rule.rate_forward) | _observables(rule.rate_reverse):
-            if found := _READ.search(obs.name):
-                read.setdefault(position(found.group(1)), set()).add(obs)
+    for obs in counted:
+        if found := _READ.search(obs.name):
+            read.setdefault(position(found.group(1)), set()).add(obs)
     made = {i for rx in reactions for i in rx["products"]}
     used = {i for rx in reactions for i in rx["reactants"]}
-    observed = {i for rate in _all_observables(model, rules) for i in rate.species}
+    observed = {i for o in counted for i in o.species}
     agents = {_n(agent.name) for agent in stmt.real_agent_list()}
     products = (_containing(model, [a for a, e in _products(stmt) if e > 0], alone=True) | {
         i for i in made
@@ -163,7 +163,7 @@ def net_rate(model: pysb.Model, rules, stmt,
                              if among is None or i in among}, key=str))
 
     regulated = {s: reads(observables) for s, observables in read.items()} | {
-        key: reads(_all_observables(model, rules), beside[key]) if key in beside else (
+        key: reads(counted, beside[key]) if key in beside else (
             symbol,) if symbol in seen else () for key, (symbol, *_) in inputs.items()}
     # A stated agent is every form of it the row makes or takes, alone or in a complex (ERK
     # phosphorylated at T185, Y187 either way, bound to DUSP or not): one lump, its net rate the
@@ -394,8 +394,7 @@ def record(model: pysb.Model, built, emissions, times=None) -> list:
             data["coefficients"] = claims
         data, derived, ways = _signed(data, positions, b.key, times)
         if unseen := next((s for s in positions if decided(None, ways.get(s))[1]), None):
-            stated = {k: [Agent._from_json(a) for a in on] for k, on in emission.implied.items()}
-            raise MechanismError(_unseen(rate, emission, b.policy, stated, unseen))
+            raise MechanismError(_unseen(rate, emission, b.policy, unseen))
         for says in data.get("coefficients", ()):
             if decided(None, says["way"])[1] and rate.regulators[says["by"]]:  # read, J the same
                 raise MechanismError(
@@ -554,39 +553,39 @@ def against(reading: dict) -> str:
     )
 
 
+def _parts(e: sympy.Expr) -> tuple[sympy.Expr, ...]:
+    """What ``e`` has the sign of where all of it have one: the terms of a sum, the factors of a
+    product, the branches of a ``piecewise``, the base of a power."""
+    if isinstance(e, sympy.Piecewise):
+        return tuple(branch for branch, _ in e.args)
+    return e.args if isinstance(e, (sympy.Add, sympy.Mul)) else (
+        e.args[:1] if isinstance(e, sympy.Pow) else ())
+
+
 def _never_negative(e: sympy.Expr) -> bool:
     """Whether ``e`` is shown never negative (:func:`mechanisms._sign`), or each of its parts is."""
     from .mechanisms import _sign
 
-    if e.is_nonnegative or _sign(e) == 1:
-        return True
-    if isinstance(e, (sympy.Add, sympy.Mul)):
-        return all(_never_negative(a) for a in e.args)
-    if isinstance(e, sympy.Piecewise):
-        return all(_never_negative(branch) for branch, _ in e.args)
-    return isinstance(e, sympy.exp) or isinstance(e, sympy.Pow) and _never_negative(e.base)
+    return _sign(e) == 1 or isinstance(e, sympy.exp) or bool(
+        parts := _parts(e)) and all(map(_never_negative, parts))
 
 
 def _positive(e: sympy.Expr) -> bool:
-    """Whether ``e`` is shown above 0, from what its parts are shown to be, a sum's over one
+    """Whether ``e`` is shown above 0: by what its parts are shown to be, a sum's over one
     denominator too."""
     from .mechanisms import SIGN_TERMS, _terms
 
-    if e.is_positive:
+    if e.is_positive or isinstance(e, sympy.exp):
         return True
     if isinstance(e, sympy.Add):
-        if all(_never_negative(a) for a in e.args) and any(_positive(a) for a in e.args):
+        if all(map(_never_negative, e.args)) and any(map(_positive, e.args)):
             return True
         over, under = sympy.fraction(sympy.together(e))
         return under != 1 and _terms(over) <= SIGN_TERMS and _positive(
             sympy.expand(over)) and _positive(under)
-    if isinstance(e, sympy.Mul):
-        return all(_positive(a) for a in e.args)
-    if isinstance(e, sympy.Pow):
-        return _positive(e.base) or bool(e.exp.is_even and e.base.is_nonzero)
-    if isinstance(e, sympy.Piecewise):
-        return all(_positive(branch) for branch, _ in e.args)
-    return isinstance(e, sympy.exp)
+    if isinstance(e, sympy.Pow) and e.exp.is_even and e.base.is_nonzero:
+        return True
+    return bool(parts := _parts(e)) and all(map(_positive, parts))
 
 
 def _poles(e: sympy.Expr, swap: dict) -> list[sympy.Expr]:
@@ -625,10 +624,10 @@ def _closed(value: sympy.Expr, swap: dict, ends: dict) -> Iterator[sympy.Expr]:
 
     value, swap = exact(value), {s: exact(e) for s, e in swap.items()}
     ends = {s: [exact(sympy.Float(x)) for x in at] for s, at in ends.items()
-            if np.isfinite(at).all()}
+            if np.isfinite(at).all() and at[0] < at[1]}
     risen = swap | {s: low + sympy.Dummy(nonnegative=True) for s, (low, _) in ends.items()}
-    names = sorted({s for pole in _poles(value, swap) if not _positive(pole.xreplace(risen))
-                    for s in pole.free_symbols & {*ends}}, key=str)
+    names = {s for pole in _poles(value, swap) if not _positive(pole.xreplace(risen))
+             for s in pole.free_symbols & {*ends}}
     if 2 ** len(names) > SIGN_TERMS:
         yield sympy.nan
     for at in product((False, True), repeat=len(names)):
@@ -718,19 +717,11 @@ def restored(data: dict) -> NetRate:
     was kept (read over signed names, ``p0 > 0`` was decided)."""
     from .mechanisms import over
 
-    symbols = {}
-    for name, kind in data["names"].items():
-        sign = {"nonnegative": True} if kind.get("time") or kind.get("nonnegative") else {
-            "positive": True}
-        symbols[name] = sympy.Symbol(name, **sign)
-    plain = {name: sympy.Symbol(name) for name in data["names"]}
-
-    def read(text: str) -> sympy.Expr:
-        return over(sympy.sympify(text, locals={**plain, "Piecewise": sympy.Piecewise}),
-                    symbols)
-
+    symbols = {name: sympy.Symbol(name, **{
+        "nonnegative" if kind.get("time") or kind.get("nonnegative") else "positive": True})
+        for name, kind in data["names"].items()}
     return NetRate(
-        read(data["J"]),
+        over(sympy.sympify(data["J"], locals={n: sympy.Symbol(n) for n in symbols}), symbols),
         {s: tuple(symbols[n] for n in names) for s, names in data["regulators"].items()},
         {name: kind["parameter"] for name, kind in data["names"].items() if "parameter" in kind},
     )
@@ -764,31 +755,25 @@ def bounded(rate: NetRate, problem, span=None, keep: bool = False
     swap, domain, ends = {}, {}, {}
     for symbol in rate.value.free_symbols:
         pid = rate.parameters.get(symbol.name)
-        if pid is None:
-            continue
         # A condition input first: its periods set it whatever a parameter row of its id says
         # (PEtab forbids both, and reconcile keeps it out of the table, but nothing here relies
-        # on that).
+        # on that). NaN where one of its values is not known.
         if pid in inputs:
-            default = _model_value(problem, pid)
-            values = pd.to_numeric(pd.Series([*inputs[pid], default]), errors="coerce")
-            if values.isna().any():
-                swap[symbol] = sympy.Symbol(symbol.name, real=True)
-                continue
-            low, high = float(values.min()), float(values.max())
-            swap[symbol], ends[symbol] = _ranged(symbol.name, low, high, domain), (low, high)
-        elif table is not None and pid in table.index:
-            row = table.loc[pid]
-            if not bool(int(row.get(ESTIMATE, 1))):
-                swap[symbol] = sympy.Float(float(row[NOMINAL_VALUE]))
-                continue
+            values = pd.to_numeric(pd.Series([*inputs[pid], _model_value(problem, pid)]),
+                                   errors="coerce")
+            low, high = float(values.min(skipna=False)), float(values.max(skipna=False))
+        elif table is None or pid not in table.index:
+            continue
+        elif not int((row := table.loc[pid]).get(ESTIMATE, 1)):
+            low = high = float(row[NOMINAL_VALUE])
+        else:
             low, high = float(row[LOWER_BOUND]), float(row[UPPER_BOUND])
             if str(row.get(PARAMETER_SCALE, "lin")) in ("log", "log10"):
                 low = max(low, 0.0)
             if keep and (low > 0 or (low == 0 and not symbol.is_positive)):
                 domain[symbol.name] = (low, high if np.isfinite(high) else low + 1e6)
                 continue
-            swap[symbol], ends[symbol] = _ranged(symbol.name, low, high, domain), (low, high)
+        swap[symbol], ends[symbol] = _ranged(symbol.name, low, high, domain), (low, high)
     if span is not None and span[0] < 0:
         swap[TIME], ends[TIME] = _ranged(TIME.name, *span, domain), span
     elif span is not None:
@@ -812,7 +797,7 @@ def _ranged(name: str, low: float, high: float, domain: dict) -> sympy.Expr:
     `1 - e` over `e` in [0, 1] is never negative), which only nears ``high`` (:func:`_closed`);
     else its lower bound plus a name never negative where that bound is not, its upper bound less
     one where that is not positive, and a real name of either sign otherwise; ``domain`` gets the
-    range of the name it is written in."""
+    range, where it is known, of the name it is written in."""
     if low == high:
         return sympy.Float(low)
     if np.isfinite(low) and np.isfinite(high) and high > low:
@@ -828,7 +813,8 @@ def _ranged(name: str, low: float, high: float, domain: dict) -> sympy.Expr:
         under = sympy.Symbol(f"{name}__under", nonnegative=True)
         domain[under.name] = (0.0, span)
         return high - under
-    domain[name] = (low, high)
+    if not np.isnan([low, high]).any():
+        domain[name] = (low, high)
     return sympy.Symbol(name, real=True)
 
 
@@ -856,28 +842,17 @@ def resign(record: dict, problem) -> tuple[dict, list[str]]:
     return record, failed
 
 
-def _unseen(rate: NetRate, emission, policy, stated, s: str) -> str:
+def _unseen(rate: NetRate, emission, policy, stated: str) -> str:
     """The refusal of a regulator J (``rate``) does not change with."""
+    from .mechanisms import _agent_said
+
+    kind, _, i = stated.rpartition("_")
+    said = _agent_said(Agent._from_json(emission.implied[kind][int(i)]))
     return (
-        f"binding {emission.prefix!r}: {policy!r} reads `{_said(s, stated)}`, and the "
+        f"binding {emission.prefix!r}: {policy!r} reads `{REGULATORS[kind]} {said}`, and the "
         "net rate of its reaction, "
         "its products absent, " + (
             "is 0: what it does needs the product present. Put that on a row of its own"
             if rate.value == 0 else "does not change with it. Write one that does")
         + ", or rewrite the binding's rows"
     )
-
-
-def _agent(stated: dict, s: str) -> str:
-    from .notation import agent_text
-
-    kind, _, i = s.rpartition("_")
-    agent = stated[kind][int(i)]
-    try:
-        return agent_text(agent.to_json())
-    except ValueError:
-        return agent.name
-
-
-def _said(s: str, stated: dict) -> str:
-    return f"{REGULATORS[s.rpartition('_')[0]]} {_agent(stated, s)}"
