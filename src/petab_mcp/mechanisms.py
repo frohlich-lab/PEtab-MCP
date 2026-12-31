@@ -1018,10 +1018,12 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
             of = sorted([x for x in of if not both(x)] or of, key=lambda x: -most[name_key(x)])
             # One that only rows folded into the rate make is there by none.
             of = [x for x in of if net.flows_in(x)] or of
+            own = ", an input of it," if of and name_key(of[0]) in {
+                name_key(x) for x in [*acts[k], *taken_and_made(chain[k])[0]]} else ""
             raise MechanismError(
                 f"binding {prefix!r}: row {rows[k]!r} folds into its rate with nothing carrying "
                 "its effect: "
-                + (f"{_agent_said(of[0])}, an input of it, is read nowhere: "
+                + (f"{_agent_said(of[0])}{own} is read nowhere: "
                    + f"write it as {' or '.join(both(of[0]))} and " * bool(both(of[0]))
                    + by_role(of[0], of)
                    if of else "it acts by nothing a rate reads: bind it "

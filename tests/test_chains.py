@@ -142,7 +142,7 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
                            "m: X{pS1} moves from cytoplasm to nucleus"), r"X\{pS1\}")]],
     # A feedback row acting as the form the last row's catalyst folds from.
     *[([(rows, "fold")], [_rate_of("Phosphorylation", rate, "k")], MechanismError,
-       r"row 'b' folds .*: M, an input of it, is read nowhere")
+       r"row 'b' folds .*: M is read nowhere")
       for rows, rate in [
         (("a: K phosphorylates M at S1", "b: M{pS1} inhibits K", "r: M{pS1} phosphorylates E at S2"),
          "k*enz_0"),
@@ -219,9 +219,9 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
         # A step's catalyst driven by what the steps make, by a row nothing reads.
         *[(rows, "k", "fold", match) for rows, match in [
             (("y: S activates E", "a: P -> S by E{activity:on}", "d: S becomes K"),
-             "row 'y' .*P, an input of it, is read nowhere"),
+             "row 'y' .*P is read nowhere"),
             (("y: S phosphorylates E at S1", "a: P -> S by E{pS1}", "d: S becomes K"),
-             "row 'y' .*P, an input of it, is read nowhere")]],
+             "row 'y' .*P is read nowhere")]],
         # What makes the molecule already turned is a second way, from another, in any order; from
         # nothing, an input.
         *[(rows, "k", "fold", match) for a, b, c, match in [
@@ -424,7 +424,7 @@ _FOXO = [("l: AKT phosphorylates FOXO at T24", "indra_default")]
          [], r"row 'a' .*: S, an input of it"),
         # A drain of what a step makes, spelt by its state or not, asks for what drives it.
         *(((f"a: {step}", f"b: {s} -> E", f"c: {s} -> C + A"), "k", [],
-           r"row 'b' folds into its rate .*: B, an input of it")
+           r"row 'b' folds into its rate .*: B is read nowhere")
           for step, s in (("Z -> S by B", "S"), ("S{-pS1} -> S{pS1} by B", "S{pS1}"))),
         # An input no path leads on from does not stand for one it does.
         (("a: C{-pS1} -> A", "b: K dephosphorylates C at S1", "c: P phosphorylates C at S1"),
@@ -2130,7 +2130,7 @@ def test_every_row_is_a_step_or_driven_by_what_the_rate_reads(rows, law, implied
      "S2, an input of it, is read nowhere"),
     # What turns an enzyme off beside what turns it back, its activity turned too.
     *[(("a: X activates E", "b: S -> P by E", "c: E -> EX by K", "d: EX -> E by J"), law,
-       f"{x}, an input of it, is read nowhere")
+       f"{x}(, an input of it,)? is read nowhere")
       for law, x in (("k*subj_1*subj_3", "K"), ("k*subj_1/(1+subj_2)", "J"))],
 ])
 def test_a_row_nothing_read_drives_is_refused(rows, law, match):
@@ -3969,7 +3969,7 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
        "G3P() + OAA() >> BPG() + MAL() @ k*amount(subj_0)/(1+amount(subj_1))", (),
        f"by row 'l', {_ANOTHER}") for mal in ("MAL", "MAL{pS1}")],
     # What a row needs unread, whichever of two comes first.
-    *[((*rows,), "F() >> D() @ k", (), "row '[ij]' .*[BC], an input of it, is read nowhere")
+    *[((*rows,), "F() >> D() @ k", (), "row '[ij]' .*[BC](, an input of it,)? is read nowhere")
       for rows in permutations(("h: F -> D", "i: C -> B", "j: B + F -> C + C"))],
     # What a row lets go is named.
     (("s: NFKB{~IKB} moves from cytoplasm to nucleus", "b: IKK phosphorylates IKB{!NFKB} at S32",
@@ -5045,7 +5045,7 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
     *[(("a: G -> H by E", "b: H inhibits E", "z: H -> L by F"), f"G() >> L() @ k{rate}", (),
        verdict) for rate, verdict in (
         ("*amount(obj_from_0)", {}), ("*amount(subj_2)", {"activated_by": ["F"]}),
-        ("*amount(subj_0)", "row 'b' .*G, an input of it, is read nowhere: .*, or F by its"))],
+        ("*amount(subj_0)", "row 'b' .*G is read nowhere: .*, or F by its"))],
     # More of it changes no way back of its own.
     (("a: S -> P by E", "b: S -> Q by F", "c: Q -> S by G", "d: Q -> R by H"),
      "S() >> P() @ k*amount(obj_from_0)*amount(subj_2)/(1+amount(subj_1))/(1+amount(subj_3))", (),
@@ -5173,7 +5173,7 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
      r"role \(`members_0_1`\), or bind"),
     # What most of the rows go by is named first.
     (("a: MEK -> MEKP by RAFA", "c: RASG activates RAFA", "d: RASD -> RASG by SOS1"),
-     "MEK() >> MEKP() @ k", (), r"effect: SOS1, an input of it, is read nowhere: .*, or bind"),
+     "MEK() >> MEKP() @ k", (), r"effect: SOS1 is read nowhere: .*, or bind"),
 ]]
 
 
