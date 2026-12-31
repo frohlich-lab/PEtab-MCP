@@ -713,5 +713,6 @@
  "Z becomes X{pS5} | Y phosphorylates X at S5 | X{pS5} becomes L": ["source_0() >> target_2()"],
  "nothing -> Y by Z | Y phosphorylates S at S1": ["sub(mod_1='off') >> sub(mod_1='on')"],
  "sorafenib inhibits RAF as kinase | RAF phosphorylates MEK at S218": ["sub(mod_1='off') >> sub(mod_1='on')"],
- "RAS{gtpbound:on} binds RAF | RAF{!RAS} phosphorylates MEK at S218": ["sub(mod_1='off') >> sub(mod_1='on')"]
+ "RAS{gtpbound:on} binds RAF | RAF{!RAS} phosphorylates MEK at S218": ["sub(mod_1='off') >> sub(mod_1='on')"],
+ "X activates E | S -> P by E | E -> EX by K | EX -> E by J": ["obj_from_0_1() >> obj_to_0_1()"]
 }

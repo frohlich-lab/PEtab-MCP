@@ -128,11 +128,11 @@ Principles to hold onto when extending this package.
   NAD -> BPG + NADH` before MDH1's `OAA + NADH -> MAL + NAD`). Rows beside that turn what the
   reaction makes back into any of what it takes while changing anything else, or in other amounts
   (`P + P -> S` beside `S -> P`), are refused, whatever the rate, but one only joining some of what
-  it makes into what it takes, a step back in part (`X + Y -> XY` beside `XY -> W + X`): HK1's `GLC
-  + ATP -> G6P + ADP` beside `G6P -> GLC by G6PC` spends ATP, which no rate of `G6P -> GLC` shows;
-  so are PTEN's `PIP3 + H2O -> PIP2 + PI` and PKM's `PEP + ADP -> PYR + ATP` beside a kinase whose
-  reaction spends ATP, and ADAM17's `EGFR -> ICD`, which frees GRB2, beside `GRB2 binds EGFR`; and
-  rows making what it takes out of nothing, or another molecule, and handing back what of the
+  it makes into what it takes, a step back in part (`X + Y -> XY` beside `XY -> W + X`): HK1's
+  `GLC + ATP -> G6P + ADP` beside `G6P -> GLC by G6PC` spends ATP, which no rate of `G6P -> GLC`
+  shows; so are PTEN's `PIP3 + H2O -> PIP2 + PI` and PKM's `PEP + ADP -> PYR + ATP` beside a kinase
+  whose reaction spends ATP, and ADAM17's `EGFR -> ICD`, which frees GRB2, beside `GRB2 binds EGFR`;
+  and rows making what it takes out of nothing, or another molecule, and handing back what of the
   product they use, in one row or two (`P -> P + S`, `P + X -> S + P`, or `F + P -> FP`, `FP -> F +
   P + S`, or `J increases P` with `P -> S`, beside `S -> P`). What
   the rows of the binding turn off, none turning it on nor a step making it off, starts on (C of `F
@@ -153,31 +153,40 @@ Principles to hold onto when extending this package.
   `X activates E` and `X increases K` read X. One that uses up or makes what the reaction is made
   through is read itself, no other doing the same standing for it (each of two drains of the
   product, or a drain and a copy of it, `P -> P + P by G`; a phosphatase of an intermediate and a
-  drain of it). One input a row needs, however many it has (HK or ATP of `HK{-pH1} + ATP -> HK{pH1}
-  + ADP`, and then the `HK{pH1} + RR{-pD1} -> HK{-pH1} + RR{pD1}` it leads into; K, not C, of `K
-  dephosphorylates C at S1` beside `C{-pS1} -> A`); a step needs none, being no influence on the
-  reaction but part of it, its catalyst left to the constant or read (the E of `E + S -> ES`, `ES ->
-  E + P`; one the reaction makes too, E of `Y -> B + E`, `B -> D by E`). What a row acts by is its
-  subject, and what a conversion gives back as it took it (K of `S + K -> SP + K`); else, of what it
-  takes, what no other row but a way back makes (S of `S{-pS1} -> W` beside a phosphatase and before
-  `K phosphorylates S at S1`; both of `S binds S`, signed as holding S back; E of `ES is degraded`
-  beside `E + S -> ES`, `ES -> E + P`), where any is left, neither what the reaction takes nor what
-  acts in another row (`sorafenib binds RAF` then `RAF{~sorafenib} phosphorylates MEK at S218` reads
-  sorafenib; `X binds K` then `K{!X} phosphorylates M` X or K; `K binds S` then `K{!S}
-  phosphorylates S` reads K). What is read stands for the rows it acts in, in whatever form of it
-  that only goes round (E or its ES), with those that turn an enzyme with them, and on from there,
-  along each way to the reaction that passes no row twice, for the next that acts by what the one
-  before it changes, or, acting by nothing else, takes that: `ANG1 -> ANG2` after `AGT -> ANG1 by
-  REN`, `ERK moves from cytoplasm to nucleus` after `MEK phosphorylates ERK{@cytoplasm} at T185`
-  (ERK is read where MEK marks it before and after alike). One acting by something of its own is so
-  stood for only where it is handed what it takes, and hands nothing back: SYNJ1's of `PIP2 -> PI5P
-  by PIP4P1`, `PI5P -> PI by SYNJ1`, not a phosphatase's beside its kinase, however far from the
-  reaction, nor one using up what the reaction is made through. What the reaction takes stands for
-  no row acting by the product (MEV of `HMGCOA -> MEV by HMGCR`, `MEV inhibits HMGCR`), but for one
-  acting by what the steps make on the way (H of `G -> H by E`, `H -> L by F`, `H inhibits E`). What
-  acts stands for no row making it as it acts: `K phosphorylates M at S1`, `M{pS1} inhibits K`
-  before `M{pS1} phosphorylates E at S2` read K, for the row making M{pS1}, and M, for its
-  inhibition. `M moves` then `M{@nucleus}` reads M, the move's only cause.
+  drain of it). One input a row needs, however many it has (HK or ATP of `HK{-pH1} + ATP ->
+  HK{pH1} + ADP`, and then the `HK{pH1} + RR{-pD1} -> HK{-pH1} + RR{pD1}` it leads into; K, not C,
+  of `K dephosphorylates C at S1` beside `C{-pS1} -> A`); a step needs none, being no influence on
+  the reaction but part of it, its catalyst left to the constant or read (the E of `E + S -> ES`,
+  `ES -> E + P`; one the reaction makes too, E of `Y -> B + E`, `B -> D by E`). What a row acts by
+  is its subject, and what a conversion gives back as it took it (K of `S + K -> SP + K`); else, of
+  what it takes, what no other row but a way back makes (S of `S{-pS1} -> W` beside a phosphatase
+  and before `K phosphorylates S at S1`; both of `S binds S`, signed as holding S back; E of `ES is
+  degraded` beside `E + S -> ES`, `ES -> E + P`), where any is left, neither what the reaction takes
+  nor what acts in another row (`sorafenib binds RAF` then `RAF{~sorafenib} phosphorylates MEK at
+  S218` reads sorafenib; `X binds K` then `K{!X} phosphorylates M` X or K; `K binds S` then `K{!S}
+  phosphorylates S` reads K). What is read stands for the rows it acts in (a complex that only goes
+  round, for those of what it holds too: ES for E's), but not one using it up beside something else
+  that acts (`E + S2 -> ES2` beside `E + S -> ES`, `ES -> E + P` reads S2), and from there, or from
+  a row acting by nothing that takes it, a step any, for those on each way to a row changing the
+  product, each row changing what the next goes by, what that acts by or, acting by nothing, takes:
+  `ANG1 -> ANG2` after `AGT -> ANG1 by REN`; SYNJ1's of `PIP2 -> PI5P by PIP4P1`, `PI5P -> PI by
+  SYNJ1`; `P + N -> PN by E` after `K increases N`, beside `S -> P`; `ERK moves from cytoplasm to
+  nucleus` after `MEK phosphorylates ERK{@cytoplasm} at T185` (ERK is read where MEK marks it before
+  and after alike). Forms the next row treats alike count as one amount, and none of what it goes by
+  is all read, the product alone, changed by a row further back on the way or by another that what
+  is read acts in, or given back by a row out of what the next makes of it: two drains of an enzyme
+  are each read, as are a kinase and its phosphatase, however many forms apart and however far from
+  the reaction, and GRB2 of `GRB2 binds EGFR{pY1068}` beside PTPN1 freeing it; but `AKT
+  phosphorylates GSK3B at S9`, `X -> Y by GSK3B{pS9}`, `Y -> GSK3B{-pS9}` is one way, making GSK3B
+  anew. A step leads on only to what goes by something the steps make on the way (H of `G -> H by
+  E`, `H -> L by F`, `H inhibits E`, which no rate may read), not by the product (MEV of `HMGCOA ->
+  MEV by HMGCR`, `MEV inhibits HMGCR`), nor, acting, by what flows in. A row is stood for too where
+  all it goes by is read or changed by rows so stood for (`RNA is degraded` after `MYC increases
+  RNA`, before `RNA increases PROT`), but one changing what is read, using up none of what it acts
+  by, only where all that is made of is read, though reading more never asks for more: `K
+  phosphorylates M at S1`, `M{pS1} inhibits K` before `M{pS1} phosphorylates E at S2` read K, for
+  the row making M{pS1}, and M, for its inhibition. `M moves` then `M{@nucleus}` reads M, the move's
+  only cause.
   Each input's sign is the one the rate shows, and what more of it does to the reaction must support
   it (`influence.Network`; of a molecule the reaction uses up, only through a row it catalyses or
   that binds it). Each row is built alone by mass action, and reads each molecule as it writes it,
@@ -201,14 +210,14 @@ Principles to hold onto when extending this package.
   reaction takes and what the rows start from flows in, but none of what they make of these or of
   its products; everything flows out at one rate, and nothing is held. An amount the rows only turn
   round (an enzyme with its complexes, CRE with PCR) flows neither in nor out, more of one form
-  being more of them all; but what such a form holds is lost as when it is free, unless its turn
-  makes something that leads to a product (L of `L binds R`, `R{!L} is degraded` before `R
-  phosphorylates S at S1`, and X of `S + X -> SX`, `SX -> S + X` beside `S -> P`, inhibitors; not
-  the E of `E + S -> ES`, `ES -> E + P`), as no row of it does of the free form alike (`A -> C`
-  beside `A binds B`, where B does nothing). An enzyme, of a step or of a row beside, that another
-  row makes or uses up holds things on the same terms: a form it works by flows out as the free one
-  alone (the RC of `NS5B + RNA -> RC`, `RC -> NS5B + RNA + RNA` beside `X increases NS5B`; not MDM2
-  with the TP53 that UBE2D1 degrades there, beside `E2F1 increases MDM2`). The flux is the least any
+  being more of them all; one that another row makes or uses up flows out in every form. What a
+  complex of either holds is lost as when it is free, unless the enzyme works by it, its turn making
+  something that leads to a product: L of `L binds R`, `R{!L} is degraded` before `R phosphorylates
+  S at S1`, and X of `S + X -> SX`, `SX -> S + X` beside `S -> P`, are inhibitors, as TP53 is lost
+  with the MDM2 that UBE2D1 degrades it by; but not the S of `E + S -> ES`, `ES -> E + P`, nor, the
+  RC flowing out beside `X increases NS5B`, the RNA of `NS5B + RNA -> RC`, `RC -> NS5B + RNA + RNA`.
+  A complex is what takes something on and gives nothing off: PYR of `GAP + NAD -> PYR + NADH` is no
+  form of NAD. The flux is the least any
   product flows out with, for each time the reaction makes it, and all on the right of its arrow is
   a product: CKM's `PCR + ADP -> CRE + ATP` beside `F6P + ATP -> FBP + ADP` inhibits it, as SOS, a
   GEF for RAS, does `RAS{gtpbound:on} + D{activity:off} -> RAS{gtpbound:off} + D{activity:on}`; they
