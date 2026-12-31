@@ -311,11 +311,11 @@ class Reactions:
         """The loops of the flux mode ``mode``: its reactions, each changing ``net``, that lead to
         one another and between them leave as it was all that is handed on and those ``beside`` the
         steps change (not Y, of `Y + F -> G + Z`, `G -> F` past `X -> Y`)."""
-        on, handed = np.nonzero(mode > _NONE)[0], self._handed(net)
+        on, handed = np.nonzero(mode)[0], self._handed(net)
         leads = _closed((net[on] > 0).astype(np.float32) @ (net[on] < 0).T > 0)
         loops = {tuple(on[leads[i] & leads[:, i]]) for i in np.nonzero(leads.diagonal())[0]}
-        return [at for some in loops if not (abs(mode[at := np.array(some)] @ net[at])[
-            handed & (net[at[beside[at]]] != 0).any(0)] > _NONE).any()]
+        return [at for some in loops if not (mode[at := np.array(some)] @ net[at])[
+            handed & (net[at[beside[at]]] != 0).any(0)].any()]
 
     def ending(self, steps: set[int], whole: np.ndarray, net: np.ndarray) -> set[int]:
         """The ``steps`` leading on to no other but round a loop, and of a loop those that take
@@ -684,12 +684,12 @@ class Reactions:
             net, of, {*range(self.n)} - steps)]
 
         def alike(c: np.ndarray) -> bool:
-            return np.ptp(by := c[has] / whole[has]) < _NONE and by[0] > _NONE and (
-                not new.any() or not (c[~has] < -_NONE).any()) and (
-                gains.any() or not (c > _NONE).any())  # but nothing made or lost of something
+            return not np.ptp(by := c[has] / whole[has]) and by[0] > 0 and (
+                not new.any() or not (c[~has] < 0).any()) and (
+                gains.any() or not (c > 0).any())  # but nothing made or lost of something
 
         def both(c: np.ndarray) -> bool:
-            return (c > _NONE).any() and (c < -_NONE).any()
+            return (c > 0).any() and (c < 0).any()
 
         def to(on: np.ndarray, ends: np.ndarray) -> set[int]:
             """The reactions ``on`` that lead to the species ``ends``."""
@@ -700,11 +700,11 @@ class Reactions:
 
         as_, ways, found, short = set(), [], [], []
         modes = self._balance(np.vstack([net, start, spare])[:, between].T)
-        rounds = [mode > _NONE for mode in modes if not mode[len(net):].any()]
+        rounds = [mode > 0 for mode in modes if not mode[len(net):].any()]
         for mode in sorted(modes, key=lambda mode: not mode[len(net) + len(start):].any()):
             drawn, left = (x.any() for x in np.split(mode[len(net):], [len(start)]))
-            half = drawn and left and any((x >= (mode > _NONE))[:len(net)].all() for x in rounds)
-            c, on = (mode := mode[:len(net)]) @ net, np.nonzero(mode > _NONE)[0]
+            half = drawn and left and any((x >= (mode > 0))[:len(net)].all() for x in rounds)
+            c, on = (mode := mode[:len(net)]) @ net, np.nonzero(mode > 0)[0]
             if half or not c.any() and (net[on] < 0).any(1).all():
                 continue  # half a loop, or one
             if alike(c) and not any(less < {*on.tolist()} for less in short):
@@ -712,30 +712,30 @@ class Reactions:
                 if not step[on].any():
                     ways.append(rows(to(on, gains) if gains.any() else on))
                 continue
-            part, spent = has & (abs(c) > _NONE), (c[gains] < -_NONE).any()
-            gives = (c[whole < 0] > _NONE).any()
-            joined = (whole < 0).sum() == 1 and not (c[whole >= 0] > _NONE).any() and (
-                c[gains] > -_NONE).any()
+            part, spent = has & (c != 0), (c[gains] < 0).any()
+            gives = (c[whole < 0] > 0).any()
+            joined = (whole < 0).sum() == 1 and not (c[whole >= 0] > 0).any() and (
+                c[gains] >= 0).any()
             if gives and spent and not joined and not step[on].any() and (
-                    c[~has].any() or np.ptp(c[part] / whole[part]) > _NONE and not loses[on].any()):
+                    c[~has].any() or np.ptp(c[part] / whole[part]) and not loses[on].any()):
                 found.append((True, {*on.tolist()}, mode))
-            uses = (c < -_NONE) & self._from_these(gains, -net[on])  # to make that, no drain's INH
+            uses = (c < 0) & self._from_these(gains, -net[on])  # to make that, no drain's INH
             # What the reaction takes, made into some of what it makes, a step doing the rest.
             beside, its = ((mode * by) @ net for by in (~step, step))
-            some = its.any() and (beside[whole < 0] < -_NONE).any() and not (
-                its[whole < 0] < -_NONE).any() and (beside[(net[step] > 0).any(0)] > _NONE).any(
-                ) and (c[gains] > _NONE).any() and not (c[gains] > _NONE).all()
+            some = its.any() and (beside[whole < 0] < 0).any() and not (
+                its[whole < 0] < 0).any() and (beside[(net[step] > 0).any(0)] > 0).any(
+                ) and (c[gains] > 0).any() and not (c[gains] > 0).all()
             if gives or gains.any() and not (
-                    (uses.any() or not (whole < 0).any()) and (c[gains] > _NONE).any()
-                    ) or not some and both(c[part]) and np.ptp(
-                    c[part] / whole[part]) < _NONE and both(
+                    (uses.any() or not (whole < 0).any()) and (c[gains] > 0).any()
+                    ) or not some and both(c[part]) and not np.ptp(
+                    c[part] / whole[part]) and both(
                     whole[has & ~part]) and (
                     both(c[~has]) or both(((mode * step) @ net)[~part])):
                 continue
-            if not some and not (beside[gains] > _NONE).any() and not (
-                    c[whole >= 0] < -_NONE).any() and ((c < -_NONE).any() if gains.any() else (
+            if not some and not (beside[gains] > 0).any() and not (
+                    c[whole >= 0] < 0).any() and ((c < 0).any() if gains.any() else (
                         net[on] < 0).any(1).all()) or not gains.any() and not (
-                    last[on].any() or (c[has] < -_NONE).any()):
+                    last[on].any() or (c[has] < 0).any()):
                 continue  # feeding a step, or doing none of what the reaction does
             found.append((False, to(on, gains if gains.any() else between & (
                 net[on][last[on]] < 0).any(0)), mode))
@@ -743,8 +743,8 @@ class Reactions:
                 short.append({*on.tolist()})
         through = set().union(*(way for way in ways if not any(less < way for less in ways)))
         return through, [(back, rows(some) - (set() if back else as_), sum(
-            mode[x] * self.net[of[x][0]] for x in np.nonzero(mode > _NONE)[0])
-            / min(mode[mode > _NONE])) for back, some, mode in found]
+            mode[x] * self.net[of[x][0]] for x in np.nonzero(mode > 0)[0])
+            / min(mode[mode > 0])) for back, some, mode in found]
 
     def _anew(self, steps: Iterable[int]) -> np.ndarray:
         """The reactions by which the rows ``steps`` make anything of nothing between them (C, by `F
@@ -1542,10 +1542,10 @@ class Network(Reactions):
         def alike(turn: np.ndarray) -> bool:
             does = turn @ net
             return any(r.any() and (does * (r @ r) == r * (does @ r)).all() for r in net[
-                apart & np.isin(self.plain[4], self.plain[4][turn > _NONE])])
+                apart & np.isin(self.plain[4], self.plain[4][turn > 0])])
 
         return held & np.any([held & False, *(
-            (net[turn > _NONE] != 0).any(0) for turn in self._balance(net[:, held].T)
+            (net[turn > 0] != 0).any(0) for turn in self._balance(net[:, held].T)
             if ((turn @ net)[on] > 0).any() and not alike(turn))], 0)
 
     def _stays(self) -> np.ndarray:
@@ -1916,8 +1916,7 @@ class Network(Reactions):
             on = np.zeros(len(self.net))
             on[its] = mode
             rows, change = {*self.row[on > 0].tolist()}, on @ self.net
-            if (abs(change) > _NONE).any() and not any(self._doing(rows - {j}, change)
-                                                       for j in rows):
+            if change.any() and not any(self._doing(rows - {j}, change) for j in rows):
                 out.append(on)
         return out
 
