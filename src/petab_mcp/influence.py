@@ -1068,9 +1068,8 @@ class Reactions:
         rule's way (``way``) and row (``row``); whether it is the row's own, not a binding letting
         go (``on``), or uses up what that would free (``whole``); and in how many ways it turns
         (``scale``: a dimer acts as each of its two would alone, and two that differ meet either
-        way round). Of each way, how often each species holds each complex it takes (``held``),
-        which of these it leaves as they are, its catalysts (``kept``), and which each species is
-        taken as (``slots``)."""
+        way round). Of each way, how often each species holds each complex it takes (``held``), and
+        which of these it leaves as they are, its catalysts (``kept``)."""
         model, n = self.model, len(self.species)
         if not model.reactions:
             raise MechanismError(f"binding {self.prefix!r}: none of its rows changes anything")
@@ -1078,7 +1077,7 @@ class Reactions:
         ways = {way: i for i, way in enumerate(sorted(
             {(r["rule"][0], r["reverse"][0]) for r in model.reactions},
             key=lambda way: (order[way[0]], way[1])))}
-        self.net = np.zeros((len(model.reactions), n))
+        self.takes, made = np.zeros((2, len(model.reactions), n))
         self.way = np.array([ways[r["rule"][0], r["reverse"][0]] for r in model.reactions], int)
         sides = [(r.product_pattern, r.reactant_pattern)[::1 if back else -1]
                  for name, back in ways for r in [model.rules[name]]]
@@ -1087,25 +1086,17 @@ class Reactions:
         self.kept = [[n for n, cp in enumerate(taken) if taken[:n].count(cp) < made.count(cp)]
                      for taken, made in ([[str(cp) for cp in side.complex_patterns
                                            if cp is not None] for side in two] for two in sides)]
-        self.slots = np.zeros((len(self.net), max(map(len, self.held)) or 1, n))
         self.scale = np.array([float(r["rate"].as_coeff_Mul()[0]) for r in model.reactions])
         alike: dict[tuple, list[int]] = {}  # one way on the same species, making different ones
         for i, r in enumerate(model.reactions):
             alike.setdefault((self.way[i], *sorted(r["reactants"])), []).append(i)
-            np.add.at(self.net[i], list(r["products"]), 1)
-            np.add.at(self.net[i], list(r["reactants"]), -1)
-            each = _orders(self.held[self.way[i]], r["reactants"])
-            each = {xs: times for xs, times in each.items() if all(  # its catalyst it leaves
-                self.net[i, xs[n]] >= 0 for n in self.kept[self.way[i]])} or each
-            for xs, times in each.items():
-                self.slots[i, range(len(xs)), xs] += times / sum(each.values())
+            np.add.at(self.takes[i], list(r["reactants"]), 1)
+            np.add.at(made[i], list(r["products"]), 1)
         for (_, *xs), on in alike.items():
-            self.scale[on] *= sum(_orders(self.held[self.way[on[0]]], xs).values()
-                                  ) / self.scale[on].sum()
-        self.takes = self.slots.sum(1)
+            self.scale[on] *= _times(self.held[self.way[on[0]]], xs) / self.scale[on].sum()
+        self.net = made - self.takes
         #: ``net``, a catalyst used up.
-        self.spent = np.array([self.net[i] - np.isin(np.arange(n), [*{*r["reactants"]} & {
-            *r["products"]}]) for i, r in enumerate(model.reactions)]).reshape(-1, n)
+        self.spent = self.net - ((self.takes > 0) & (made > 0))
         names = list(ways)
         self.row = np.array([row_of[names[w][0]] for w in self.way], int)
         first = {}  # a row's rule turning back an earlier one of it is a binding letting go
@@ -1137,13 +1128,13 @@ def _closed(leads: np.ndarray) -> np.ndarray:
     return leads
 
 
-def _orders(held: list[np.ndarray], xs: Sequence[int]) -> dict[tuple[int, ...], float]:
-    """Each order in which the complexes ``held`` take the species ``xs``, and in how many ways."""
+def _times(held: list[np.ndarray], xs: Sequence[int]) -> float:
+    """In how many ways the complexes ``held`` take the species ``xs``, in any order."""
     ways = {(): 1.0}
     for of in held:
         ways = {(*order, x): times * float(of[x]) for order, times in ways.items()
                 for x in {*xs} if of[x] and order.count(x) < xs.count(x)}
-    return ways
+    return sum(ways.values())
 
 
 def _least(every: Iterable[int], able) -> list[frozenset[int]]:
