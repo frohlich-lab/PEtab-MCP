@@ -312,7 +312,7 @@ class Reactions:
         one another and between them leave as it was all that is handed on and those ``beside`` the
         steps change (not Y, of `Y + F -> G + Z`, `G -> F` past `X -> Y`)."""
         on, handed = np.nonzero(mode > _NONE)[0], self._handed(net)
-        leads = _closed((net[on] > 0).astype(int) @ (net[on] < 0).T > 0)
+        leads = _closed((net[on] > 0).astype(np.float32) @ (net[on] < 0).T > 0)
         loops = {tuple(on[leads[i] & leads[:, i]]) for i in np.nonzero(leads.diagonal())[0]}
         return [at for some in loops if not (abs(mode[at := np.array(some)] @ net[at])[
             handed & (net[at[beside[at]]] != 0).any(0)] > _NONE).any()]
@@ -763,42 +763,11 @@ class Reactions:
     def _round(self, turns: np.ndarray) -> np.ndarray:
         """The species the reactions that turn lead back to themselves."""
         net = self.net[turns > 0]
-        return _closed((net < 0).T.astype(int) @ (net > 0) > 0).diagonal()
+        return _closed((net < 0).T.astype(np.float32) @ (net > 0) > 0).diagonal()
 
     def making(self, of: Iterable[int], k: int) -> bool:
         """Whether row ``k`` makes one of the species ``of``."""
         return bool((self.net[(self.row % self.n == k) & self.on][:, [*of]] > 0).any())
-
-    def fed(self, x: Agent, k: int | None = None, back: Iterable[int] = ()) -> set[int]:
-        """The rows but those ``back`` that make more of ``x``, or of what of it row ``k`` takes, in
-        any state, none giving it back beside another as it goes round, nor, ``k`` using it up
-        beside another, of what only that makes (b's MDM2, of `MDM2 + TP53 -> C`, `C -> MDM2`)."""
-        given = (self.net > 0) & ((self.net > 0).sum(1) > 1)[:, None] & self._turned_over()
-        of, back = [*self.forms(x, k)], {k, *back}
-        on = self.on & (np.where(given, 0, self.net)[:, of].sum(1) > 0)
-        uses = self.net[(self.row % self.n == k) & self.on]
-        if (uses[(uses < 0).sum(1) > 1][:, of] < 0).any():
-            back |= self._of_only(k)
-        return {*(self.row % self.n)[on].tolist()} - back
-
-    def _of_only(self, k: int) -> set[int]:
-        """The rows using up what only row ``k`` makes, or these do of it, and the reaction does not
-        take."""
-        row, net = (self.row % self.n)[self.on], self.net[self.on]
-        took, found, before = False if self.took is None else self.took, {k}, set()
-        while found != before:
-            others = took | (net[~np.isin(row, [*(before := found)])] > 0).any(0)
-            found = before | {*row[(net[:, (net > 0).any(0) & ~others] < 0).any(1) & ~(
-                net[:, others] < 0).any(1)].tolist()}
-        return found
-
-    def _turned_over(self) -> np.ndarray:
-        """The species that go round, taken and given back each beside another."""
-        net = self.net[self.on]
-        taken, given = ((net[(net * way > 0).sum(1) > 1] * way > 0).any(0) for way in (-1, 1))
-        round_ = self._round(self.on * 1) & taken & given
-        return round_ if self.took is None else self._first(
-            round_, self.start, self.on, self.took)
 
     def _first(self, round_: np.ndarray, start: np.ndarray, turning: np.ndarray, took: np.ndarray
                ) -> np.ndarray:
@@ -809,7 +778,7 @@ class Reactions:
             self.takes[:, ~_grown(start | round_, self.net[turning], self.takes[turning])] > 0
             ).any(1)
         net, takes = self.net[turns], self.takes[turns]
-        leads = _closed((net < 0).T.astype(int) @ (net > 0) > 0)
+        leads = _closed((net < 0).T.astype(np.float32) @ (net > 0) > 0)
         for loop in {tuple(np.nonzero(leads[x] & leads[:, x])[0]) for x in np.nonzero(round_)[0]}:
             rest = (start | round_) & ~np.isin(np.arange(len(round_)), loop) | took
             loop = [x for x in loop if round_[x]]
@@ -978,7 +947,7 @@ class Reactions:
             back = self._from_these(np.any(left, 0) & made, (takes > 0) * 1 - (net > 0) * 2)
             if not (new := back & ~made & ~there).any():
                 back &= ~_grown(there, net, takes)
-                leads = _closed((takes > 0).T.astype(int) @ (net > 0) * np.outer(back, back) > 0)
+                leads = _closed((takes * back > 0).T.astype(np.float32) @ (net * back > 0) > 0)
                 new = back & ~(leads & ~leads.T).any(0)
             there = there | new
         return there
@@ -1119,7 +1088,7 @@ def _grown(there: np.ndarray, net: np.ndarray, takes: np.ndarray) -> np.ndarray:
 
 def _closed(leads: np.ndarray) -> np.ndarray:
     """Which leads on to which, by way of any others, of which leads to which at once."""
-    while ((more := leads | (leads.astype(int) @ leads > 0)) != leads).any():
+    while ((more := leads | (leads @ leads.astype(np.float32) > 0)) != leads).any():
         leads = more
     return leads
 
@@ -1177,7 +1146,7 @@ class Network(Reactions):
         #: carries it on the way (:meth:`_turn_over`).
         self.round, self.enzyme = [{j} for j in range(len(over))], [set() for _ in over]
         self.limits: list[np.ndarray] | None = None
-        self.rounds: list[np.ndarray] | None = None
+        self.rounds: tuple[list[np.ndarray], np.ndarray] | None = None
         self.shed: np.ndarray | None = None
         self.stay: np.ndarray | None = None
         #: The agents whose sign took too many terms (:data:`_MOST_TERMS`).
@@ -1243,24 +1212,60 @@ class Network(Reactions):
         of = np.array([any(m[0] in names for m in x) for x in self.species])
         return self.own & (self.net[:, of & ~its] < 0).any(1)
 
-    def midway(self, x: Agent) -> set[int]:
-        """The steps making more of ``x``, in a form that the reaction neither takes nor makes, and
-        that they use up on the way to what it makes: not an enzyme they give back (E and ES of ``E
-        + S -> ES``, ``ES -> E + P``), nor a by-product another uses up, nor what they only turn
-        from one form of ``x`` into another."""
-        if self.large:
-            return set()
+    def fed(self, x: Agent, k: int | None = None, back: Iterable[int] = ()) -> set[int]:
+        """The rows but those ``back`` that make more of ``x``, or of what of it row ``k`` takes, in
+        any state, none giving it back beside another as it goes round, nor, ``k`` using it up
+        beside another, of what only that makes (b's MDM2, of `MDM2 + TP53 -> C`, `C -> MDM2`)."""
+        given = (self.net > 0) & ((self.net > 0).sum(1) > 1)[:, None] & self.turned_over
+        of, back = [*self.forms(x, k)], {k, *back}
+        on = self.on & (np.where(given, 0, self.net)[:, of].sum(1) > 0)
+        uses = self.net[(self.row % self.n == k) & self.on]
+        if (uses[(uses < 0).sum(1) > 1][:, of] < 0).any():
+            back |= self._of_only(k)
+        return {*(self.row % self.n)[on].tolist()} - back
+
+    def _of_only(self, k: int) -> set[int]:
+        """The rows using up what only row ``k`` makes, or these do of it, and the reaction does not
+        take."""
+        row, net = (self.row % self.n)[self.on], self.net[self.on]
+        took, found, before = False if self.took is None else self.took, {k}, set()
+        while found != before:
+            others = took | (net[~np.isin(row, [*(before := found)])] > 0).any(0)
+            found = before | {*row[(net[:, (net > 0).any(0) & ~others] < 0).any(1) & ~(
+                net[:, others] < 0).any(1)].tolist()}
+        return found
+
+    @cached_property
+    def turned_over(self) -> np.ndarray:
+        """The species that go round, taken and given back each beside another."""
+        net = self.net[self.on]
+        taken, given = ((net[(net * way > 0).sum(1) > 1] * way > 0).any(0) for way in (-1, 1))
+        round_ = self._round(self.on * 1) & taken & given
+        return round_ if self.took is None else self._first(
+            round_, self.start, self.on, self.took)
+
+    @cached_property
+    def passed(self) -> np.ndarray:
+        """The forms that the steps make and use up on the way to what the reaction makes, and that
+        it neither takes nor makes: not an enzyme they give back (E and ES of ``E + S -> ES``, ``ES
+        -> E + P``), nor a by-product another uses up."""
         net, takes, *_, row, _ = self.plain
-        net, takes, row = (of[np.isin(row, [*self.steps])] for of in (net, takes, row))
-        on = made = np.any([net[0] != net[0], *(w > 0 for w in self.products)], 0)
+        net, takes = (of[np.isin(row, [*self.steps])] for of in (net, takes))
+        on = made = np.any([w > 0 for w in self.products], 0)
         while (more := on | (takes[(net[:, on] > 0).any(1)] > 0).any(0)).sum() > on.sum():
             on = more
         its = np.nonzero((net != 0).any(0) & ~self.took & ~made)[0]
         on = on & ~np.isin(np.arange(len(on)), its[self._balance(net[:, its]).any(0)])
-        on = on & (net < 0).any(0) & ~self.took & ~made
-        forms = self._forms(x)
-        return {*row[(net[:, forms].sum(1) > 0) & (
-            net[:, [i for i in forms if on[i]]] > 0).any(1)].tolist()}
+        return on & (net < 0).any(0) & ~self.took & ~made
+
+    def midway(self, x: Agent) -> set[int]:
+        """The steps making more of ``x``, in a form they only pass (:attr:`passed`), not only
+        turning it from one form into another."""
+        if self.large:
+            return set()
+        net, row, forms = self.plain[0], self.plain[4], self._forms(x)
+        return {*row[(net[:, forms].sum(1) > 0) & (net[:, [i for i in forms if self.passed[i]]] > 0
+                      ).any(1)].tolist()} & self.steps
 
     def _vacuous(self, over: tuple[Statement, ...]) -> np.ndarray:
         """Which reactions beside the steps', nothing catalysing them, only use up one thing, what
@@ -1439,42 +1444,39 @@ class Network(Reactions):
         """The amounts nothing changes that need no more flowing in, as how much of it each species
         holds: nothing the reaction takes or makes, and every reaction running on without (E and ES
         of ``E + S -> ES``, ``ES -> E + P``; not GSK3B, only ever phosphorylated)."""
-        if self.rounds is None:
-            net = self.plain[0]
-            made = np.any([w != 0 for w in self.products], 0)
-            its = np.nonzero((net != 0).any(0) & ~self.took & ~made)[0]
-            kept = np.zeros((len(of := self._balance(net[:, its])), len(made)))
-            kept[:, its] = of
-            fed = self._fed()
-
-            def running(closed: np.ndarray) -> float:
-                """How many reactions run, at some steady state with none of ``closed`` flowing."""
-                spent = np.vstack([-net[:, ~(fed & ~closed)].T, net[:, closed].T])
-                each = np.eye(len(net))
-                got = _solved(np.append(np.zeros(len(net)), -np.ones(len(net))), A_ub=np.vstack([
-                    np.hstack([spent, 0 * spent]), np.hstack([-each, each])]),
-                    b_ub=np.zeros(len(spent) + len(net)),
-                    bounds=[(0, 1000)] * len(net) + [(0, 1)] * len(net))
-                return 0 if got is None else got[len(net):].sum()
-
-            every = running(made & False)
-            self.rounds = [of for of in kept if running(of > _NONE) > every - 1e-6]
-        return self.rounds
+        return self._steady()[0]
 
     def _fed(self) -> np.ndarray:
         """What flows in: what the reaction takes and the rows start from, but its products and
         what the rows make of these, each in its smallest form, and the rest (BPG and PEP, where
         the ATP they need is made), those that hold something else last (:meth:`_held_by`)."""
-        first = (self.took | self.start) & ~np.any([w > 0 for w in self.products], 0)
-        net, takes = self.plain[:2]
-        its = np.nonzero((net != 0).any(0) & ~self.took & ~np.any([
-            w != 0 for w in self.products], 0))[0]
-        kept = np.isin(np.arange(net.shape[1]), its[self._balance(net[:, its]).any(0)])
-        held = np.isin(np.arange(net.shape[1]), [*self._held_by(kept)]) & ~self.took
-        rest = first & (self.took | kept & ~held | ~(net > 0).any(0))
-        made = np.any([self._smallest(w > 0) for w in self.products], 0)
-        fed = first & ~(_grown(rest | made, net, takes) & ~rest)
-        return fed & ~(held & _grown(fed & ~held, net, takes))
+        return self._steady()[1]
+
+    def _steady(self) -> tuple[list[np.ndarray], np.ndarray]:
+        """:meth:`_rounds` and :meth:`_fed`, both told by the amounts no reaction changes."""
+        if self.rounds is None:
+            net, takes = self.plain[:2]
+            made = np.any([w > 0 for w in self.products], 0)
+            its = np.nonzero((net != 0).any(0) & ~self.took & ~made)[0]
+            every = self._balance(net[:, its]) @ np.eye(len(made))[its]
+            first, kept = (self.took | self.start) & ~made, every.any(0)
+            held = np.isin(np.arange(len(made)), [*self._held_by(kept)]) & ~self.took
+            rest = first & (self.took | kept & ~held | ~(net > 0).any(0))
+            made = np.any([self._smallest(w > 0) for w in self.products], 0)
+            fed = first & ~(_grown(rest | made, net, takes) & ~rest)
+            fed &= ~(held & _grown(fed & ~held, net, takes))
+
+            def running(closed: np.ndarray) -> float:
+                """How many reactions run, at some steady state with none of ``closed`` flowing."""
+                spent, n = np.vstack([-net[:, ~(fed & ~closed)].T, net[:, closed].T]), len(net)
+                return _solved(np.repeat([-1., 0.], n), A_ub=np.hstack([spent, spent]),
+                               b_ub=np.zeros(len(spent)),
+                               bounds=[(0, 1)] * n + [(0, None)] * n)[:n].sum()
+
+            most = cache(lambda: running(made & False))  # most often every one
+            self.rounds = [of for of in every if (
+                n := running(of > 0)) == len(net) or n == most()], fed
+        return self.rounds
 
     def _held_by(self, round_: np.ndarray) -> dict[int, np.ndarray]:
         """Each form of the amounts ``round_`` that holds something else, and the forms it goes
@@ -1539,12 +1541,12 @@ class Network(Reactions):
 
         def alike(turn: np.ndarray) -> bool:
             does = turn @ net
-            return any(np.allclose(does, r * (does @ r) / (r @ r)) for r in net[
+            return any(r.any() and (does * (r @ r) == r * (does @ r)).all() for r in net[
                 apart & np.isin(self.plain[4], self.plain[4][turn > _NONE])])
 
         return held & np.any([held & False, *(
             (net[turn > _NONE] != 0).any(0) for turn in self._balance(net[:, held].T)
-            if ((turn @ net)[on] > 1e-9).any() and not alike(turn))], 0)
+            if ((turn @ net)[on] > 0).any() and not alike(turn))], 0)
 
     def _stays(self) -> np.ndarray:
         """The forms that flow out as the one an enzyme binds things as, where that alone is made

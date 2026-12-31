@@ -2386,7 +2386,7 @@ def test_a_degradation_takes_its_complex_apart_and_feeds_nothing():
     assert _row_signs(over(*rows), ["b", "d", "p"])[1] == {-1}
     rows = ("d: D decreases A", "c: A -> K", "r: K phosphorylates E at S1")
     assert _row_signs(over(*rows), ["d", "c", "r"]) == [{-1}, {1}]
-    net = influence.reactions(over(*rows))
+    net = _network(over(*rows), ["d", "c", "r"])
     assert [net.fed(Agent(x), k) for k, x in enumerate("AAK")] == [set(), set(), {1}]
 
 
