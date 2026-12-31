@@ -847,10 +847,10 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
     [
         # Neither row drives the other's reaction.
         ((_MEK_ERK, _RAF_MEK), "kcat*enz_1",
-         r"binding 'r1\+r2': each of its rows is a step of its scheme's reaction.* \['r1'\]"),
+         r"row 'r1' .*: MEK{pS218}, an input of it, is read nowhere"),
         # Rows that share no agent are two networks, not one chain.
-        ((_RAF_MEK, Phosphorylation(Agent("X"), Agent("Y"), "S", "1")), "kcat",
-         r"no path leads from \['r1'\] to what that makes"),
+        ((_RAF_MEK, Phosphorylation(Agent("X"), Agent("Y"), "S", "1")), "kcat*enz_0",
+         r"more of what rows \['r1'\] do changes neither"),
         # A binding holding back what the last row takes, read nowhere...
         ((Complex([_A, _B]),
                 Conversion(None, [Agent("A", bound_conditions=[BoundCondition(_B, False)])],
@@ -858,8 +858,8 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
          r"row 'r1' folds into its rate with nothing carrying .*`members_1_0`"),
         # A binding the last row's molecule need not be free of, or a step making what a row takes
         # only bound to a partner nothing binds, drives nothing.
-        ((Complex([_A, _B]), Conversion(None, [_A], [_C])), "kcat",
-         r"no path leads from \['r1'\] to what that makes"),
+        ((Complex([_A, _B]), Conversion(None, [_A], [_C])), "kcat*members_1_0",
+         r"more of what rows \['r1'\] do changes neither"),
         ((Conversion(None, [_A], [_B]),
                 DecreaseAmount(None, Agent("B", bound_conditions=[BoundCondition(_C)]))),
          "kcat", r"no path leads from \['r1'\]"),
