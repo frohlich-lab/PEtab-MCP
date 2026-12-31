@@ -42,25 +42,39 @@ _known: dict[tuple, object] = {}
 _MOST_SPECIES = 100
 #: The most it is expanded to: past it a chain is refused.
 _MOST_EXPANDED = 400
-#: The most pairs of flux modes combined at once: past it too.
+#: The most pairs of amounts kept, or of flux modes, combined at once (:func:`_kept`): past it too.
 _MOST_PAIRS = 10_000
-#: The most often one turns in a mode: past it too.
+#: The most there is of one species in such an amount, or one turns in a mode: past it too.
 _MOST_TURNS = 1_000_000
-def _kept(net: np.ndarray, most: float = np.inf) -> np.ndarray | None:
-    """The least sets of species, one a row, of which some amount is kept by every reaction;
-    ``None`` past ``most`` on the way."""
-    ways = np.eye(net.shape[1])
-    for of in net:
-        made = ways @ of
-        up, down = ways[made > _NONE], ways[made < -_NONE]
-        both = [y * -(z @ of) + z * (y @ of) for y in up for z in down]
-        ways = np.vstack([ways[abs(made) <= _NONE], *(y / y.max() for y in both)])
-        if len(ways) > most:
+
+
+def _kept(net: np.ndarray, most: int = _MOST_PAIRS) -> np.ndarray | None:
+    """The least ways to add columns of ``net`` up to nothing, one a row: how often each column
+    counts, never less than not at all, in the least whole numbers. Any other way is a sum of these,
+    and none counts all the columns that another does. Of the changes of a network's reactions they
+    are the amounts all of them keep; of these on their side, the elementary flux modes. Line by
+    line of ``net``: of the ways so far, those that add up to nothing there too, and of each two of
+    unlike sign there the sum that does, but where a third is part of it. ``None`` past ``most``
+    such pairs at once."""
+    ways = np.eye(net.shape[1], dtype=np.int64)
+    for line in _in_wholes(net):
+        made, on = ways @ line, (ways > 0).astype(np.float32)
+        up, down = np.nonzero(made > 0)[0], np.nonzero(made < 0)[0]
+        if len(up) * len(down) > most or ways.max(initial=0) > _MOST_TURNS:
             return None
-        on = ways > _NONE
-        ways = ways[[not any((on[j] <= on[i]).all() and (j < i or (on[j] != on[i]).any())
-                             for j in range(len(on)) if j != i) for i in range(len(on))]]
-    return ways
+        i, j = (x.ravel() for x in np.meshgrid(up, down))
+        alone = ((1 - np.maximum(on[i], on[j])) @ on.T == 0).sum(1) == 2
+        i, j = i[alone], j[alone]
+        ways = np.vstack([ways[made == 0], made[i, None] * ways[j] - made[j, None] * ways[i]])
+        ways //= np.gcd.reduce(ways, axis=1, keepdims=True)
+    return ways[np.unique(ways > 0, axis=0, return_index=True)[1]]
+
+
+def _in_wholes(x: np.ndarray) -> np.ndarray:
+    """``x`` in the least whole numbers, all of it so many times over."""
+    x = x * math.lcm(*(Fraction(v).limit_denominator(_PARTS).denominator for v in np.unique(x)))
+    x = x.round().astype(np.int64)
+    return x // max(np.gcd.reduce(x, axis=None), 1)
 
 
 def _each_apart(mat: np.ndarray) -> list[int]:
@@ -126,7 +140,7 @@ _MOST_TERMS = 400_000
 #: The most terms looked through for what a change shares with what it is divided by.
 _MOST_SHARED = 400
 #: What rounding leaves of a change: each is whole numbers times fractions of at most
-#: :data:`_PARTS` parts (:func:`_solved`, :meth:`Reactions._modes`), so far less than any it is.
+#: :data:`_PARTS` parts (:func:`_solved`), so far less than any it is.
 _NONE = 1e-9
 _PARTS = 10_000
 
@@ -187,8 +201,6 @@ class Reactions:
         self.there: set = set()
         #: What the reaction takes, bound to nothing it does not write, where that is known.
         self.took: np.ndarray | None = None
-        #: The flux modes found (:meth:`_modes`).
-        self.modes: dict[tuple[bytes, bytes], np.ndarray] = {}
         #: How many rows it has; past them, the scheme's own rule.
         self.n = len(over)
         self.prefix = JOIN.join(rows)
@@ -214,6 +226,12 @@ class Reactions:
         raise MechanismError(
             f"binding {self.prefix!r}: its rows make more forms, or ways through them, than a "
             "binding follows: bind some apart")
+
+    def _balance(self, net: np.ndarray) -> np.ndarray:
+        """:func:`_kept` of ``net``, refused where there is too much of it to follow."""
+        if (ways := _kept(net)) is None:
+            self.refuse_large()
+        return ways
 
     def turns(self, rows: Iterable[int], low: np.ndarray, high: np.ndarray, must: int | None = None,
               of: np.ndarray | None = None, spends: np.ndarray | None = None,
@@ -276,7 +294,7 @@ class Reactions:
                          for c, its in zip(net, of)])
         both = np.column_stack([net, none])
         rings, beside_ = set(), np.array([not its <= steps for its in of])
-        for mode in self._modes(net, self._handed(net)):
+        for mode in self._balance(net[:, self._handed(net)].T):
             rings |= {frozenset(x) for on in self._loops(mode, both, beside_)
                       for x in product(*(of[x] for x in on))}
         rings = {ring for ring in rings if len(ring) > 1}
@@ -596,8 +614,7 @@ class Reactions:
         least = np.vstack([on == r, net.T[does > -_NONE], -net.T[does < _NONE]])
         x = _solved(rest, np.ones(len(on)), A_ub=-1.0 * least, b_ub=-1.0 * (
             np.arange(len(least)) == 0), method="highs-ds")
-        return x * np.lcm.reduce([Fraction(v).limit_denominator(_PARTS).denominator
-                                  for v in x]) @ net
+        return _in_wholes(x) @ net
 
     def _as_written(self, sides: Sequence[list], names: set[str] | None = None,
                     states: bool = False) -> tuple[np.ndarray, list[frozenset]]:
@@ -626,38 +643,6 @@ class Reactions:
                 if of:
                     out[x, kinds.setdefault(of, len(kinds))] += 1
         return out[:, :len(kinds)], [*kinds]
-
-    def _modes(self, net: np.ndarray, between: np.ndarray) -> np.ndarray:
-        """How often each of the reactions ``net`` turns in each of their elementary flux modes, all
-        ``between`` them balanced, the least whole numbers: of those balancing one more of it each
-        time, the ones with no part another is."""
-        if (key := (net.tobytes(), between.tobytes())) in self.modes:
-            return self.modes[key]
-        # Each in whole numbers, a change in parts (a round's) so many times over.
-        times = np.array([math.lcm(*(Fraction(v).limit_denominator(_PARTS).denominator for v in of
-                                     )) for of in net], np.int64)
-        whole = (net * times[:, None]).round().astype(np.int64)
-        modes = np.eye(len(net), dtype=np.int64)
-        for made in whole[:, between].T:
-            by = modes @ made
-            up, down = by > 0, by < 0
-            if up.sum() * down.sum() > _MOST_PAIRS:
-                self.refuse_large()
-            mixed = (-by[down][None, :, None] * modes[up][:, None]
-                     + by[up][:, None, None] * modes[down][None]).reshape(-1, len(net))
-            modes = np.vstack([modes[~up & ~down], mixed])
-            on = np.unique(modes > 0, axis=0, return_index=True)[1]
-            modes = modes[on]
-            some = (modes > 0).astype(np.float32)
-            within = some @ (1 - some).T == 0
-            modes = modes[within.sum(0) == 1]
-            modes //= np.gcd.reduce(modes, axis=1, keepdims=True)
-            if modes.max(initial=0) > _MOST_TURNS:
-                self.refuse_large()
-        modes = modes * times
-        self.modes[key] = modes = (modes // np.gcd.reduce(modes, axis=1, keepdims=True)
-                                   ).astype(float)
-        return modes
 
     def _sources(self, whole: np.ndarray, net: np.ndarray, turned: np.ndarray, steps: set[int],
                  start: np.ndarray) -> tuple[set[int], list[tuple[bool, set[int], np.ndarray]]]:
@@ -706,7 +691,7 @@ class Reactions:
             return {int(j) for x in some for j in self.row[of[x]]}
 
         as_, ways, found, short = set(), [], [], []
-        modes = self._modes(np.vstack([net, start, spare]), between)
+        modes = self._balance(np.vstack([net, start, spare])[:, between].T)
         rounds = [mode > _NONE for mode in modes if not mode[len(net):].any()]
         for mode in sorted(modes, key=lambda mode: not mode[len(net) + len(start):].any()):
             drawn, left = (x.any() for x in np.split(mode[len(net):], [len(start)]))
@@ -763,7 +748,7 @@ class Reactions:
                        ) if len(net) else None
         if most is not None and (most @ net > _NONE).any():
             off = -np.eye(net.shape[1])[(net > 0).any(0)]
-            modes = self._modes(np.vstack([net, off]), net.any(0)) > 0
+            modes = self._balance(np.vstack([net, off]).T) > 0
             out[own] |= modes[modes[:, len(net):].any(1), :len(net)].any(0)
         return out
 
@@ -1250,7 +1235,7 @@ class Network(Reactions):
         while (more := on | (takes[(net[:, on] > 0).any(1)] > 0).any(0)).sum() > on.sum():
             on = more
         its = np.nonzero((net != 0).any(0) & ~self.took & ~made)[0]
-        on = on & ~np.isin(np.arange(len(on)), its[(_kept(net[:, its]) > _NONE).any(0)])
+        on = on & ~np.isin(np.arange(len(on)), its[self._balance(net[:, its]).any(0)])
         on = on & (net < 0).any(0) & ~self.took & ~made
         forms = self._forms(x)
         return {*row[(net[:, forms].sum(1) > 0) & (
@@ -1437,7 +1422,7 @@ class Network(Reactions):
             net = self.plain[0]
             made = np.any([w != 0 for w in self.products], 0)
             its = np.nonzero((net != 0).any(0) & ~self.took & ~made)[0]
-            kept = np.zeros((len(of := _kept(net[:, its])), len(made)))
+            kept = np.zeros((len(of := self._balance(net[:, its])), len(made)))
             kept[:, its] = of
             fed = self._fed()
 
@@ -1463,7 +1448,7 @@ class Network(Reactions):
         net, takes = self.plain[:2]
         its = np.nonzero((net != 0).any(0) & ~self.took & ~np.any([
             w != 0 for w in self.products], 0))[0]
-        kept = np.isin(np.arange(net.shape[1]), its[(_kept(net[:, its]) > _NONE).any(0)])
+        kept = np.isin(np.arange(net.shape[1]), its[self._balance(net[:, its]).any(0)])
         held = np.isin(np.arange(net.shape[1]), [*self._held_by(kept)]) & ~self.took
         rest = first & (self.took | kept & ~held | ~(net > 0).any(0))
         made = np.any([self._smallest(w > 0) for w in self.products], 0)
@@ -1537,7 +1522,7 @@ class Network(Reactions):
                 apart & np.isin(self.plain[4], self.plain[4][turn > _NONE])])
 
         return held & np.any([held & False, *(
-            (net[turn > _NONE] != 0).any(0) for turn in _kept(net[:, held].T)
+            (net[turn > _NONE] != 0).any(0) for turn in self._balance(net[:, held].T)
             if ((turn @ net)[on] > 1e-9).any() and not alike(turn))], 0)
 
     def _stays(self) -> np.ndarray:
@@ -1857,7 +1842,7 @@ class Network(Reactions):
         #: binds things as it.
         self.freed: list[tuple[np.ndarray, np.ndarray]] = []
         some = (self.net[self.own] != 0).any(0) & ~self.took & ~np.any(self.goals, 0)
-        steps = _kept(self.net[self.own][:, some]) @ np.eye(len(some))[some]
+        steps = self._balance(self.net[self.own][:, some]) @ np.eye(len(some))[some]
         for weighs, shared in [*((w, set()) for w in steps), *self._enzymes()]:
             held = weighs > 0
             kept = abs(self.net @ weighs) <= _NONE
@@ -1904,7 +1889,7 @@ class Network(Reactions):
         each way that changes something its rows but one do not alone (not DEC's, holding the XIAP
         that HTRA2 turns to XC, held or not)."""
         out = []
-        for mode in self._modes(self.net[its], held):
+        for mode in self._balance(self.net[its][:, held].T):
             on = np.zeros(len(self.net))
             on[its] = mode
             rows, change = {*self.row[on > 0].tolist()}, on @ self.net
