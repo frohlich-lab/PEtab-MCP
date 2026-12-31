@@ -1103,6 +1103,116 @@ def test_a_bounded_parameter_keeps_both_ends(rate, binding, table):
     assert _signed([_conv(f"lin{binding}")], definition, problem)["derived"] == {}
 
 
+def _on(rate: str, **bounds) -> dict:
+    """What is recorded of an input X said to activate the net rate ``rate``, each other name a
+    parameter: `k` and `h` positive, the others within ``bounds``, a row of :func:`_parameter`, or,
+    a list, a condition input set to those values."""
+    names = {n: {"parameter": n, "nonnegative": n == "gate"} for n in {"k", "h", *bounds}} | {
+        "X": {"amount": "X", "nonnegative": True}}
+    emission = {"implied": {"activated_by": [{}]}, "rate": {
+        "J": rate, "names": names, "regulators": {"activated_by_0": ["X"]}}}
+    given = {"k": (1e-3, 1e3), "h": (0.1, 10)} | bounds
+    problem = _Problem(
+        [_parameter(n, *at) if isinstance(at, tuple) else at
+         for n, at in given.items() if not isinstance(at, list)],
+        [{"conditionId": f"c{v}", "targetId": n, "targetValue": v}
+         for n, at in given.items() if isinstance(at, list) for v in at],
+        values={n: at[0] for n, at in given.items() if isinstance(at, list)})
+    signed, failed = regulation.resign({"bindings": {"r": {"emission": emission}}}, problem)
+    assert not failed
+    return _last(signed)
+
+
+@pytest.mark.parametrize("rate, bounds, ill_posed", [
+    # The upper end of a range is a value of it.
+    ("k*X/(1 - e)", {"e": (0, 0.99)}, False),
+    ("k*X/(1 - e)", {"e": (0, 1)}, True),
+    ("k*X/(1 - e)", {"e": (0, 1.01)}, True),
+    ("k*X/(1 - e)", {"e": _parameter("e", 1e-3, 1, scale="log10")}, True),
+    ("k*X/(1 - e)", {"e": _parameter("e", 0, 1, estimate=0, nominal=1)}, True),
+    ("k*X/(1 - e)", {"e": _parameter("e", 0, 1, estimate=0, nominal=0.5)}, False),
+    ("k*X/(1 - e)", {"e": (0.5, 0.5)}, False),
+    ("k*X/(1 - e)^h", {"e": (0, 1)}, True),
+    ("k*X*(1 - e)^b", {"e": (0, 1), "b": (-1, -0.5)}, True),
+    ("-k*X*log(1 - e)", {"e": (0, 1)}, True),
+    ("k*X*(1 - e)/(1 - e^2)", {"e": (0, 1)}, True),  # 0/0 there, though 1/2 beside it
+    ("k*X/(1 - e*f)", {"e": (0, 1), "f": (0, 1)}, True),
+    ("k*X/(1 - e*f)", {"e": (0, 1), "f": (0, 0.5)}, False),
+    ("k*X/(1 - e - f)", {"e": (0, 0.7), "f": (0, 0.3)}, True),  # 6e-17 in floats
+    # So is the lower.
+    ("k*X/e", {"e": (0, 1)}, True),
+    ("k*X/e", {"e": (0.01, 1)}, False),
+    ("-k*X*log(e)", {"e": (0, 1)}, True),
+    ("k*X*e^(-h)", {"e": (0, 1)}, True),
+    ("k*X^b", {"b": (-1, 1)}, True),  # X is 0 too
+    # A pole inside, whichever side of it the ends are.
+    ("k*X/(e - 1/2)^2", {"e": (0, 1)}, True),
+    ("k*X/(1 - 2*e)", {"e": (0, 1)}, True),
+    # What only reaches 0, or never does.
+    ("k*X*e", {"e": (0, 1)}, False),
+    ("k*X*(1 - e)", {"e": (0, 1)}, False),
+    ("k*X*(1 - e)^h", {"e": (0, 1)}, False),
+    ("k*X*(1 - e)/(2 - e)", {"e": (0, 1)}, False),
+    ("k*X^h", {}, False),
+    ("k*X/(K*(1 - e) + L*e + X)", {"e": (1e-3, 1), "K": (1e-3, 1e3), "L": (1e-3, 1e3)}, False),
+    ("k*X/(K - e)", {"e": (0, 1), "K": (2, 3)}, False),
+    ("k*Piecewise((0, e >= 1), (X/(1 - e), True))", {"e": (0, 1)}, False),
+    ("k*X/(1/(1 - e) + 1/K)", {"e": (0, 1), "K": (1e-3, 1e3)}, False),
+    # No upper end: an amount, a parameter unbounded above.
+    ("k*X/(K + X)", {"K": (1e-3, float("inf"))}, False),
+    ("k*X/(10 - K)", {"K": (1e-3, float("inf"))}, True),
+])
+def test_a_rate_is_well_posed_at_the_ends_of_its_ranges(rate, bounds, ill_posed):
+    """`k*(1 + X)/(1 - e)` over e in [0, 1] was signed, though it divides by 0 at 1: a range was
+    written as one that never comes to its upper end."""
+    emission = _on(rate, **bounds)
+    assert emission["rate"].get("ill_posed", False) is bool(emission["derived"]) is ill_posed
+
+
+@pytest.mark.parametrize("gate", [[0.0, 1.0], (0.0, 1.0)])
+@pytest.mark.parametrize("rate, derived", [
+    ("k*(1 + X*Piecewise((0, gate < 1), (1, True)))", {}),
+    ("k*(1 + X*Piecewise((1, gate < 1), (0, True)))", {}),
+    ("k*Piecewise((X, gate < 1), (1/(1 + X), True))", {"activated_by_0": "modulated_by"}),
+    ("k*Piecewise((X, gate >= 1), (1/(1 + X), True))", {"activated_by_0": "modulated_by"}),
+    ("k*Piecewise((X, gate < 1), (1 - X, True))", {"activated_by_0": "modulated_by"}),
+    ("k*Piecewise((X, gate < 2), (1/(1 + X), True))", {}),
+])
+def test_a_gate_that_switches_at_the_end_of_its_range_is_read_there(rate, derived, gate):
+    """An input a dose of 1 turns on was read, doses 0 and 1, as changing nothing, and one it turns
+    round as activating: `gate < 1` was decided on a range that never comes to its upper end."""
+    assert _on(rate, gate=gate)["derived"] == derived
+
+
+def test_points_read_against_a_direction_but_for_rounding(monkeypatch):
+    """A direction the points read against is not taken, one only rounding reads against is: X^3
+    written as a difference of near-equal terms falls in floats, and never to 50 digits."""
+    k, K, X = sympy.symbols("k K X", positive=True)
+    turns = regulation.Sampled(k * X / (K + X)**2, {})
+    assert [turns.against(X, way) for way in (1, -1, 0)] == [{-1}, {1}, {1, -1}]
+    assert turns.against(k, 1) == set()
+    cube = regulation.Sampled((X + K)**3 - K**3 - 3*K**2*X - 3*K*X**2, {})
+    assert cube.against(X, 1) == set()
+    monkeypatch.setattr(regulation, "_precise_way", lambda *_: -1)
+    assert cube.against(X, 1) == {-1}
+
+
+def test_a_bound_brought_to_a_pole_and_back_is_told():
+    from petab_mcp.operations import regulator_warning
+
+    record = _record([(("x: X activates K", "p: K phosphorylates S at S1"), "fold")],
+                     _scheme("Phosphorylation",
+                             "S(S1='u') >> S(S1='p') @ k*(1 + amount(subj_0))/(1 - e)",
+                             "k", "e", policy="fold"))
+    for high, derived in ((0.99, {}), (1.0, {"activated_by_0": "modulated_by"}), (0.99, {})):
+        before, (record, failed) = record, regulation.resign(record, _Problem(
+            [_parameter("x_p_k", 0.01, 10), _parameter("x_p_e", 0.0, high)]))
+        assert not failed and _last(record)["derived"] == derived
+        said = regulator_warning(record, before) or ""
+        assert ("divide by zero" in said) is bool(derived)
+    assert "shows `activated by X` again" in said
+
+
 @pytest.mark.parametrize("rate", ["k*(subj - 1)", "k/(subj - 1)"])
 def test_a_rate_that_can_go_negative_or_pass_a_pole_is_not_signed(rate):
     """review of #128 (second pass), sweep multi108: J rose with M2 on each side of a pole, and was

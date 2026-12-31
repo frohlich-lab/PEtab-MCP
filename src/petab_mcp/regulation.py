@@ -19,7 +19,7 @@ regulator's read by its pattern as an amount of its own, a product's too, and a 
 makes a regulator too apart from the reactant held (:func:`_taken`).
 
 A direction counts as shown where sympy proves it (:func:`mechanisms._direction`) and J, read at
-:data:`SAMPLES` points across its names' ranges, moves no other way (:func:`sampled`); a refusal
+:data:`SAMPLES` points across its names' ranges, moves no other way (:class:`Sampled`); a refusal
 rests only on what is shown so.
 """
 
@@ -27,10 +27,11 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from itertools import count
+from functools import cache, cached_property
+from itertools import count, product
 from time import monotonic
 
 import numpy as np
@@ -49,7 +50,7 @@ logger = logging.getLogger(__name__)
 #: Seconds a row's regulators are signed in, at most: past it, one not yet signed is not shown.
 ROW_SECONDS = 30.0
 
-#: How many points :func:`sampled` reads J at.
+#: How many points :class:`Sampled` reads J at.
 SAMPLES = 256
 
 #: An observable a row's rate reads an implied regulator by: named after its kind and position
@@ -95,14 +96,14 @@ def net_rate(model: pysb.Model, rules, stmt,
         raise MechanismError("its rules make no reaction in the model")
     if any(set(rx["rule"]) - rules for rx in reactions):
         raise MechanismError("BioNetGen merged one of its reactions with another row's")
+    counted = _all_observables(model, rules)
     read: dict[str, set[pysb.Observable]] = {}
-    for rule in (model.rules[name] for name in rules):
-        for obs in _observables(rule.rate_forward) | _observables(rule.rate_reverse):
-            if found := _READ.search(obs.name):
-                read.setdefault(position(found.group(1)), set()).add(obs)
+    for obs in counted:
+        if found := _READ.search(obs.name):
+            read.setdefault(position(found.group(1)), set()).add(obs)
     made = {i for rx in reactions for i in rx["products"]}
     used = {i for rx in reactions for i in rx["reactants"]}
-    observed = {i for rate in _all_observables(model, rules) for i in rate.species}
+    observed = {i for o in counted for i in o.species}
     agents = {_n(agent.name) for agent in stmt.real_agent_list()}
     products = (_containing(model, [a for a, e in _products(stmt) if e > 0], alone=True) | {
         i for i in made
@@ -162,7 +163,7 @@ def net_rate(model: pysb.Model, rules, stmt,
                              if among is None or i in among}, key=str))
 
     regulated = {s: reads(observables) for s, observables in read.items()} | {
-        key: reads(_all_observables(model, rules), beside[key]) if key in beside else (
+        key: reads(counted, beside[key]) if key in beside else (
             symbol,) if symbol in seen else () for key, (symbol, *_) in inputs.items()}
     # A stated agent is every form of it the row makes or takes, alone or in a complex (ERK
     # phosphorylated at T185, Y187 either way, bound to DUSP or not): one lump, its net rate the
@@ -240,71 +241,63 @@ def _all_observables(model: pysb.Model, rules) -> set[pysb.Observable]:
     }
 
 
+def _agreed(moves: set[int | None]) -> int | None:
+    """The one way every one of ``moves`` goes that is not ``0``, no change; ``0`` where none does,
+    ``None`` where one is not known or two disagree."""
+    moves = moves - {0}
+    return None if None in moves or len(moves) > 1 else moves.pop() if moves else 0
+
+
 def direction(rate: NetRate, stated: str) -> int | None:
     """How J moves as the regulator at ``stated`` rises, as :func:`mechanisms._direction` shows it
-    for each amount its pattern reads: ``0`` where it reads none J changes with, else the one way
-    every one moves it; ``None`` where one cannot be shown or two disagree."""
+    for each amount its pattern reads (:func:`_agreed`)."""
     from .mechanisms import _direction
 
-    moves = {_direction(rate.value, symbol) for symbol in rate.regulators.get(stated, ())} - {0}
-    if None in moves or len(moves) > 1:
-        return None
-    return moves.pop() if moves else 0
+    return _agreed({_direction(rate.value, x) for x in rate.regulators.get(stated, ())})
 
 
-def sampled(
-    rate: NetRate,
-    stated: str,
-    domain: dict[str, tuple[float, float]] | None = None,
-    confirm: frozenset[int] = frozenset(),
-) -> set[int]:
-    """The ways J moves as the regulator at ``stated`` rises a little, read at :data:`SAMPLES`
-    points: ``1``, ``-1`` and ``0`` (no change, relative to J), each where some point shows it. Each
+class Sampled:
+    """J (``value``) at :data:`SAMPLES` points, the same for each regulator it is signed for. Each
     name ranges over ``domain`` (name to ``(low, high)``, log-spaced where both are positive) or,
     lacking it, as its assumptions allow: a positive name over 1e-3 to 1e3, one never negative
-    from 0 to 1e4, any other over -1e3 to 1e3. A point where J is not a finite real number reads
-    nothing, nor one where J is too small for a float to tell apart from 0. A way in ``confirm``
-    counts only where J, read again at those points to 50 digits, moves it too: J written as a
-    difference of near-equal terms rounds to the wrong sign in floats."""
-    symbols = sorted(rate.value.free_symbols, key=str)
-    reads = [s for s in rate.regulators.get(stated, ()) if s in rate.value.free_symbols]
-    if not reads:
-        return {0}
-    generator = np.random.default_rng(0)
-    base = [_column(s, (domain or {}).get(s.name), generator) for s in symbols]
-    f = sympy.lambdify(symbols, rate.value, "numpy")
+    from 0 to 1e4, any other over -1e3 to 1e3."""
 
-    def at(columns) -> np.ndarray:
-        with np.errstate(all="ignore"):
-            try:
-                out = np.asarray(f(*columns), dtype=complex) * np.ones(SAMPLES)
-            except (ZeroDivisionError, OverflowError, ValueError, TypeError):
-                return np.full(SAMPLES, np.nan, dtype=complex)
-        return out
+    def __init__(self, value: sympy.Expr, domain: dict[str, tuple[float, float]]):
+        self.value, self.domain = value, domain
 
-    j0 = at(base)
-    found: set[int] = set()
-    for symbol in reads:
-        k = symbols.index(symbol)
-        moved = list(base)
-        moved[k] = base[k] + 1e-6 * np.maximum(np.abs(base[k]), 1.0)
-        j1 = at(moved)
-        real = (
-            np.isfinite(j0) & np.isfinite(j1)
-            & (np.abs(j0.imag) <= 1e-12 * np.maximum(1, np.abs(j0.real)))
-            & (np.abs(j1.imag) <= 1e-12 * np.maximum(1, np.abs(j1.real)))
-            # Where J underflows, what is left of it is rounding.
-            & (np.maximum(np.abs(j0.real), np.abs(j1.real)) > 1e-250)
-        )
-        step, scale = (j1 - j0).real[real], 1e-10 * np.abs(j0.real[real])
-        at_points = np.flatnonzero(real)
-        for way, where in ((1, step > scale), (-1, step < -scale), (0, np.abs(step) <= scale)):
-            hits = at_points[where]
-            if way in confirm:
-                hits = [h for h in hits[:8] if _precise_way(rate.value, symbols, base, moved, h) == way]
-            if len(hits):
-                found.add(way)
-    return found
+    @cached_property
+    def _points(self) -> tuple[list[sympy.Symbol], list[np.ndarray], Callable, np.ndarray]:
+        """J's names, the values of each, J as a function of such values, and J there."""
+        names = sorted(self.value.free_symbols, key=str)
+        generator = np.random.default_rng(0)
+        columns = [_column(s, self.domain.get(s.name), generator) for s in names]
+        f = sympy.lambdify(names, self.value, "numpy")
+
+        def at(columns) -> np.ndarray:
+            """J, NaN where it is not a finite real number."""
+            with np.errstate(all="ignore"):
+                try:
+                    out = np.asarray(f(*columns), dtype=complex) * np.ones(SAMPLES)
+                except (ZeroDivisionError, OverflowError, ValueError, TypeError):
+                    return np.full(SAMPLES, np.nan)
+                real = np.abs(out.imag) <= 1e-12 * np.maximum(1, np.abs(out.real))
+                return np.where(np.isfinite(out) & real, out.real, np.nan)
+
+        return names, columns, at, at(columns)
+
+    def against(self, symbol: sympy.Symbol, way: int) -> set[int]:
+        """The ways other than ``way`` that J moves as ``symbol`` rises a little, each at some
+        point, relative to J and where a float can tell J from 0. Read there again to 50 digits:
+        J written as a difference of near-equal terms rounds to the wrong sign in floats."""
+        names, columns, at, before = self._points
+        k = names.index(symbol)
+        moved = [*columns]
+        moved[k] = columns[k] + 1e-6 * np.maximum(np.abs(columns[k]), 1.0)
+        after = at(moved)
+        told = np.maximum(np.abs(before), np.abs(after)) > 1e-250
+        return {other for other in {1, -1} - {way} if any(
+            _precise_way(self.value, names, columns, moved, h) == other for h in np.flatnonzero(
+                told & (other * (after - before) > 1e-10 * np.abs(before)))[:8])}
 
 
 def _precise_way(value: sympy.Expr, symbols, base, moved, h: int) -> int:
@@ -339,22 +332,18 @@ def _column(symbol: sympy.Symbol, bounds, generator) -> np.ndarray:
     return generator.uniform(-1e3, 1e3, SAMPLES)
 
 
-def shown(rate: NetRate, stated: str, domain=None) -> int | None:
-    """How J moves as the regulator at ``stated`` rises, where sympy proves it and no point of
-    :func:`sampled` reads against it: ``1``, ``-1``, ``0``; ``None`` where either fails. A proof the
+def shown(rate: NetRate, points: Sampled, stated: str) -> int | None:
+    """How J moves as the regulator at ``stated`` rises, where sympy proves it and none of
+    ``points`` reads against it: ``1``, ``-1``, ``0``; ``None`` where either fails. A proof the
     points contradict is logged: the prover or the names' ranges are wrong somewhere."""
     proven = direction(rate, stated)
-    if proven is None:
-        return None
-    seen = sampled(rate, stated, domain, frozenset({1, -1} - {proven}))
-    against = seen - {proven, 0} if proven else seen - {0}
-    if against:
-        logger.warning(
-            "regulator %s: proven %s, but J moves %s at sampled points: %s",
-            stated, proven, sorted(against), _short(rate.value),
-        )
-        return None
-    return proven
+    reads = rate.value.free_symbols & {*rate.regulators.get(stated, ())}
+    if proven is None or not (against := {
+            way for symbol in reads for way in points.against(symbol, proven)}):
+        return proven
+    logger.warning("regulator %s: proven %s, but J moves %s at sampled points: %.240s",
+                   stated, proven, sorted(against), rate.value)
+    return None
 
 
 #: The kind of an input, by the way it drives the reaction: down, up, or neither shown.
@@ -406,10 +395,9 @@ def record(model: pysb.Model, built, emissions, times=None) -> list:
             data = {"none": "its net rate could not be read", "failed": True}
         if claims := [says | {"by": key} for key, says, _ in taken if says["want"]]:
             data["coefficients"] = claims
-        data, derived, ways = _signed(data, positions, b.key, span=times)
+        data, derived, ways = _signed(data, positions, b.key, times)
         if unseen := next((s for s in positions if decided(None, ways.get(s))[1]), None):
-            stated = {k: [Agent._from_json(a) for a in on] for k, on in emission.implied.items()}
-            raise MechanismError(_unseen(rate, emission, b.policy, stated, unseen))
+            raise MechanismError(_unseen(rate, emission, b.policy, unseen))
         for says in data.get("coefficients", ()):
             if decided(None, says["way"])[1] and rate.regulators[says["by"]]:  # read, J the same
                 raise MechanismError(
@@ -568,45 +556,92 @@ def against(reading: dict) -> str:
     )
 
 
+def _parts(e: sympy.Expr) -> tuple[sympy.Expr, ...]:
+    """What ``e`` has the sign of where all of it have one: the terms of a sum, the factors of a
+    product, the branches of a ``piecewise``, the base of a power."""
+    if isinstance(e, sympy.Piecewise):
+        return tuple(branch for branch, _ in e.args)
+    return e.args if isinstance(e, (sympy.Add, sympy.Mul)) else (
+        e.args[:1] if isinstance(e, sympy.Pow) else ())
+
+
+def _never_negative(e: sympy.Expr) -> bool:
+    """Whether ``e`` is shown never negative (:func:`mechanisms._sign`), or each of its parts is."""
+    from .mechanisms import _sign
+
+    return _sign(e) == 1 or isinstance(e, sympy.exp) or bool(
+        parts := _parts(e)) and all(map(_never_negative, parts))
+
+
+def _positive(e: sympy.Expr) -> bool:
+    """Whether ``e`` is shown above 0: by what its parts are shown to be, a sum's over one
+    denominator too."""
+    from .mechanisms import SIGN_TERMS, _terms
+
+    if e.is_positive or isinstance(e, sympy.exp):
+        return True
+    if isinstance(e, sympy.Add):
+        if all(map(_never_negative, e.args)) and any(map(_positive, e.args)):
+            return True
+        over, under = sympy.fraction(sympy.together(e))
+        return under != 1 and _terms(over) <= SIGN_TERMS and _positive(
+            sympy.expand(over)) and _positive(under)
+    if isinstance(e, sympy.Pow) and e.exp.is_even and e.base.is_nonzero:
+        return True
+    return bool(parts := _parts(e)) and all(map(_positive, parts))
+
+
+def _poles(e: sympy.Expr, swap: dict) -> list[sympy.Expr]:
+    """What ``e`` is finite wherever it is above 0: each denominator, each base of a power whose
+    exponent, its names as ``swap`` writes them, is not shown never negative, each logarithm's
+    argument."""
+    return [p.base for p in e.atoms(sympy.Pow) if not _never_negative(p.exp.xreplace(swap))] + [
+        f.args[0] for f in e.atoms(sympy.log)]
+
+
 def _well_posed(value: sympy.Expr) -> bool:
     """Whether J is shown never negative and finite for every value of its names: below 0, or past
     a pole, its sign says nothing of which way the reaction runs (sweep multi108: J(M2=0.5) = -2,
     J(1.5) = +2)."""
-    from .mechanisms import SIGN_TERMS, _sign, _terms
-
-    def never_negative(e) -> bool:
-        if e.is_nonnegative or _sign(e) == 1:
-            return True
-        if isinstance(e, sympy.Add):
-            return all(never_negative(a) for a in e.args)
-        if isinstance(e, sympy.Mul):
-            return all(never_negative(a) for a in e.args)
-        if isinstance(e, sympy.Piecewise):
-            return all(never_negative(branch) for branch, _ in e.args)
-        if isinstance(e, sympy.Pow):
-            return bool(e.exp.is_even) or never_negative(e.base)
-        return isinstance(e, sympy.exp)
-
-    def positive(e) -> bool:
-        if e.is_positive:
-            return True
-        if isinstance(e, sympy.Add):
-            return all(never_negative(a) for a in e.args) and any(positive(a) for a in e.args)
-        if isinstance(e, sympy.Mul):
-            return all(positive(a) for a in e.args)
-        if isinstance(e, sympy.Pow):
-            return positive(e.base) or bool(e.exp.is_even and e.base.is_nonzero)
-        if isinstance(e, sympy.Piecewise):
-            return all(positive(branch) for branch, _ in e.args)
-        return isinstance(e, sympy.exp)
+    from .mechanisms import SIGN_TERMS, _terms
 
     def shown(form) -> bool:
-        finite = all(positive(p.base) for p in form.atoms(sympy.Pow) if p.exp.is_negative) and all(
-            positive(f.args[0]) for f in form.atoms(sympy.log))
-        return finite and never_negative(form)
+        return all(map(_positive, _poles(form, {}))) and _never_negative(form)
 
     # Over one denominator a pole that cancels goes: `k/(1/X + 1/K)` is `k*K*X/(K + X)`.
     return shown(value) or (_terms(value) <= SIGN_TERMS and shown(sympy.together(value)))
+
+
+def _at_ends(names: Iterable[sympy.Symbol], ends: dict) -> Iterator[dict]:
+    """Each choice of those of ``names`` that have an upper end (``ends``, :func:`_ranged`), each at
+    it: first none. More than :data:`mechanisms.SIGN_TERMS` choices are not looked through."""
+    from .mechanisms import SIGN_TERMS
+
+    names = [s for s in names if s in ends]
+    if 2 ** len(names) > SIGN_TERMS:
+        raise ValueError(f"the ends of {', '.join(sorted(s.name for s in names))} are too many")
+    for at in product((False, True), repeat=len(names)):
+        yield {s: sympy.Float(ends[s][1]) for s, top in zip(names, at) if top}
+
+
+def _closed(value: sympy.Expr, swap: dict, ends: dict) -> Iterator[sympy.Expr]:
+    """J (``value``) over the closed ranges of its names, for :func:`_well_posed` to hold of each:
+    as ``swap`` writes them, which comes to every value but the upper of the two ``ends`` of each
+    (:func:`_ranged`), and there, for each choice of those a pole may be reached by. What is never
+    negative short of an end is not at it either, so only a pole asks for that, and only one not
+    positive however far its names rise (`1 - e`, not `K + S`). Every number is the decimal it is
+    written as (`1 - a - b` is 0 at 0.7 and 0.3), but one that is none, `exp(-1/2)`."""
+    def exact(e) -> sympy.Expr:
+        return e.xreplace({x: sympy.Rational(str(x)) if x.is_Float else x.evalf() for x in e.atoms(
+            sympy.Float, sympy.Pow, sympy.Function) if x.is_number and x.is_real})
+
+    value, swap = exact(value), {s: exact(e) for s, e in swap.items()}
+    risen = swap | {s: exact(sympy.Float(low)) + sympy.Dummy(nonnegative=True)
+                    for s, (low, _) in ends.items()}
+    names = {s for pole in _poles(value, swap) if not _positive(pole.xreplace(risen))
+             for s in pole.free_symbols & {*ends}}
+    for at in _at_ends(names, ends):
+        yield exact(value.xreplace(swap | {s: exact(x) for s, x in at.items()}))
 
 
 def times(problem) -> tuple[float, float] | None:
@@ -630,7 +665,7 @@ def times(problem) -> tuple[float, float] | None:
     return low, max([low, *finite])
 
 
-def _signed(data: dict, positions: list[str], prefix: str, problem=None, span=None
+def _signed(data: dict, positions: list[str], prefix: str, span, problem=None
             ) -> tuple[dict, dict[str, str], dict[str, int | None]]:
     """``data``, a net rate :func:`record` keeps, signed on ``problem``'s bounds (:func:`bounded`),
     or with none as its names' assumptions allow, ``time`` over ``span``: the ``way`` of each of
@@ -642,15 +677,18 @@ def _signed(data: dict, positions: list[str], prefix: str, problem=None, span=No
     if "J" in data:
         try:
             rate = restored(data)
+            on = cache(lambda keep: bounded(rate, problem, span, keep))
             # As built first: a direction shown for every value holds within the bounds, and sympy
             # loses a cascade's proof once each name is written out on them.
-            on = [bounded(rate, problem, span, keep=True), bounded(rate, problem, span)]
-            if not any(_well_posed(r.value) for r, _ in on):
+            forms = (True, False) if problem is not None else (True,)
+            if not any(all(_well_posed(j) for *_, closed in on(keep) for j in closed)
+                       for keep in forms):
                 data["ill_posed"] = True
             deadline = monotonic() + ROW_SECONDS
             for s in rate.regulators if "ill_posed" not in data else ():
-                ways[s] = next((way for r, domain in on if monotonic() < deadline
-                                and (way := shown(r, s, domain)) is not None), None)
+                ways[s] = next((way for keep in forms if monotonic() < deadline and (
+                    way := _agreed({shown(r, points, s) for r, points, _ in on(keep)})
+                    ) is not None), None)
         except Exception:  # noqa: BLE001 - a sign that breaks is not shown; never a crash
             logger.exception("row %r: signing its regulators failed", prefix)
             data, ways = data | {"failed": True}, {}
@@ -691,34 +729,27 @@ def restored(data: dict) -> NetRate:
     was kept (read over signed names, ``p0 > 0`` was decided)."""
     from .mechanisms import over
 
-    symbols = {}
-    for name, kind in data["names"].items():
-        sign = {"nonnegative": True} if kind.get("time") or kind.get("nonnegative") else {
-            "positive": True}
-        symbols[name] = sympy.Symbol(name, **sign)
-    plain = {name: sympy.Symbol(name) for name in data["names"]}
-
-    def read(text: str) -> sympy.Expr:
-        return over(sympy.sympify(text, locals={**plain, "Piecewise": sympy.Piecewise}),
-                    symbols)
-
+    symbols = {name: sympy.Symbol(name, **{
+        "nonnegative" if kind.get("time") or kind.get("nonnegative") else "positive": True})
+        for name, kind in data["names"].items()}
     return NetRate(
-        read(data["J"]),
+        over(sympy.sympify(data["J"], locals={n: sympy.Symbol(n) for n in symbols}), symbols),
         {s: tuple(symbols[n] for n in names) for s, names in data["regulators"].items()},
         {name: kind["parameter"] for name, kind in data["names"].items() if "parameter" in kind},
     )
 
 
 def bounded(rate: NetRate, problem, span=None, keep: bool = False
-            ) -> tuple[NetRate, dict[str, tuple[float, float]]]:
-    """``rate`` with each parameter as ``problem`` holds it, and the range each name is sampled
-    over: a fixed parameter at its value; an estimated one within its bounds, positive where its
-    lower bound is or its scale is a log, negative where its upper bound is, of either sign where
-    neither (:func:`_ranged`), or, with ``keep``, as it was built where they lie within the values
-    it was signed over; a condition input over the values its conditions set and the model's own,
-    which holds wherever no period sets it (a pre-equilibration with no condition, a measurement in
-    no experiment); ``time`` over :func:`times`, or, with no ``problem``, ``span``. A name
-    ``problem`` does not hold keeps the sign it was built with."""
+            ) -> list[tuple[NetRate, Sampled, Iterator[sympy.Expr]]]:
+    """``rate`` with each parameter as ``problem`` holds it, J at points of its names' ranges, and J
+    at their ends (:func:`_closed`): a fixed parameter at its value; an estimated one within its
+    bounds, positive where its lower bound is or its scale is a log, negative where its upper bound
+    is, of either sign where neither (:func:`_ranged`), or, with ``keep``, as it was built where
+    they lie within the values it was signed over; a condition input over the values its conditions
+    set and the model's own, which holds wherever no period sets it (a pre-equilibration with no
+    condition, a measurement in no experiment); ``time`` over ``span`` (:func:`times`). A name
+    ``problem`` does not hold keeps the sign it was built with. One for each choice of the names a
+    comparison reads put at their upper end, where it may switch (`piecewise(0, d < 1, 1)`)."""
     import pandas as pd
 
     from .problem import (
@@ -734,43 +765,38 @@ def bounded(rate: NetRate, problem, span=None, keep: bool = False
     if conditions is not None and TARGET_ID in conditions.columns:
         for target, value in zip(conditions[TARGET_ID], conditions[TARGET_VALUE]):
             inputs.setdefault(str(target), []).append(value)
-    swap, domain = {}, {}
+    swap, domain, ends = {}, {}, {}
     for symbol in rate.value.free_symbols:
         pid = rate.parameters.get(symbol.name)
-        if pid is None:
-            continue
         # A condition input first: its periods set it whatever a parameter row of its id says
         # (PEtab forbids both, and reconcile keeps it out of the table, but nothing here relies
-        # on that).
+        # on that). NaN where one of its values is not known.
         if pid in inputs:
-            default = _model_value(problem, pid)
-            values = pd.to_numeric(pd.Series([*inputs[pid], default]), errors="coerce")
-            if values.isna().any():
-                swap[symbol] = sympy.Symbol(symbol.name, real=True)
-                continue
-            low, high = float(values.min()), float(values.max())
-            if low == high:
-                swap[symbol] = sympy.Float(low)
-                continue
-            swap[symbol] = _ranged(symbol.name, low, high, domain)
-        elif table is not None and pid in table.index:
-            row = table.loc[pid]
-            if not bool(int(row.get(ESTIMATE, 1))):
-                swap[symbol] = sympy.Float(float(row[NOMINAL_VALUE]))
-                continue
+            values = pd.to_numeric(pd.Series([*inputs[pid], _model_value(problem, pid)]),
+                                   errors="coerce")
+            low, high = float(values.min(skipna=False)), float(values.max(skipna=False))
+        elif table is None or pid not in table.index:
+            continue
+        elif not int((row := table.loc[pid]).get(ESTIMATE, 1)):
+            low = high = float(row[NOMINAL_VALUE])
+        else:
             low, high = float(row[LOWER_BOUND]), float(row[UPPER_BOUND])
             if str(row.get(PARAMETER_SCALE, "lin")) in ("log", "log10"):
                 low = max(low, 0.0)
             if keep and (low > 0 or (low == 0 and not symbol.is_positive)):
                 domain[symbol.name] = (low, high if np.isfinite(high) else low + 1e6)
                 continue
-            swap[symbol] = _ranged(symbol.name, low, high, domain)
-    if (span := times(problem) if problem is not None else span) is not None:
-        if span[0] < 0:
-            swap[TIME] = _ranged(TIME.name, span[0], span[1], domain)
-        else:
-            domain[TIME.name] = span
-    return replace(rate, value=rate.value.xreplace(swap)), domain
+        swap[symbol] = _ranged(symbol, low, high, domain, ends)
+    if span is not None and span[0] < 0:
+        swap[TIME] = _ranged(TIME, *span, domain, ends)
+    elif span is not None:
+        domain[TIME.name] = span
+    out = []
+    for at in _at_ends({s for c in rate.value.atoms(Relational) for s in c.free_symbols}, ends):
+        value = rate.value.xreplace(at)
+        on = value.xreplace(swap)
+        out.append((replace(rate, value=on), Sampled(on, domain), _closed(value, swap, ends)))
+    return out
 
 
 def _model_value(problem, pid: str) -> float:
@@ -782,15 +808,20 @@ def _model_value(problem, pid: str) -> float:
         return float("nan")
 
 
-def _ranged(name: str, low: float, high: float, domain: dict) -> sympy.Expr:
-    """A name ranging from ``low`` to ``high``, as what sympy can sign: both ends where both are
-    finite, ``low + (high - low)*u/(1 + u)`` with ``u`` never negative (so `1 - e` over `e` in
-    [0, 1] is never negative); else its lower bound plus a name never negative where that bound
-    is not, its upper bound less one where that is not positive, and a real name of either sign
-    otherwise; ``domain`` gets the range of the name it is written in."""
+def _ranged(symbol: sympy.Symbol, low: float, high: float, domain: dict, ends: dict
+            ) -> sympy.Expr:
+    """``symbol`` ranging from ``low`` to ``high``, as what sympy can sign: their value where they
+    are one; where both are finite, ``low + (high - low)*u/(1 + u)`` with ``u`` never negative (so
+    `1 - e` over `e` in [0, 1] is never negative), which only nears ``high``: ``ends`` gets the two
+    (:func:`_at_ends`); else its lower bound plus a name never negative where that bound is not, its
+    upper bound less one where that is not positive, and a real name of either sign otherwise.
+    ``domain`` gets the range, where it is known, of the name it is written in."""
+    if low == high:
+        return sympy.Float(low)
+    name = symbol.name
     if np.isfinite(low) and np.isfinite(high) and high > low:
         u = sympy.Symbol(f"{name}__within", nonnegative=True)
-        domain[u.name] = (1e-6, 1e6)
+        domain[u.name], ends[symbol] = (1e-6, 1e6), (low, high)
         return low + (high - low) * u / (1 + u)
     span = min(high - low, 1e6) if np.isfinite(high - low) else 1e6
     if low >= 0:
@@ -801,7 +832,8 @@ def _ranged(name: str, low: float, high: float, domain: dict) -> sympy.Expr:
         under = sympy.Symbol(f"{name}__under", nonnegative=True)
         domain[under.name] = (0.0, span)
         return high - under
-    domain[name] = (low, high)
+    if not np.isnan([low, high]).any():
+        domain[name] = (low, high)
     return sympy.Symbol(name, real=True)
 
 
@@ -812,7 +844,7 @@ def resign(record: dict, problem) -> tuple[dict, list[str]]:
     Never refuses. Returns the record and the keys of the bindings the check failed on (each logged,
     each claiming no direction, their count kept in the record as ``regulator_check_failures`` while
     there are any)."""
-    record, failed = deepcopy(record), []
+    record, failed, span = deepcopy(record), [], times(problem)
     for key, binding in record["bindings"].items():
         emission = binding["emission"]
         if not (data := emission["rate"]):
@@ -820,7 +852,7 @@ def resign(record: dict, problem) -> tuple[dict, list[str]]:
         built = {k: v for k, v in data.items() if k != "failed" or "J" not in data}
         positions = [f"{kind}_{i}" for kind, on in emission["implied"].items()
                      for i in range(len(on))]
-        emission["rate"], emission["derived"], _ = _signed(built, positions, key, problem)
+        emission["rate"], emission["derived"], _ = _signed(built, positions, key, span, problem)
         failed += [key] if emission["rate"].get("failed") else []
     if failed:
         record["regulator_check_failures"] = len(failed)
@@ -829,33 +861,17 @@ def resign(record: dict, problem) -> tuple[dict, list[str]]:
     return record, failed
 
 
-def _unseen(rate: NetRate, emission, policy, stated, s: str) -> str:
+def _unseen(rate: NetRate, emission, policy, stated: str) -> str:
     """The refusal of a regulator J (``rate``) does not change with."""
+    from .mechanisms import _agent_said
+
+    kind, _, i = stated.rpartition("_")
+    said = _agent_said(Agent._from_json(emission.implied[kind][int(i)]))
     return (
-        f"binding {emission.prefix!r}: {policy!r} reads `{_said(s, stated)}`, and the "
+        f"binding {emission.prefix!r}: {policy!r} reads `{REGULATORS[kind]} {said}`, and the "
         "net rate of its reaction, "
         "its products absent, " + (
             "is 0: what it does needs the product present. Put that on a row of its own"
             if rate.value == 0 else "does not change with it. Write one that does")
         + ", or rewrite the binding's rows"
     )
-
-
-def _agent(stated: dict, s: str) -> str:
-    from .notation import agent_text
-
-    kind, _, i = s.rpartition("_")
-    agent = stated[kind][int(i)]
-    try:
-        return agent_text(agent.to_json())
-    except ValueError:
-        return agent.name
-
-
-def _said(s: str, stated: dict) -> str:
-    return f"{REGULATORS[s.rpartition('_')[0]]} {_agent(stated, s)}"
-
-
-def _short(expr: sympy.Expr, width: int = 240) -> str:
-    text = str(expr)
-    return text if len(text) <= width else text[: width - 3] + "..."

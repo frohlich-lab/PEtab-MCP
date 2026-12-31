@@ -151,7 +151,7 @@ def _verdict(entry) -> tuple[dict, tuple | None]:
 
 
 def _against(rate: regulation.NetRate, stated: str, claim: int) -> int:
-    """How many of 2048 points of its own, apart from :func:`regulation.sampled`'s, show J moving
+    """How many of 2048 points of its own, apart from :class:`regulation.Sampled`'s, show J moving
     against ``claim`` as the regulator at ``stated`` rises."""
     generator = np.random.default_rng(1)
     symbols = sorted(rate.value.free_symbols, key=str)
@@ -213,10 +213,11 @@ def test_the_corpus_entry_keeps_its_verdict(entry):
         reaction = Composed.from_json(emission.reaction)
         rate = regulation.net_rate(regulation.binding_model(model, emission.rules), emission.rules,
                                    reaction)
-        if entry.get("problem"):
-            rate = regulation.bounded(rate, _Problem(entry["problem"]))[0]
+        rates = [rate] if not entry.get("problem") else [
+            r for r, *_ in regulation.bounded(rate, _Problem(entry["problem"]))]
         for s, claim in claims.items():
-            assert _against(rate, s, claim) == 0, f"{s}: J moves against what it records"
+            assert not any(_against(r, s, claim) for r in rates), (
+                f"{s}: J moves against what it records")
 
 
 if __name__ == "__main__":
