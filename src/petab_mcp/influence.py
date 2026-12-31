@@ -18,7 +18,7 @@ from copy import copy, deepcopy
 from dataclasses import replace
 from fractions import Fraction
 from functools import cache, cached_property
-from itertools import combinations, count, product
+from itertools import chain, combinations, count, islice, product
 from math import prod
 
 import numpy as np
@@ -147,7 +147,9 @@ _PARTS = 10_000
 
 def _solved(cost: np.ndarray, *then: np.ndarray, **given) -> np.ndarray | None:
     """What solves the linear program ``given`` at the least ``cost``, and of these the least of
-    each ``then``, as the fractions they are; ``None`` where nothing does."""
+    each ``then``, any that is nothing or one before it left out, as the fractions they are;
+    ``None`` where nothing does."""
+    cost, *then = {c.tobytes(): c for c in (cost, *then) if c.any()}.values() or [cost]
     got = linprog(cost, **{"method": "highs", **given})
     if got.status:
         return None
@@ -282,9 +284,7 @@ class Reactions:
         they turn back none, any step, nor, going round nothing these need, any row beside them; of
         rows none needs, none joining molecules, which the rest take apart."""
         out: dict[int, set[int]] = {}
-        every = {*range(self.n)}
-        ways = {k: self.needed(taken, k, steps) for k in every}
-        asked = steps.union(*(ways[k] for k in steps))
+        every, needs = {*range(self.n)}, cache(lambda k: self.needed(taken, k, steps))
         joins = {*self.row[self._joins()].tolist()}
         use = np.nonzero(self.on & (self.row < self.n) & self.net.any(1))[0]
         net, at = np.unique(self.net[use], axis=0, return_inverse=True)
@@ -299,8 +299,9 @@ class Reactions:
                       for x in product(*(of[x] for x in on))}
         rings = {ring for ring in rings if len(ring) > 1}
         for ring in (x for x in rings if not any(least < x for least in rings)):
-            need = steps if ring & steps else asked if ring & asked else asked.union(
-                *(ways[k] for k in every - ring))
+            need = steps
+            for more in (steps, every - ring):  # what they need, and then what any beside it does
+                need = need if ring & need else need.union(*map(needs, more))
             for i in ring - need:
                 if ring & need or i not in joins or ring <= joins:
                     out.setdefault(i, set()).update(ring & need or ring - {i})
@@ -383,10 +384,10 @@ class Reactions:
         def named(some: Iterable[int]) -> str:
             return " and ".join(repr(rows[j]) for j in sorted(some))
 
-        def sum_(some: Iterable[int], i: int, but: Iterable[int] = ()) -> np.ndarray | None:
-            """How often the rows ``some`` turn, not the reactions ``but``, to add up to ``i``."""
+        def sum_(some: Iterable[int], i: int, but: int = -1) -> np.ndarray | None:
+            """How often the rows ``some`` turn, not the reaction ``but``, to add up to ``i``."""
             on = np.nonzero(np.isin(self.row, [*some]) & (self.on | along[i]))[0]
-            on = on[~np.isin(on, [*but])]
+            on = on[on != but]
             got = _solved(np.ones(len(on)), A_eq=self.net[on].T, b_eq=self.net[i],
                           method="highs-ds") if len(on) else None
             if got is None:
@@ -395,15 +396,22 @@ class Reactions:
             out[on] = got
             return out
 
-        def mode(some: Iterable[int], i: int) -> np.ndarray | None:
-            """As :func:`sum_`, as one flux mode, not turned several times."""
-            first = sum_(some, i)
-            return next((x for x in (first, *(sum_(some, i, [r]) for r in np.nonzero(first)[0]))
-                         if x is not None and self._one(x) and (abs(self._part(x, np.argmax(
-                             x))) - abs(self.net[i]) > -_NONE).all()), None)
+        def modes(i: int) -> Iterator[np.ndarray]:
+            """How often the least sets of rows turn to add up to ``i``, of each the first way that
+            is one flux mode, not turned several times."""
+            ways: dict[frozenset[int], np.ndarray] = {}
 
-        flows = {i: [x for some in _least(every, lambda some, i=i: sum_(some, i) is not None)
-                     if (x := mode(some, i)) is not None] for i in at if self.net[i].any()}
+            def by(some: frozenset[int]) -> frozenset[int] | None:
+                if (x := sum_(some, i)) is not None:
+                    ways[its := frozenset(self.row[x > 0].tolist())] = x
+                    return its
+
+            for some in _least(every, by):
+                yield from islice((x for x in chain([ways[some]], (sum_(some, i, r) for r in (
+                    np.nonzero(ways[some])[0]))) if x is not None and self._one(x) and (
+                        x <= _in_wholes(x)).all()), 1)
+
+        flows = {i: [*modes(i)] for i in at if self.net[i].any()}
         sums = {i: [{*self.row[x > 0].tolist()} for x in of] for i, of in flows.items()}
         if not any(sums.values()):
             for i in sums:
@@ -745,7 +753,7 @@ class Reactions:
         own = np.isin(self.row, [*steps]) & self.on
         out, net = own & (self.net >= 0).all(1), self.net[own]
         most = _solved(-net.sum(1), A_ub=-net.T, b_ub=np.zeros(net.shape[1]), bounds=(0, 1)
-                       ) if len(net) else None
+                       ) if (net @ [len(x) or 1 for x in self.species] > 0).any() else None
         if most is not None and (most @ net > _NONE).any():
             off = -np.eye(net.shape[1])[(net > 0).any(0)]
             modes = self._balance(np.vstack([net, off]).T) > 0
@@ -924,11 +932,14 @@ class Reactions:
             self.net[self._joins() | (self.row == k) & self.on] > 0).any(0)
         inf = np.full(len(there), np.inf)
 
-        def able(some: frozenset[int]) -> bool:
+        def able(some: frozenset[int]) -> frozenset[int] | None:
             low = np.where(there & ~made, -np.inf, 0)
             low[[x - n for x in some if x >= n]] = -np.inf
-            return self.turns({x for x in some if x < n} | steps | {k}, low, inf, k,
-                              spends=~taken) is not None
+            turns = self.turns({x for x in some if x < n} | steps | {k}, low, inf, k, spends=~taken)
+            if turns is None:
+                return None
+            drawn = n + np.nonzero(turns @ self.spent < -_NONE)[0]
+            return some & {*self.row[turns > 0].tolist(), *drawn.tolist()}
 
         ways = _least({*range(n), *(n + np.nonzero(there & made)[0]).tolist()} - steps - {k}, able)
         return {x for some in ways for x in some if x < n}
@@ -1122,21 +1133,31 @@ def _times(held: list[np.ndarray], xs: Sequence[int]) -> float:
     return sum(ways.values())
 
 
-def _least(every: Iterable[int], able) -> list[frozenset[int]]:
-    """The least sets of ``every`` that are ``able``, as any with more of them is."""
+def _least(every: Iterable[int], able: Callable[[frozenset[int]], frozenset[int] | None]
+           ) -> list[frozenset[int]]:
+    """The least sets of ``every`` that are ``able``, as any with more of them is. Of a set that is,
+    it gives the part it is by, and is then asked of no other that holds this; of one that is not,
+    nothing, and then of no part of it."""
     found: list[frozenset[int]] = []
     seen: set[frozenset[int]] = set()
+    by: list[frozenset[int]] = []
+    short: list[frozenset[int]] = []
+
+    def does(some: frozenset[int]) -> bool:
+        if not any(x <= some for x in by) and not any(some <= x for x in short):
+            short.append(some) if (its := able(some)) is None else by.append(its)
+        return any(x <= some for x in by)
 
     def go(some: frozenset[int]) -> None:
         if some in seen:
             return
         seen.add(some)
         if (one := next((x for x in found if x <= some), None)) is None:
-            if not able(some):
+            if not does(some):
                 return
             one = some
             for i in sorted(some, reverse=True):
-                one = one - {i} if able(one - {i}) else one
+                one = one - {i} if does(some - {i}) and does(one - {i}) else one
             found.append(one)
         for i in sorted(one):
             go(some - {i})
@@ -1912,12 +1933,10 @@ class Network(Reactions):
                 if not (net[:, x] < 0).any():
                     continue
                 forms = np.nonzero(held & (net != 0).any(0))[0]
-                of = _solved(np.ones(len(forms)), A_eq=net[:, forms], b_eq=np.zeros(len(net)),
-                             bounds=[(int(y == x), None) for y in forms])
-                if of is None:
+                kept = self._balance(net[:, forms]) @ np.eye(len(held))[forms]
+                if not (kept := kept[kept[:, x] > 0]).any():
                     continue
-                weighs = np.zeros(len(held))
-                weighs[forms] = of / of[of > _NONE].min()
+                weighs = min(kept, key=lambda of: of.sum() / of[x])
                 other = self.on & ((abs(self.net @ weighs) > _NONE) | (
                     self.net[:, weighs > 0] == 0).all(1))
                 shared = np.nonzero((weighs > 0) & (self.takes[other] > 0).any(0))[0].tolist()

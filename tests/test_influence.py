@@ -90,3 +90,19 @@ def test_too_many_ways_are_not_followed():
 @pytest.mark.parametrize("shape", [(0, 0), (3, 0), (0, 2), (2, 2)])
 def test_of_nothing_every_column_is_kept(shape):
     assert sorted(map(tuple, I._kept(np.zeros(shape)))) == sorted(map(tuple, np.eye(shape[1])))
+
+
+def test_the_least_sets_are_all_found_and_nothing_known_is_asked():
+    rng = np.random.default_rng(3)
+    for _ in range(40):
+        family = {frozenset(np.nonzero(row)[0].tolist()) for row in rng.random((4, 7)) < 0.4}
+        asked: list[tuple[frozenset[int], frozenset[int] | None]] = []
+
+        def able(some):
+            assert not any(some <= of if by is None else by <= some for of, by in asked)
+            asked.append((some, next((x for x in family if x <= some), None)))
+            return asked[-1][1]
+
+        found = I._least(range(7), able)
+        assert sorted(map(sorted, found)) == sorted(
+            sorted(x) for x in family if not any(y < x for y in family))
