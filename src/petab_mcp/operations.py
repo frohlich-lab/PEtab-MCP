@@ -1610,10 +1610,13 @@ def refuse_reversed_chains(record: dict) -> None:
                         for a, effect in emission["reaction"]["makes"] if effect > 0}
                 (binding,) = bindings(statements, {key: record["bindings"][key]})
                 takes = {name_key(Agent._from_json(a)) for a in emission["reaction"]["takes"]}
-                # One making what the reaction takes, or neither anything, leaves nothing to add up.
+                # One making what the reaction takes, or neither anything, leaves nothing to add up,
+                # nor does one that makes nothing beside another product.
                 spent = [(row, a) for row, stmt in zip(key.split(JOIN), binding.over)
                          if row in on - {*emission["steps"]} and kind == "inhibited_by"
-                         and takes != {name_key(m) for m, e in taken_and_made(stmt)[1] if e > 0}
+                         for its in [{name_key(m) for m, e in taken_and_made(stmt)[1] if e > 0}]
+                         if takes != its and (its or made <= {
+                             name_key(a) for a in taken_and_made(stmt)[0]})
                          for a in taken_and_made(stmt)[0] if name_key(a) in made]
                 r = _role_of(_agents(binding.over).items(), agent) or _agent_said(agent)
                 agent = _agent_said(agent)

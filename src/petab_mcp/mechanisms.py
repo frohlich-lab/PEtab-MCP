@@ -997,7 +997,7 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                  if k not in steps | led and (of or k not in constant)]
         # What a row would count by, were it read.
         undone = {k: [x for t, m in [taken_and_made(chain[k])] for x in [*t, *(y for y, _ in m)]
-                      if net.drives(k, [x])]
+                      if role(x) and net.drives(k, [x])]
                   for k in range(len(chain)) if k not in steps and not net.drives(k, read)}
         if undone and (not apart or not all(undone.values())):
             its = [k for k, of in undone.items() if not apart or not of]
@@ -1309,7 +1309,7 @@ _CONTROL = (RegulateActivity, Gef, Gap)
 
 #: What to do where a row does nothing for the reaction it is joined to.
 _ONE_FORM = ("write what one row makes and another takes or acts by in one form, every state of it "
-             "(`C{activity:on}`, not `C`), or bind them apart")
+             "and partner (`C{activity:on}` or `C{~D}`, not `C`), or bind them apart")
 
 
 def _turns(stmt: Statement) -> dict[str, dict]:
