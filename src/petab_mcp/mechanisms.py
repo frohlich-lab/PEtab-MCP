@@ -964,7 +964,8 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
         folded = folded - {_n(t.name) for k, row in enumerate(chain)
                            for t in [*taken_and_made(row)[0], *_subjects(row)]
                            if not net.fed(t, k)}
-        led = shown(read := [agents[s.name] for s in value.free_symbols if s.name in agents])
+        its = sorted(s.name for s in value.free_symbols if s.name in agents)
+        led = shown(read := [agents[name] for name in its])
         # An enzyme of its own kind turns it in both states.
         turning = {_n(x.name) for k in steps for x in _subjects(chain[k])}
 
@@ -993,12 +994,29 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                     f"{' and '.join(repr(rows[j]) for j in sorted(made))} on the way to what its "
                     f"reaction makes: given how much {_agent_said(x)} there is, what makes it "
                     "changes nothing. Read what acts on that instead, or bind the rows apart")
-        if apart := [k for k, of in enumerate(acts) if k not in steps | led and (
-                of or k not in constant)]:
-            k, of = next(((k, of) for k in apart if (of := [
-                x for x in {name_key(x): x for x in [*acts[k], *agents.values()]}.values()
-                if k in shown([*read, x]) and not net.midway(x)])), (apart[0], []))
-            of = [x for x in of if not both(x)] or of
+        apart = [k for k, of in enumerate(acts)
+                 if k not in steps | led and (of or k not in constant)]
+        # What a row would count by, were it read.
+        undone = {k: [x for t, m in [taken_and_made(chain[k])] for x in [*t, *(y for y, _ in m)]
+                      if net.drives(k, [x])]
+                  for k in range(len(chain)) if k not in steps and not net.drives(k, read)}
+        if undone and (not apart or not all(undone.values())):
+            its = [k for k, of in undone.items() if not apart or not of]
+            moved = {name_key(x): x for k in its for x in undone[k]}
+            more = ", ".join(f"{_agent_said(x)}, `{r}`" for x in moved.values() if (r := role(x)))
+            raise MechanismError(
+                f"binding {prefix!r}: running steadily, more of what rows "
+                f"{[rows[k] for k in its]} do changes neither how fast `{joint.line.text}` runs "
+                "nor anything its rate reads: "
+                + (f"read what they do change ({more}), or " if more else "") + _ONE_FORM)
+        if apart:
+            its = {name_key(x): x for x in [*(x for k in apart for x in acts[k]), *agents.values()]}
+            by = [(x, shown([*read, x])) for x in its.values() if not net.midway(x)]
+            k, of = next(((k, of) for k in apart if (of := [x for x, on in by if k in on])),
+                         (apart[0], []))
+            # That which most of them go by first.
+            most = {name_key(x): len(on & {*apart}) for x, on in by}
+            of = sorted([x for x in of if not both(x)] or of, key=lambda x: -most[name_key(x)])
             raise MechanismError(
                 f"binding {prefix!r}: row {rows[k]!r} folds into its rate with nothing carrying "
                 "its effect: "
@@ -1008,15 +1026,6 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                    if of else "it acts by nothing a rate reads: bind it "
                    + "".join(f"and the rows making or taking {x.name} " for x in acts[k][:1])
                    + "apart"))
-        if undone := [k for k in range(len(chain)) if k not in steps and not net.drives(k, read)]:
-            moved = {name_key(x): x for k in undone for t, m in [taken_and_made(chain[k])]
-                     for x in [*t, *(y for y, _ in m)] if net.drives(k, [x])}
-            more = ", ".join(f"{_agent_said(x)}, `{r}`" for x in moved.values() if (r := role(x)))
-            raise MechanismError(
-                f"binding {prefix!r}: running steadily, more of what rows "
-                f"{[rows[k] for k in undone]} do changes neither how fast `{joint.line.text}` runs "
-                "nor anything its rate reads: "
-                + (f"read what they do change ({more}), or " if more else "") + _ONE_FORM)
         if between := [k for k in range(len(chain)) if k not in steps and net.between(k, read)]:
             moved = {name_key(x): x for k in between for t, m in [taken_and_made(chain[k])]
                      for x in [*t, *(y for y, _ in m)]}
@@ -1025,7 +1034,7 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                 "its reaction takes or its rate reads already "
                 f"({', '.join(map(_agent_said, moved.values()))}) into each other: read what turns "
                 "them in place of what they make, or bind them apart")
-        if idle := next((x for s in value.free_symbols if (x := agents.get(s.name)) and not (
+        if idle := next((x for x in read if not (
                 net.counts(x, read) or net.forms(x) & (taken | formed))), None):
             raise MechanismError(
                 f"binding {prefix!r}: its rate reads {_agent_said(idle)}, which drives its "
@@ -1414,6 +1423,10 @@ def _coarse_grained(
     # A step turns with the reaction, whatever paths of the rows built alone say (b of `K binds S`,
     # `K{!S} -> K{~S} + S{pS1, ~K}`, its bond turned back); a way back with no subject is the
     # constant's (`FS -> F + S{-pS1}` of `F + S{pS1} -> FS` beside `K phosphorylates S at S1`).
+    if lost := [rows[i] for i in sorted(net.loses)]:
+        raise MechanismError(
+            f"binding {prefix!r}: rows {lost} only use one thing up, by nothing that a rate could "
+            "read: write what does it (`F decreases S`), or bind them apart")
     if loose := [p for i, p in enumerate(rows) if i not in net.leads | steps]:
         raise MechanismError(
             f"binding {prefix!r}: each of its rows is a step of its scheme's reaction, "
@@ -1442,7 +1455,7 @@ def _coarse_grained(
             name_key(a) == form for a in named_agents(over[j]))}
         if ways := by | alike or (set() if inside else on):
             drivers.append((x, [rows[j] for j in sorted(ways)], net.sign(
-                x, None if uses.isdisjoint(mine) else ways)))
+                x, None if has.isdisjoint(mine) else ways)))
     return drivers, composed, folded, steps, back, (acts, constant), net, sides
 
 
@@ -1468,10 +1481,12 @@ def _acts(over: tuple[Statement, ...], net: Network, back: dict[int, set[int]], 
         every = [(a, t) for a, t in zip(s.obj_from if isinstance(s, Conversion) else
                                         s.real_agent_list(), taken_and_made(s)[0])]
         own = [(a, t) for a, t in every if not net.fed(t, k, idle)]
+        handed = len(own) < len(every)
         own = [x for x in own if k in steps or not net.forms(x[1]) & (
             gone | net.handed if k in back else gone)] or (
-            [] if k in constant or len(own) < len(every) else own)
-        out[k] = [a for a, _ in [x for x in own if not net.forms(x[1]) & acting] or own]
+            [] if k in constant or handed else own)
+        out[k] = [a for a, t in own if not net.forms(t) & acting] or [
+            a for a, _ in own if not handed]
     for k in (k for k, s in enumerate(over) if net.enzyme[k] and not _subjects(s)):
         out[k] = [*{name_key(a): a for a in [*out[k], *(
             a for j in sorted(net.round[k]) for a in taken_and_made(over[j])[0]

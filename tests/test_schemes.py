@@ -846,8 +846,7 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
     "stmts, rate, match",
     [
         # Neither row drives the other's reaction.
-        ((_MEK_ERK, _RAF_MEK), "kcat*enz_1",
-         r"row 'r1' .*: MEK{pS218}, an input of it, is read nowhere"),
+        ((_MEK_ERK, _RAF_MEK), "kcat*enz_1", r"more of what rows \['r1'\] do changes neither"),
         # Rows that share no agent are two networks, not one chain.
         ((_RAF_MEK, Phosphorylation(Agent("X"), Agent("Y"), "S", "1")), "kcat*enz_0",
          r"more of what rows \['r1'\] do changes neither"),
@@ -862,9 +861,9 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
          r"more of what rows \['r1'\] do changes neither"),
         ((Conversion(None, [_A], [_B]),
                 DecreaseAmount(None, Agent("B", bound_conditions=[BoundCondition(_C)]))),
-         "kcat", r"no path leads from \['r1'\]"),
+         "kcat", r"rows \['r1'\] only use one thing up"),
         ((DecreaseAmount(None, Agent("E")), Phosphorylation(Agent("E"), _A, "S", "2")),
-         "kcat", r"no path leads from \['r1'\]"),
+         "kcat", r"rows \['r1'\] only use one thing up"),
         # The input the last row changes, its reactant, carries nothing of the row it drives:
         # RAF -> MEK -> RAF{pS338} at `kcat` is MEK held constant.
         ((_RAF_MEK, Phosphorylation(_P_MEK, _RAF, "S", "338")), "kcat",

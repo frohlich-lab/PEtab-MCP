@@ -1811,7 +1811,7 @@ _REFUSED += [(*case[:2], (), case[2]) for case in [
                      ("b: S{pS1} -> S{-pS1} by PP", "k*enz/(1+subj_2)")]],
     # The advice names what the binding leaves in the model, or what to bind apart.
     (("r0: MDM2 inhibits P53", "r1: P53 increases MDM2", "r2: P53 increases BAX"), "k",
-     r"MDM2, an input of it, is read nowhere: read it by its role"),
+     r"P53, an input of it, is read nowhere: read it by its role .*, or MDM2 by its"),
     (("a: G -> H by E", "b: H inhibits E", "z: H -> L by F"), "k",
      "row 'b' .*G, an input of it, is read"),
     (("j: P is produced", "p: S -> P by K"), "k",
@@ -1823,7 +1823,7 @@ _REFUSED += [(*case[:2], (), case[2]) for case in [
      r"row 'i' .*: I, an input of it, is read nowhere"),
     # Rows undoing each other that share nothing with the reaction.
     (("a: C + D -> CD", "b: CD -> C + D", "z: K phosphorylates S at S1"), "k",
-     "row 'a' .*C, an input of it, is read"),
+     r"more of what rows \['a', 'b'\] do changes neither"),
     # A row making the product from something else, whatever reads what it makes beside.
     (("a: A -> P + X", "b: X activates K", "z: S -> P by K"), "k*obj_from_0",
      "by row 'a', its rows do another way"),
@@ -2651,7 +2651,7 @@ _CORPUS += [(*case[:2], (), (), case[2], True) for case in [
      "sub(mod_0='off') >> sub(mod_0='on') @ k*amount(enz)",
      r"row 'c' folds into its rate .*: C, an input of it, is read nowhere"),
     (("a: A -> B", "b: B -> C", "c: C inhibits E"), "A() >> C() @ k",
-     "row 'c' .*C, an input of it, is read"),
+     r"more of what rows \['c'\] do changes neither"),
     (("i: ERK{pT185} increases D", "d: D dephosphorylates ERK at T185"),
      "sub(mod_1='on') >> sub(mod_1='off') @ k*amount(enz)*amount(subj)",
      r"takes `ERK\{pT185\}`, which nothing forms: seed it"),
@@ -3286,11 +3286,11 @@ _PIP2 = ("p: PIP2 -> DAG + IP3 by PLCG1", "g: DAG + ATP -> PA + ADP by DGKA",
 
 _CORPUS += [(*case[:3], (), case[3], False) for case in [
     # What only uses the product up is no way back, of a making of nothing or of a complex.
-    *[((first, last), f"None >> {made}() @ k*amount(subj_0)", (), r"no path leads from \['b'\]")
-      for first, last, made in (
+    *[((first, last), f"None >> {made}() @ k*amount(subj_0)", (),
+       r"rows \['b'\] only use one thing up") for first, last, made in (
         ("a: J increases A", "b: A -> B", "A"), ("a: J increases A", "b: A is degraded", "A"))],
     (("a: K + S -> KS", "b: KS -> K + P", "c: P -> X"),
-     "S() >> P() @ k*amount(obj_from_0_0)", (), r"no path leads from \['c'\]"),
+     "S() >> P() @ k*amount(obj_from_0_0)", (), r"rows \['c'\] only use one thing up"),
     # But for what it takes with it, an inhibitor.
     *[(rows, f"None >> {made}() @ k*amount(subj_0){by}", (), verdict) for rows, made, x in (
         (("a: TP53 increases MDM2", "b: MDM2 + MDMX -> MM"), "MDM2", "MDMX"),
@@ -3373,8 +3373,9 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
      {"activated_by": ["Y"], "inhibited_by": ["D"]}),
     # What comes back of the substrate is never more than was taken.
     (("a: GSH -> IP3 by MAP2K1", "c: GSH -> PA by RB1", "d: PA -> GSH by MDM2",
-      "e: PA + GSH -> MAL"), "GSH() >> IP3() @ k*amount(subj_0)/(1+amount(subj_1))", (),
-     {"activated_by": ["MAP2K1"], "inhibited_by": ["RB1"]}),
+      "e: PA + GSH -> MAL"),
+     "GSH() >> IP3() @ k*amount(subj_0)*amount(subj_2)/(1+amount(subj_1))", (),
+     {"activated_by": ["MAP2K1", "MDM2"], "inhibited_by": ["RB1"]}),
     # What a row gives back of the substrate another took is no source of it.
     (("a: HSC -> MPP by CEBPA", "b: CXCL12 + HSC -> CH", "c: CH -> CQ + MPP",
       "d: CQ -> CXCL12 + HSC"),
@@ -3462,16 +3463,16 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
         ("binds E", "members_0_1", r"more of what rows \['d'\]"))],
     # A loss with no enzyme drives nothing where all it changes is the one thing it uses up...
     *[(("s: S -> P by E", f"d: {loss}"), f"S() >> P() @ k*amount(subj_0){by}", (),
-       r"no path leads from \['d'\]") for loss, by in (
+       r"rows \['d'\] only use one thing up") for loss, by in (
         ("E -> X", ""), ("S -> Q", ""), ("S -> Q", "*(1+amount(obj_from_0_1))"), ("P -> X", ""))],
     (("m: M moves from cytoplasm to nucleus", "r: M{@cytoplasm} phosphorylates E at S1"),
      "sub(mod_1='off') >> sub(mod_1='on') @ k/(1+amount(agent))", (),
-     r"no path leads from \['m'\]"),
+     r"rows \['m'\] only use one thing up"),
     (("c: M -> N", "d: M is degraded", "r: N phosphorylates A at S1"),
      "sub(mod_2='off') >> sub(mod_2='on') @ k/(1+amount(obj_from_0_0))", (),
-     r"no path leads from \['d'\]"),
+     r"rows \['d'\] only use one thing up"),
     (("a: APP -> Z by SYK{@cytoplasm}", "b: SYK moves from cytoplasm to nucleus"),
-     "obj_from() >> obj_to() @ k*amount(subj)", (), r"no path leads from \['b'\]"),
+     "obj_from() >> obj_to() @ k*amount(subj)", (), r"rows \['b'\] only use one thing up"),
     # ...and is driven by what else it takes, or by the row making that one thing.
     *[(("s: S -> P by E", f"d: {loss}"), f"S() >> P() @ k*amount(subj_0)/(1+amount({read}))", (),
        {"activated_by": ["E"], "inhibited_by": [x]}) for loss, read, x in (
@@ -3603,7 +3604,8 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
     (("a: CDK2 phosphorylates CCNE1 at T380", "c: FBXW7 decreases CCNE1{pT380}"),
      "CCNE1(T380='u') >> CCNE1(T380='p') @ k*amount(enz)/(1+amount(subj))", (),
      {"activated_by": ["CDK2"], "inhibited_by": ["FBXW7"]}),
-    *[(("a: A -> B by E", loss), "A() >> B() @ k*amount(subj_0)", (), r"no path leads from \['b'\]")
+    *[(("a: A -> B by E", loss), "A() >> B() @ k*amount(subj_0)", (),
+       r"rows \['b'\] only use one thing up")
       for loss in ("b: B -> C", "b: B is degraded", "b: B moves from cytoplasm to nucleus")],
     # Marking a product the scheme writes unmarked uses it up, in states as in names.
     (("x: X -> B by E", "a: K phosphorylates B at S1"),
@@ -3726,18 +3728,18 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
      {"inhibited_by": ["CSK"]}),
     # A loss of the product drives nothing, whatever else uses that up, but what it feeds.
     *[(("s: S -> P by E", "d: P -> X", drain), f"S() >> P() @ k*amount({e})/(1+amount({m}))", (),
-       r"no path leads from \['d'\]") for drain, e, m in (
+       r"rows \['d'\] only use one thing up") for drain, e, m in (
         ("c: P -> Y by L", "subj_0", "subj_2"), ("c: P + G -> PG", "subj", "obj_from_1_2"))],
     (("a: A -> D", "b: E phosphorylates A at S1"), "A(S1='u') >> A(S1='p') @ k*amount(enz)", (),
-     r"no path leads from \['a'\]"),
+     r"rows \['a'\] only use one thing up"),
     *[((f"s: S -> P by {of}", pair), "S() >> P() @ k*amount(subj)", (),
-       r"(more of what rows|no path leads from) \['e'\]") for of, pair in (
+       r"rows \['e'\] (only use one thing up|do changes neither)") for of, pair in (
         ("E{~E}", "e: E binds E"), ("E", "e: S binds S"), ("E", "e: P binds P"))],
     *[((f"s: S -> P by {of}", pair), "S() >> P() @ k*amount(subj_0)", (),
-       r"no path leads from \['e'\]") for of, pair in (
+       r"rows \['e'\] only use one thing up") for of, pair in (
         ("E{~E}", "e: E + E -> E{!E}"), ("E", "e: E + E -> EE"), ("E", "e: S + S -> SS"))],
     (("b: E binds E", "p: E{~E} phosphorylates S at S1"),
-     "S(S1='u') >> S(S1='p') @ k*amount(members_0_0)", (), r"no path leads from \['b'\]"),
+     "S(S1='u') >> S(S1='p') @ k*amount(members_0_0)", (), r"rows \['b'\] only use one thing up"),
     (("e: TF increases P", "a: P -> X", "b: X -> P by K"),
      "None >> P() @ k*amount(subj_0)*(1+amount(subj_2))", (),
      r"has nothing in common with row 'a' and 'b' but what it makes"),
@@ -3778,11 +3780,11 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
     *[((*step, "b: A + B -> D + C", "c: A + A -> nothing"),
        f"C() + C() >> None @ k/(1+amount(obj_from_1_{i}))", (), {"inhibited_by": ["B"]})
       for i, step in ((1, ("a: C -> A by J",)), (2, ("a: C + J -> JC", "d: JC -> J + A")))],
-    # A form the scheme leaves open is taken free, as where it says so.
+    # Binding what the scheme takes, bound or free, changes nothing there.
     *[(("a: A -> K + B", "b: A + B -> A{!B}", "c: B binds D"), f"A({free}) + D(b=None) >> "
-       f"K() + B({bound}d=1) % D(b=1) @ k*(1+amount(obj_from_0))", (),
-       r"row 'b' .*A\{!B\}, an input of it, is read")
-      for free, bound in (("", ""), ("b=None", "a=None, "))],
+       f"K() + B({bound}d=1) % D(b=1) @ k*(1+amount(obj_from_0))", (), match)
+      for free, bound, match in (("", "", r"more of what rows \['b'\] do changes neither"), (
+          "b=None", "a=None, ", r"row 'b' .*A\{!B\}, an input of it, is read"))],
 ]]
 
 
@@ -3825,10 +3827,10 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
      "AKG() >> GLU() @ k*(amount(subj_0)+amount(subj_1)*amount(subj_2))", (),
      r"more of what rows \['h'\]"),
     # A row on a form the reaction never meets drives it by none it does.
-    *[((*rows, "l: COP1 decreases TP53{pS15}"), "TP53(S15='u', S20='u') >> TP53(S15='u', S20='p') "
-       "@ k*amount(enz_0)", (), f"row {row}, an input of it, is read") for row, *rows in (
-        ("'j' .*MDM2", "h: CHEK2 phosphorylates TP53{-pS15} at S20", "j: MDM2 decreases TP53"),
-        ("'l' .*COP1", "h: CHEK2 phosphorylates TP53{-pS15} at S20"))],
+    *[(("h: CHEK2 phosphorylates TP53{-pS15} at S20", *more, "l: COP1 decreases TP53{pS15}"),
+       "TP53(S15='u', S20='u') >> TP53(S15='u', S20='p') @ k*amount(enz_0)", (),
+       r"more of what rows \['l'\] do changes neither")
+      for more in ((), ("j: MDM2 decreases TP53",))],
     # What only its rows make is there from no start, whatever loop is among them.
     (("u: SLC1A5 increases GLU", "j: GLU + NAD -> AKG + NADH by GLUD1", "o: NADH -> NAD by NDUFS1",
       "l: ICT -> AKG by IDH3A"), "ICT() >> AKG() @ k*(amount(subj_0)*amount(subj_1)*amount(subj_2)"
@@ -3859,14 +3861,12 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
     # What binds or marks the product takes none of it away, where the scheme does not ask for it
     # free or unmarked...
     *[((f"a: {made}", f"e: {row}", *more), f"{'S()' if made[0] == 'S' else 'None'} >> P() @ "
-       f"k/(1+amount({read})){by}", (), match)
+       f"k/(1+amount({read})){by}", (), r"more of what rows \['e'\]")
       for row, read, form in (("P binds N", "members_1_1", "~N"),
                               ("N phosphorylates P at S1", "enz", "-pS1"))
       for made in ("S -> P", f"S -> P{{{form}}}", "TF increases P")
-      for more, by, match in (
-        ((), "", r"more of what rows \['e'\]"),
-        (("d: P + M -> W",), "/(1+amount(obj_from_1_2))", r"more of what rows \['e'\]"),
-        (("d: P -> S by K",), "", "row 'd' .*K, an input of it, is read"))],
+      for more, by in (((), ""), (("d: P + M -> W",), "/(1+amount(obj_from_1_2))"),
+                       (("d: P -> S by K",), ""))],
     *[((f"a: S -> P{{{form}}}", f"e: {row}"), f"S() >> {made} @ k/(1+amount({read}))", (),
        {"inhibited_by": ["N"]}) for row, read, form, site in (
         ("P binds N", "members_1_1", "~N", "n=None"),
@@ -3929,7 +3929,7 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
        "S() >> P(S1='u') @ k*amount(subj)/(1+amount(enz))", (), left)
       for lost, left in ((("d: P is degraded",), "row 'd' .*S, an input of it, is read"),
                          (("d: P{-pS1} is degraded", "e: P{pS1} is degraded"),
-                          r"no path leads from \['d'\]"))],
+                          r"rows \['d'\] only use one thing up"))],
     # The nearest is what the rows it may take come to.
     (("a: TF increases MDM2", "b: MDM2 binds TP53", "d: BTRC decreases MDM2"),
      "TP53(mdm2=None) >> None @ k*amount(subj_0)*amount(subj_2)", (),
@@ -3982,7 +3982,7 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
      {"activated_by": ["K", "OKA"], "inhibited_by": ["S", "PPP2CA"]}),
     # A loss into a form only another molecule's row takes is a loss, in one row or two.
     *[(("a: HK1 phosphorylates EGFR at Y5", *moves), "EGFR(Y5='u', loc='cytoplasm') >> "
-       "EGFR(Y5='p', loc='cytoplasm') @ k*amount(enz)", (), f"no path leads from {left}")
+       "EGFR(Y5='p', loc='cytoplasm') @ k*amount(enz)", (), f"rows {left} only use one thing up")
       for moves, left in ((("b: EGFR moves from cytoplasm to nucleus",), r"\['b'\]"),
                           (("b: EGFR{pY5} moves from cytoplasm to nucleus",
                             "c: EGFR{-pY5} moves from cytoplasm to nucleus"), r"\['b', 'c'\]"))],
@@ -4577,7 +4577,8 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
      r"write what one of those takes, `sub_0\(S1='p'\)` or `obj_from_2\(\)`"),
     # Another row's use of what a loss takes does not make it lead anywhere.
     (("a: S -> P by E", "c: P is methylated at R2", "e: L decreases P"),
-     "S() >> P(R2='n') @ k*amount(subj_0)/(1+amount(subj_2))", (), r"no path leads from \['c'\]"),
+     "S() >> P(R2='n') @ k*amount(subj_0)/(1+amount(subj_2))", (),
+     r"rows \['c'\] only use one thing up"),
     # An input one row makes of another is read as one of the two.
     *[(("a: S + S -> D", "b: F decreases D", "c: M -> F"),
        f"S() + S() >> D() @ k/(1+amount(obj_from_0_2)){rate}", (), verdict) for rate, verdict in (
@@ -4917,6 +4918,100 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
     (("a: S + ATP -> P + ADP by J", "m: CRE + ATP -> PCR + ADP by CKM",
       "n: PCR + ADP -> CRE + ATP by CKB"), "S() >> P() @ k*amount(subj_0)", (),
      r"the nearest they come is `S \+ ATP -> P \+ ADP`"),
+]]
+
+
+_CASCADE = ("a: RAF1 phosphorylates MAP2K1 at S218", "b: PPP2CA dephosphorylates MAP2K1 at S218",
+            "c: MAP2K1{pS218} phosphorylates MAPK1 at T185",
+            "d: MAPK1{pT185} phosphorylates ELK1 at S383")
+_DECOY = ("a: S -> P by E", "b: F + E -> FE", "c: H + F -> HF", "d: L decreases F")
+_CETUX = ("a: EGF binds EGFR", "b: EGFR{!EGF} phosphorylates SHC1 at Y317", "c: CETUX binds EGFR")
+_ACSL = ("k: FA -> KET by HMGCS2", "a: FA + COA + ATP -> FACOA + AMP by ACSL1",
+         "t: FACOA -> FA + COA by ACOT7")
+_CORPUS += [(*case[:3], (), case[3], False) for case in [
+    # A kinase and its phosphatase are each read, however far from the reaction.
+    *[(_CASCADE, f"ELK1(S383='u') >> ELK1(S383='p') @ k{rate}", (), verdict) for rate, verdict in (
+        ("*amount(enz_0)", "row 'b' .*PPP2CA, an input of it, is read nowhere"),
+        ("/(1+amount(enz_1))", "row 'a' .*RAF1, an input of it, is read nowhere"),
+        ("*amount(enz_0)/(1+amount(enz_1))",
+         {"activated_by": ["RAF1"], "inhibited_by": ["PPP2CA"]}))],
+    *[(("s: ELK1 -> ELK1P by ERKP", "a: MEK + ERK -> ME", "b: ME -> MEK + ERKP",
+        "c: DUSP6 + ERKP -> DE", "d: DE -> DUSP6 + ERK"),
+       f"ELK1() >> ELK1P() @ k*amount(subj){rate}", (), verdict) for rate, verdict in (
+        ("", "row 'a' .*MEK, an input of it, is read nowhere"),
+        ("*amount(obj_from_0_1)", "row 'c' .*DUSP6, an input of it, is read nowhere"),
+        ("*amount(obj_from_0_1)/(1+amount(obj_from_0_3))",
+         {"activated_by": ["ERKP", "MEK"], "inhibited_by": ["DUSP6"]}))],
+    # So is each row taking away an enzyme by something of its own.
+    (("a: CDK2 + RB1 -> CR", "b: CR -> CDK2 + RB1P", "c: STUB1 decreases CDK2",
+      "d: CDK2 + CDKN1A -> CI"), "RB1() >> RB1P() @ k/(1+amount(subj_2))", (),
+     "row 'd' .*CDKN1A, an input of it, is read nowhere"),
+    (_DECOY, "S() >> P() @ k*amount(subj_3)", (), "row 'c' .*H, an input of it, is read nowhere"),
+    # What makes that thing stands for it, never the step's enzyme.
+    (("a: CDK2{~CDKN1A} phosphorylates RB1 at S807", "b: CDKN1A binds CDK2",
+      "x: TP53 increases CDKN1A"),
+     "RB1(S807='u') >> RB1(S807='p') @ k/(1+amount(subj))", (), {"inhibited_by": ["TP53"]}),
+    # What the reaction takes stands for no row acting by what is made of it.
+    (("a: HMGCOA -> MEV by HMGCR", "c: MEV inhibits HMGCR"),
+     "HMGCOA() >> MEV() @ k*amount(obj_from)*amount(subj_0)", (),
+     "row 'c' .*MEV, an input of it, is read nowhere"),
+    # It does for one acting by what the steps make on the way, which no rate may read.
+    *[(("a: G -> H by E", "b: H inhibits E", "z: H -> L by F"), f"G() >> L() @ k{rate}", (),
+       verdict) for rate, verdict in (
+        ("*amount(obj_from_0)", {}), ("*amount(subj_2)", {"activated_by": ["F"]}),
+        ("*amount(subj_0)", "row 'b' .*G, an input of it, is read nowhere: .*, or F by its"))],
+    # More of it changes no way back of its own.
+    (("a: S -> P by E", "b: S -> Q by F", "c: Q -> S by G", "d: Q -> R by H"),
+     "S() >> P() @ k*amount(obj_from_0)*amount(subj_2)/(1+amount(subj_1))/(1+amount(subj_3))", (),
+     {"activated_by": ["G"], "inhibited_by": ["F", "H"]}),
+    # What turns a form of the product stands for what acts by that, written or not.
+    *[(("a: S -> P by E", f"b: {turn}", f"c: {form} inhibits E"), f"S() >> {made} @ k{rate}", (),
+       {"inhibited_by": [of]}) for turn, form, of, rate in (
+        ("P binds N", "P{!N}", "N", "/(1+amount(members_1_1))"),
+        ("K phosphorylates P at S1", "P{pS1}", "K", "/(1+amount(enz_1))")) for made in (
+        "P()", "P(n=None)" if of == "N" else "P(S1='u')")],
+    # One that nothing read could make count is named before one that is not read.
+    *[(_CETUX, f"SHC1(Y317='u') >> SHC1(Y317='p') @ k{rate}", (),
+       r"more of what rows \['c'\] do changes neither") for rate in (
+        "*amount(members_0_0)", "*amount(members_0_0)/(1+amount(members_0_2))")],
+    # Rows undoing each other change what they turn, whatever else the reaction makes.
+    *[(_ACSL, f"FA() >> KET() @ k/(1+amount(subj_1))/(1+amount({of}))", (),
+       {"modulated_by": ["ACSL1", name]}) for of, name in (
+        ("obj_from_1_1", "COA"), ("obj_from_2", "FACOA"))],
+    ((_PFK.replace(" + ADP", ""), _CKB, _CKM), "F6P() + ATP() >> FBP() @ k*amount(subj_0)"
+     "*(1+amount(obj_from_0_2))/(1+amount(subj_1))*(1+amount(subj_2))", (),
+     {"activated_by": ["PFKL"], "modulated_by": ["CKB", "PCR", "CKM"]}),
+    # A copy starts as what is made anew does.
+    (("x: TEFF -> TEFF + TEFF by IL2", "i: PDL1 inhibits TEFF", "a: TUMOR -> DEAD by TEFF"),
+     "TUMOR() >> DEAD() @ k*amount(subj_0)/(1+amount(subj_1))", (),
+     {"activated_by": ["IL2"], "inhibited_by": ["PDL1"]}),
+    # A product has the sign of what more of it does where it acts, by one row or more.
+    *[(("a: S -> P by E", *rows), f"S() >> P() @ k*amount(subj_0){rate}", (), verdict)
+      for rows, rate, verdict in (
+        (("b: P inhibits F", "e: F decreases P"), "*(1+amount(subj_1))/(1+amount(subj_2))",
+         {"activated_by": ["E", "P"], "inhibited_by": ["F"]}),
+        (("b: P activates G", "c: G inhibits F", "e: F decreases P"),
+         "*(1+amount(subj_1))*(1+amount(subj_2))/(1+amount(subj_3))",
+         {"activated_by": ["E", "P", "G"], "inhibited_by": ["F"]}),
+        (("b: P inhibits F", "c: P activates F", "d: F decreases P"),
+         "/(1+amount(subj_1))/(1+amount(subj_3))",
+         {"activated_by": ["E"], "inhibited_by": ["F"], "modulated_by": ["P"]}),
+        (("b: P + E -> PE", "c: P increases F", "d: F decreases E"),
+         "/(1+amount(subj_2))/(1+amount(subj_3))", {"inhibited_by": ["P"]}))],
+    (("a: H2O2 inhibits GPD1", "b: PIP2 -> DAG + H2O2 + DAG", "c: H2O2 -> W1 by GPD1",
+      "d: W1 activates GPD1"), "PIP2() >> DAG() + DAG() + H2O2() @ k*(1+amount(subj_0))"
+     "/(1+amount(subj_2))/(1+amount(subj_3))", (),
+     {"activated_by": ["H2O2"], "inhibited_by": ["GPD1", "W1"]}),
+    # What makes or removes an enzyme of the steps has its sign, in however many rows it turns.
+    *[(("a: HK1 + GLC -> HKG", "b: HKG -> HK1 + G6P", "c: GLC -> G6P by HK2", row),
+       f"GLC() >> G6P() @ k*(1+amount(obj_from_0_0))*(1+amount(subj_2)){rate}", (), verdict)
+      for row, rate, verdict in (
+        ("x: MYC increases HK1", "*(1+amount(subj_3))", {"activated_by": ["HK1", "HK2", "MYC"]}),
+        ("x: MDM2 decreases HK1", "/(1+amount(subj_3))",
+         {"activated_by": ["HK1", "HK2"], "inhibited_by": ["MDM2"]}))],
+    # What most of the rows go by is named first.
+    (("a: MEK -> MEKP by RAFA", "c: RASG activates RAFA", "d: RASD -> RASG by SOS1"),
+     "MEK() >> MEKP() @ k", (), r"effect: SOS1, an input of it, is read nowhere: .*, or RAS"),
 ]]
 
 

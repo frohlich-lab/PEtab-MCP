@@ -1591,14 +1591,9 @@ def refuse_reversed_chains(record: dict) -> None:
     from . import regulation
     from .mechanisms import _agent_said, _role_of, bindings
     from .schemes import _agents
-    from .statements import REGULATORS
+    from .statements import JOIN, REGULATORS, name_key, taken_and_made
 
     statements = {row["prefix"]: row["statement"] for row in record["rows"]}
-
-    def role(key: str, agent: Agent) -> str:
-        """The role a joint scheme reads ``agent`` by, as its rows write it."""
-        (binding,) = bindings(statements, {key: record["bindings"][key]})
-        return _role_of(_agents(binding.over).items(), agent) or _agent_said(agent)
 
     for key, emission in ((key, b["emission"]) for key, b in record["bindings"].items()):
         for reading in emission["rate"].get("coefficients") or ():
@@ -1608,7 +1603,17 @@ def refuse_reversed_chains(record: dict) -> None:
             kind, _, i = name.rpartition("_")
             if regulation.decided(regulation.WAY[kind], regulation.WAY[shown])[1] == "against":
                 agent = Agent._from_json(emission["implied"][kind][int(i)])
-                r, agent = role(key, agent), _agent_said(agent)
+                # What the reaction makes and a row it acts in uses up settles that it inhibits.
+                on = {row for of in emission["drivers"] for row in of["rows"]
+                      if name_key(Agent._from_json(of["agent"])) == name_key(agent)}
+                made = {name_key(Agent._from_json(a))
+                        for a, effect in emission["reaction"]["makes"] if effect > 0}
+                (binding,) = bindings(statements, {key: record["bindings"][key]})
+                spent = [(row, a) for row, stmt in zip(key.split(JOIN), binding.over)
+                         if row in on - {*emission["steps"]} and kind == "inhibited_by"
+                         for a in taken_and_made(stmt)[0] if name_key(a) in made]
+                r = _role_of(_agents(binding.over).items(), agent) or _agent_said(agent)
+                agent = _agent_said(agent)
                 raise MechanismError(
                     f"binding {key!r}: its rows support only "
                     f"`{REGULATORS[kind]} {agent}`: by all of them, {agent} "
@@ -1618,6 +1623,8 @@ def refuse_reversed_chains(record: dict) -> None:
                     + (f"so it falls as the input rises (`k/(1 + amount({r})/K)`)"
                        if kind == "inhibited_by" else
                        f"so it rises as the input rises (`k*amount({r})/(K + amount({r}))`)")
+                    + "".join(f", or make row {row!r}, which uses up the {_agent_said(a)} the "
+                              "scheme makes, a step of it, adding up both" for row, a in spent[:1])
                     + ", or bind apart the rows by which it does"
                 )
 
