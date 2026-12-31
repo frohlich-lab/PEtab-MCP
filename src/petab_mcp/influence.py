@@ -16,10 +16,12 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from copy import copy, deepcopy
 from dataclasses import replace
+from enum import Flag, auto
 from fractions import Fraction
-from functools import cache, cached_property
+from functools import cache, cached_property, reduce
 from itertools import combinations, count, product
 from math import prod
+from operator import or_
 
 import numpy as np
 import pysb
@@ -72,6 +74,29 @@ def _each_apart(mat: np.ndarray) -> list[int]:
     return out
 
 
+class Effect(Flag):
+    """What more of something, or its turning faster, does to a flux, by the signs of the terms of
+    the change: raises it, lowers it, either, or more than is worked out (:data:`_MOST_TERMS`),
+    which counts as doing something; ``NONE`` where it is shown to do nothing. Of several, all
+    that any does."""
+    NONE = 0
+    RAISES = auto()
+    LOWERS = auto()
+    EITHER = RAISES | LOWERS
+    UNSOLVED = auto()
+
+    @property
+    def sign(self) -> int | None:
+        """1 where it only raises it, -1 where it only lowers it."""
+        return {Effect.RAISES: 1, Effect.LOWERS: -1}.get(self)
+
+    @classmethod
+    def of(cls, terms: dict | None) -> Effect:
+        """That of a change of these ``terms``, each its size."""
+        return cls.UNSOLVED if terms is None else reduce(
+            or_, {cls.RAISES if v > 0 else cls.LOWERS for v in terms.values()}, cls.NONE)
+
+
 def _det_signs(mats: np.ndarray) -> set[int] | None:
     """The signs of the coefficients of the determinant of a sum of ``mats``, each some positive
     amount; ``None`` where there are too many."""
@@ -106,19 +131,22 @@ def _det_signs(mats: np.ndarray) -> set[int] | None:
     return {int(np.sign(v)) * turned for _, sizes in terms.values() for v in sizes}
 
 
-def _over(change: dict[tuple, float], whole: dict[tuple, float]) -> set[int] | None:
-    """The signs of the terms of ``change`` over ``whole``, positive at any steady state that
-    lasts, without what both are a multiple of (A growing by itself less what is lost of it, for
-    what only turns it from state to state); ``None`` where that shows nothing."""
-    if not whole or len(change) + len(whole) > _MOST_SHARED:
-        return None
+def _over(change: dict[tuple, float], whole: dict[tuple, float]) -> Effect:
+    """The effect of a ``change`` of terms of both signs over the ``whole``, positive at any
+    steady state that lasts, without what both are a multiple of (A growing by itself less what is
+    lost of it, for what only turns it from state to state)."""
+    if len(change) + len(whole) > _MOST_SHARED:
+        return Effect.UNSOLVED
+    if not whole:
+        return Effect.EITHER
     some = np.nonzero(np.any([*change, *whole], 0))[0]
     over = sympy.ring([f"x{i}" for i in some], sympy.QQ)[0]
     top, low = (over.from_dict({tuple(of[i] for i in some): sympy.QQ(round(v * 5040), 5040)
                                 for of, v in its.items()}) for its in (change, whole))
     both = top.gcd(low)
-    top, low = ({1 if v > 0 else -1 for v in x.quo(both).values()} for x in (top, low))
-    return {v * w for v in top for w in low} if len(low) == 1 else None
+    top, low = top.quo(both), low.quo(both)
+    return {Effect.RAISES: Effect.of(top), Effect.LOWERS: Effect.of(-top)}.get(
+        Effect.of(low), Effect.EITHER)
 
 
 #: The most terms the change of a flux is summed over: past it an input is unsigned.
@@ -1183,9 +1211,6 @@ class Network(Reactions):
         self.rounds: list[np.ndarray] | None = None
         self.shed: np.ndarray | None = None
         self.stay: np.ndarray | None = None
-        #: The agents whose sign took too many terms (:data:`_MOST_TERMS`).
-        self.unsolved: list[Agent] = []
-        self.lost = False
         #: Whether its rows make too many forms to follow (:data:`_MOST_SPECIES`).
         self.large = self.large or len(self.species) > _MOST_SPECIES
         #: The rows that drive the reaction, or make it, and those that only use one thing up, by
@@ -1315,18 +1340,16 @@ class Network(Reactions):
             for on in (self.on, self.on & ~self._on_others(composed)))
         self._turn_over()
 
-    def sign(self, x: Agent, rows: set[int] | None = None) -> int | None:
-        """The sign more of ``x``, in each form it stands for, drives the reaction with: that of
-        the change of its flux at steady state, whatever the rates; ``None`` where that may go
-        either way or nothing changes. What the rows start from flows in and everything flows out
-        at one rate, but the forms of a molecule going round (:meth:`_rounds`): more of one is more
-        of them all. The flux is the least any product flows out with, for each time the reaction
-        makes it. Of what the reaction takes or makes, ``rows`` alone see more of it, and of a
-        complex only those naming its molecule (more CSK{!SRC} is no more SRC for a row naming SRC
-        alone)."""
+    def sign(self, x: Agent, rows: set[int] | None = None) -> Effect:
+        """What more of ``x``, in each form it stands for, does to the reaction: the change of its
+        flux at steady state, whatever the rates. What the rows start from flows in and everything
+        flows out at one rate, but the forms of a molecule going round (:meth:`_rounds`): more of
+        one is more of them all. The flux is the least any product flows out with, for each time the
+        reaction makes it. Of what the reaction takes or makes, ``rows`` alone see more of it, and
+        of a complex only those naming its molecule (more CSK{!SRC} is no more SRC for a row naming
+        SRC alone)."""
         if self.large:
-            return None
-        self.lost = False
+            return Effect.EITHER
         forms, limiting, name = self._forms(x), self._limiting(), _n(x.name)
         spent = np.ones(len(self.plain[0]), bool)
         if beside := {m[0] for i in forms for m in self.species[i]} - {name}:
@@ -1336,26 +1359,25 @@ class Network(Reactions):
                     spent = self.plain[0][:, forms].sum(1) >= 0
                 rows = named if rows is None else rows & named
 
-        def one(ways: Iterable[set[int] | None]) -> int | None:
-            on: set[int] = set()
+        def of_all(ways: Iterable[Effect]) -> Effect:
+            on = Effect.NONE
             for way in ways:
-                if way is None or len(on := on | way) > 1:
-                    return None
-            return on.pop() if on else 0
+                if (on := on | way) and on.sign is None:
+                    break
+            return on
 
-        told = one(self._flux(forms, rows, w, spent=spent) for w in limiting)
-        if told is None and spent.all():
-            told = one(self._settled(i, rows, w) for i in forms for w in limiting)
-        if told is None and self.lost:
-            self.unsolved.append(x)
-        return told or None
+        told = of_all(self._flux(forms, rows, w, spent=spent) for w in limiting)
+        if told and told.sign is None and spent.all():
+            its = of_all(self._settled(i, rows, w) for i in forms for w in limiting)
+            told = its if not its or its.sign else told | its
+        return told
 
-    def _settled(self, x: int, rows: set[int] | None, goal: np.ndarray) -> set[int] | None:
+    def _settled(self, x: int, rows: set[int] | None, goal: np.ndarray) -> Effect:
         """As :meth:`_flux`, of the steady states where ``goal`` flows out the slowest alone, its
         terms those in how fast each reaction runs there: the ways the reactions may run at once
         are sums of a few, each some positive amount."""
         if self._stays().any():
-            return None
+            return Effect.EITHER
         net, takes, *_, row, _ = self.plain
         (m, n), shed = net.shape, self._sheds()
         rounds = np.array(self._rounds()).reshape(-1, n)
@@ -1372,11 +1394,10 @@ class Network(Reactions):
         ways = _kept(np.vstack([np.hstack([least, -np.eye(len(least))]), np.hstack(
             [makes[:, goes].T, np.zeros((len(goes), len(least)))])]), 400)
         if ways is None:
-            self.lost = True
-            return None
+            return Effect.UNSOLVED
         ways = ways[:, :len(makes)]
         if not (ways @ makes @ goal > _NONE).any():
-            return set()
+            return Effect.NONE
         amount = np.where(round_, 0, ways @ makes)
         amount[:, goes] = ways[:, len(makes) - len(goes):]
         flows_in = rows is None and moved[x]
@@ -1388,7 +1409,7 @@ class Network(Reactions):
             before = before | ((takes[(net[:, before] != 0).any(1)] > 0).any(0) & moved)
         on = np.nonzero(after & before & (amount > _NONE).any(0))[0]
         if flows_in and x not in on:
-            return set() if x not in np.nonzero(after & before)[0] else None
+            return Effect.EITHER if (after & before)[x] else Effect.NONE
         held = rounds[:, on][_each_apart(rounds[:, on])]
         at = _each_apart(held.T)
         mats = np.zeros((len(ways), len(on) + 1, len(on) + 1))
@@ -1402,10 +1423,9 @@ class Network(Reactions):
             mat[at, :-1] = held * of[on]
             mat[at, -1] = -held[:, on == x].sum(1) if flows_in else 0
             mat[-1, -1] = -goal[x] * flows_in
-        if (signs := _det_signs(mats)) is None:
-            self.lost = True
         by = np.sign(np.linalg.det(held[:, at])) if at else 1
-        return signs and {int(v * by) for v in signs}
+        signs = _det_signs(mats)
+        return Effect.of(signs if signs is None else {v: v * by for v in signs})
 
     def drives(self, k: int, xs: Iterable[Agent]) -> bool:
         """Whether row ``k``, and those it turns an enzyme with, turning faster changes at steady
@@ -1416,7 +1436,7 @@ class Network(Reactions):
             return True
         rows, its = self.round[k], self.narrowed
         return self._turned_by(rows) and its._turned_by(rows) or any(
-            its._flux(None, rows, 0 * self.products[0], self.counted(x)) != set() and
+            its._flux(None, rows, 0 * self.products[0], self.counted(x)) and
             its._turned_by(rows, [x]) for x in xs if not self.turned[self._forms(x)].any())
 
     def between(self, k: int, xs: Iterable[Agent]) -> bool:
@@ -1584,11 +1604,11 @@ class Network(Reactions):
 
     def _flux(self, forms: Iterable[int] | None, rows: set[int] | None, goal: np.ndarray,
               seen: Iterable[int] = (), spent: np.ndarray | None = None,
-              back: np.ndarray | None = None, held: np.ndarray | None = None) -> set | None:
+              back: np.ndarray | None = None, held: np.ndarray | None = None) -> Effect:
         """The signs of the terms of the change of how much of ``goal`` flows out, or of how much
         there is of the species ``seen`` in all, with more of the ``forms``, or with the ``rows``
         turning faster, given ``back`` what they use up of these, counting what the rows use up of
-        the forms only where ``spent``; ``None`` where there are too many to tell. By Cramer's rule
+        the forms only where ``spent``. By Cramer's rule
         each term has every species between turn one of the reactions taking it, or flow out, and
         the input one too, no two the same; its size is the product of these rates, so only terms of
         the same rates can cancel. What goes round flows in and out ever slower: only the terms with
@@ -1646,7 +1666,7 @@ class Network(Reactions):
             before = before | np.array([x in on and (on[x] & before).any() for x in range(n)])
         between = [x for x in turns if after[x] and before[x]]
         if not between or not drive:
-            return set()
+            return Effect.NONE
         kept = [w[between] for w in self._rounds() if w[between].any()]
         # What flows in of a product is none of what the reaction makes.
         out = np.concatenate([np.zeros(flows - len(read)), read.sum(1), goal,
@@ -1681,14 +1701,9 @@ class Network(Reactions):
             return {tuple(map(int, of)): v for of, v in zip(by, np.bincount(same.ravel(), size))
                     if abs(v) > 1e-6}
 
-        if (total := summed(drive)) is None:
-            self.lost = True
-            return None
-        if len(signs := {int(np.sign(v)) for v in total.values()}) < 2:
-            return signs
-        whole = summed([]) or {}
-        self.lost |= len(total) + len(whole) > _MOST_SHARED
-        return _over(total, whole) or signs
+        if (effect := Effect.of(total := summed(drive))) is Effect.EITHER:
+            return _over(total, summed([]) or {})
+        return effect
 
     def _between(self, net: np.ndarray) -> np.ndarray:
         """What only the reactions ``net`` beside the steps make, using it up, and take."""
@@ -1724,19 +1739,19 @@ class Network(Reactions):
         ``x``."""
         of = np.isin(np.arange(len(self.species)), self._forms(x))
         held = [None, *([of & self.took] if (of & self.took).any() else [])]
-        return self.large or all(any(self._flux(None, self.round[k], w, back=of, held=on) != set()
+        return self.large or all(any(self._flux(None, self.round[k], w, back=of, held=on)
                                      for w in self._limiting()) for on in held)
 
     def alone(self, k: int) -> bool:
         """Whether row ``k`` changes the flux of the reaction given how much there is of each form
         of what the rows only turn round."""
-        return any(self._flux(None, self.round[k], w, held=sum(self._rounds(), 0 * w) > 0) != set()
+        return any(self._flux(None, self.round[k], w, held=sum(self._rounds(), 0 * w) > 0)
                    for w in self._limiting())
 
     def counts(self, x: Agent, read: Iterable[Agent]) -> bool:
         """Whether more of ``x`` changes the flux of the reaction, or how much there is of another
         amount ``read``, or it goes round by rows that each would (:meth:`alone`)."""
-        return self.large or any(self._flux(self._forms(x), None, w, held=held) != set()
+        return self.large or any(self._flux(self._forms(x), None, w, held=held)
                                  for held in (None, self._kept_of([x, *read]))
                                  for w in self._limiting())
 
@@ -1744,7 +1759,7 @@ class Network(Reactions):
         """Whether the ``rows`` turning faster changes the flux of the reaction, ``given`` how much
         there is of these, where the rows only turn them round."""
         return len(self.plain[0]) > 0 and any(
-            self._flux(None, rows, w, held=self._kept_of(given)) != set() for w in self._limiting())
+            self._flux(None, rows, w, held=self._kept_of(given)) for w in self._limiting())
 
     def _kept_of(self, xs: Iterable[Agent]) -> np.ndarray:
         """The forms of the amounts kept (:meth:`_rounds`) that any of ``xs`` is one of."""

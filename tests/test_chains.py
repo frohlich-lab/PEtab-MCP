@@ -2276,6 +2276,10 @@ def test_a_reaction_makes_no_partner_of_a_binding_it_leaves_out():
             "Conversion", scheme.format("obj_to_1_1() + "), "k", policy="fold"))
 
 
+_NONE, _RAISES, _LOWERS, _UNSOLVED = (
+    influence.Effect[name] for name in ("NONE", "RAISES", "LOWERS", "UNSOLVED"))
+
+
 def _network(over, rows, step=-1):
     """The network of ``over``, its reaction row ``step``'s."""
     taken, made = taken_and_made(over[step])
@@ -2312,14 +2316,15 @@ def test_signs_are_kept_per_statement_not_per_grounding():
         return tuple(stmts)
 
     influence._known.clear()
-    for target, sign in (("S", -1), ("S_oe", None), ("S", -1)):
+    for target, effect in (("S", _LOWERS), ("S_oe", _NONE), ("S", _LOWERS)):
         net = _network(over(f"x: T inhibits {target}", "p: S phosphorylates T at Y1",
                             grounded=("S", "S_oe")), ["x", "p"])
-        assert (net.drives(0, []), net.sign(Agent("T"), {0})) == (sign is not None, sign)
-    for conversion, sign in (("r1: M3 -> M1 + M2 by E", 1), ("r1: M2 + M3 -> M1 by E", -1),
-                             ("r1: M3 -> M1 + M2 by E", 1)):
+        assert (net.drives(0, []), net.sign(Agent("T"), {0})) == (bool(effect), effect)
+    for conversion, effect in (("r1: M3 -> M1 + M2 by E", _RAISES),
+                               ("r1: M2 + M3 -> M1 by E", _LOWERS),
+                               ("r1: M3 -> M1 + M2 by E", _RAISES)):
         net = _network(over(conversion, "p: K phosphorylates M2 at S1"), ["r1", "p"])
-        assert net.sign(Agent("E")) == sign
+        assert net.sign(Agent("E")) is effect
 
 
 @pytest.mark.parametrize("sites, kinds, unsolved, unfollowed", [
@@ -2336,6 +2341,32 @@ def test_a_chain_of_too_many_forms_is_unsigned_not_refused(sites, kinds, unsolve
     assert (bool(end.unsolved), end.unfollowed) == (unsolved, unfollowed)
 
 
+@pytest.mark.parametrize("most", [influence._MOST_TERMS, 20])
+def test_a_network_answers_alike_however_often_it_is_asked(most, monkeypatch):
+    """What is asked of it, and what of that takes too many terms, changes no later answer."""
+    monkeypatch.setattr(influence, "_MOST_TERMS", most)
+    over = tuple(stmts_from_json([with_defaults(_row(r)["statement"]) for r in (
+        "a: K phosphorylates S at S1", "b: J phosphorylates S at S2",
+        "c: P dephosphorylates S at S1", "z: S{pS1, pS2} phosphorylates T at Y1")]))
+    xs = [Agent(name) for name in "KJPS"]
+
+    def answers(net, order):
+        got = {i: (net.sign(xs[i]), net.counts(xs[i], xs), net.takes_part(xs[i]),
+                   i < 3 and net.drives(i, xs)) for i in order}
+        return [got[i] for i in range(4)]
+
+    def anew():
+        influence._known.clear()
+        return _network(over, ["a", "b", "c", "z"])
+
+    net = anew()
+    first = answers(net, range(4))
+    assert [effect for effect, *_ in first] == (
+        [_UNSOLVED] * 4 if most == 20 else [_RAISES, _RAISES, _LOWERS, _RAISES])
+    assert answers(net, range(4)) == answers(net, (3, 1, 0, 2)) == answers(
+        anew(), (2, 3, 0, 1)) == first
+
+
 def test_a_dimer_forms_alike_whatever_its_halves_carry():
     """Two receptors that differ meet either way round, and a ligand on either half of a dimer is
     one of its two ways on: else EGF, turning EGFR{pY1068} over, would lower what it raises."""
@@ -2344,7 +2375,7 @@ def test_a_dimer_forms_alike_whatever_its_halves_carry():
         "t: EGFR{!EGFR} autophosphorylates at Y1068",
         "z: EGFR{pY1068} phosphorylates SHC at Y317")]))
     net = _network(over, ["l", "d", "t", "z"])
-    assert net.sign(over[0].members[0]) == 1
+    assert net.sign(over[0].members[0]) is _RAISES
     of = {tuple(sorted(r["reactants"])): 0.0 for r in net.model.reactions}
     for r, scale, row in zip(net.model.reactions, net.scale, net.row):
         if row == 1 and len(r["reactants"]) == 2:
@@ -2357,7 +2388,7 @@ def test_what_lowers_the_product_does_so_where_it_stays():
     it."""
     over = tuple(stmts_from_json([with_defaults(_row(r)["statement"]) for r in (
         "a: A increases A", "d: P phosphorylates A at S1")]))
-    assert _network(over, ["a", "d"]).sign(over[1].enz) == 1
+    assert _network(over, ["a", "d"]).sign(over[1].enz) is _RAISES
 
 
 def test_a_by_product_other_rows_make_tells_nothing_of_the_reaction():
@@ -2365,12 +2396,11 @@ def test_a_by_product_other_rows_make_tells_nothing_of_the_reaction():
     over = tuple(stmts_from_json([with_defaults(_row(r)["statement"]) for r in (
         "a: C + ATP -> B + ADP by G", "b: C + NADH -> B + NAD by G",
         "c: A{-pS1} + ATP -> A{pS1} + ADP by F")]))
-    assert _network(over, ["a", "b", "c"]).sign(over[1].obj_from[1]) == 1
+    assert _network(over, ["a", "b", "c"]).sign(over[1].obj_from[1]) is _RAISES
 
 
 def _row_signs(over, rows):
-    """The signs the flux of the last's reaction changes with as each row but it turns faster;
-    ``None`` where either may be."""
+    """What each row but the last, turning faster, does to the flux of the last's reaction."""
     net = _network(over, rows)
     return [net._flux(None, {j}, *net._limiting()) for j in range(len(over) - 1)]
 
@@ -2383,9 +2413,9 @@ def test_a_degradation_takes_its_complex_apart_and_feeds_nothing():
 
     influence._known.clear()
     rows = ("b: X binds K", "d: K{!X} is degraded", "p: X{!K} phosphorylates S at S1")
-    assert _row_signs(over(*rows), ["b", "d", "p"])[1] == {-1}
+    assert _row_signs(over(*rows), ["b", "d", "p"])[1] is _LOWERS
     rows = ("d: D decreases A", "c: A -> K", "r: K phosphorylates E at S1")
-    assert _row_signs(over(*rows), ["d", "c", "r"]) == [{-1}, {1}]
+    assert _row_signs(over(*rows), ["d", "c", "r"]) == [_LOWERS, _RAISES]
     net = influence.reactions(over(*rows))
     assert [net.fed(Agent(x), k) for k, x in enumerate("AAK")] == [set(), set(), {1}]
 
@@ -2396,24 +2426,24 @@ _E9, _J10 = "e: E phosphorylates K at S9", "j: J phosphorylates K{pS9} at S10"
 @pytest.mark.parametrize("rows, signs", [
     # What drains the K a path brought takes back no more than it brought.
     (("a: A -> K by E", "j: J phosphorylates K at S9", "d: D decreases K{pS9}", "p: K"),
-     [{1}, {-1}, {-1}]),
+     [_RAISES, _LOWERS, _LOWERS]),
     # A mark that leads to a loss lowers what acts in any state (GSK3B's on MYC, before FBXW7's).
     ((_E9, "j: J phosphorylates K{pS9} at S10", "d: D decreases K{pS10}", "p: K"),
-     [{-1}, {-1}, {-1}]),
-    ((_E9, "b: K{pS9} binds L", "d: D decreases K{!L}", "p: K"), [{-1}, {-1}, {-1}]),
+     [_LOWERS, _LOWERS, _LOWERS]),
+    ((_E9, "b: K{pS9} binds L", "d: D decreases K{!L}", "p: K"), [_LOWERS, _LOWERS, _LOWERS]),
     ((_E9, "m: K{pS9} moves from cytoplasm to nucleus", "d: D decreases K{@nucleus}",
-      "p: K{@cytoplasm}"), [{-1}, {-1}, set()]),
+      "p: K{@cytoplasm}"), [_LOWERS, _LOWERS, _NONE]),
     # ... nor gives back the K{-pS9} E used up, by a loss of K that J's K{pS9} escapes.
-    ((_E9, _J10, "d: D decreases K{-pS10}", "p: K{-pS9}"), [{-1}, set(), {-1}]),
+    ((_E9, _J10, "d: D decreases K{-pS10}", "p: K{-pS9}"), [_LOWERS, _NONE, _LOWERS]),
     (("a: A -> K by E", "j: J phosphorylates K at S9", "m: K moves from cytoplasm to nucleus",
-      "d: D decreases K{pS9, @nucleus}", "p: K{@cytoplasm}"), [{1}, set(), {-1}, set()]),
+      "d: D decreases K{pS9, @nucleus}", "p: K{@cytoplasm}"), [_RAISES, _NONE, _LOWERS, _NONE]),
     # A, given back as it starts, the state J took it in, is put back.
     (("j: J phosphorylates A at S1", "a: A{pS1} -> B by U", "b: B -> A by V", "p: A{-pS1}"),
-     [{-1}, {1}, {1}]),
-    (("a: E + S{pS1} -> ES", "b: ES -> E + S", "p: S{-pS1}"), [{1}, {1}]),
+     [_LOWERS, _RAISES, _RAISES]),
+    (("a: E + S{pS1} -> ES", "b: ES -> E + S", "p: S{-pS1}"), [_RAISES, _RAISES]),
     # Of three binding each other, one may be kept from the second by the third.
-    (("a: X -> Z by E", "b: X binds L binds Y", "p: X{~L}"), [None, None]),
-    (("a: E decreases Y", "b: X binds L binds Y", "p: Y{~X}"), [None, None]),
+    (("a: X -> Z by E", "b: X binds L binds Y", "p: X{~L}"), [_UNSOLVED, _UNSOLVED]),
+    (("a: E decreases Y", "b: X binds L binds Y", "p: Y{~X}"), [_UNSOLVED, _UNSOLVED]),
 ])
 def test_a_path_gives_back_nothing_it_took_and_takes_nothing_it_gave(rows, signs):
     over = tuple(stmts_from_json([with_defaults(_row(r)["statement"]) for r in (

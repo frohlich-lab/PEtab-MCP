@@ -95,6 +95,7 @@ from pysb.pattern import match_complex_pattern
 
 from .errors import MechanismError
 from .influence import (
+    Effect,
     Network,
     Reactions,
     alone,
@@ -953,9 +954,9 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
         taken, formed = ({i for x in xs for i in net.forms(x)} for xs in (
             takes, [m for m, e in composed.makes if e > 0]))
 
-        for agent, _, sign in drivers:
+        for agent, _, effect in drivers:
             if not taken & net.forms(agent) and name_key(agent) in read_by:
-                stated.setdefault(RECORDED[sign], []).append(agent)
+                stated.setdefault(RECORDED[effect.sign], []).append(agent)
         uses = [taken_and_made(row)[0] for row in chain]
         def shown(xs: Iterable[Agent]) -> set[int]:
             return net.told(xs, acts, uses, [*map(_subjects, chain)])
@@ -1072,11 +1073,11 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
             rules=(rule.name,),
             parameters=tuple(p.name for p in params.values()),
             implied={kind: [a.to_json() for a in given] for kind, given in stated.items()},
-            drivers=tuple({"agent": a.to_json(), "rows": by, "sign": sign}
-                          for a, by, sign in drivers),
+            drivers=tuple({"agent": a.to_json(), "rows": by, "sign": effect.sign}
+                          for a, by, effect in drivers),
             unfollowed=net.large,
-            unsolved=tuple(dict.fromkeys(
-                _agent_said(a) for a in net.unsolved if name_key(a) in position)),
+            unsolved=tuple(dict.fromkeys(_agent_said(a) for a, _, effect in drivers if (
+                Effect.UNSOLVED in effect) and name_key(a) in position)),
             steps=tuple(rows[i] for i in sorted(steps)),
             reaction=composed.to_json(),
             folded=tuple(sorted(folded)),
@@ -1362,13 +1363,13 @@ def _left_from(stmts) -> dict[str, set[str]]:
 
 def _coarse_grained(
     over: tuple[Statement, ...], prefix: str, model: pysb.Model, joint: Joint
-) -> tuple[list[tuple[Agent, list[str], int | None]], Composed, set[str], set[int],
+) -> tuple[list[tuple[Agent, list[str], Effect]], Composed, set[str], set[int],
            dict[int, set[int]], tuple[list[list[Agent]], set[int]], Network, tuple[list, list]]:
     """The rows ``over`` of joint binding ``prefix`` under its scheme ``joint``: those whose
     reactions the scheme's adds up its steps (:meth:`influence.Reactions.add_up`), the rest driving
     it, a row changing a catalyst folded away with it (MEK of RAF -> MEK -> ERK). Returns the
-    drivers, ``(agent, rows, sign)``, each with the rows it drives the reaction by and the sign it
-    does (:meth:`influence.Network.sign`; None where both); the scheme's reaction; the
+    drivers, ``(agent, rows, effect)``, each with the rows it drives the reaction by and what more
+    of it does to that (:meth:`influence.Network.sign`); the scheme's reaction; the
     molecules folded away (:func:`_folded`); the steps; the ways back
     (:meth:`influence.Reactions.ways_back`); what each row acts by (:func:`_acts`); the
     rows' network; and the reaction's two sides. Refused: a conversion half written
