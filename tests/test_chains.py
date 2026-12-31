@@ -3040,7 +3040,8 @@ _CORPUS += [(*case, True) for case in [
     (("k1: K1 phosphorylates S at S1", "k2: K2 phosphorylates S at S2",
       "k3: K3 phosphorylates S at S3", "k4: K4 phosphorylates S at S4",
       "p1: P1 dephosphorylates S at S1", "p2: P2 dephosphorylates S at S2",
-      "p3: P3 dephosphorylates S at S3", "c: S{pS1, pS2, pS3, pS4} -> R"),
+      "p3: P3 dephosphorylates S at S3", "p4: P4 dephosphorylates S at S4",
+      "c: S{pS1, pS2, pS3, pS4} -> R"),
      "S(S1='u', S2='u', S3='u', S4='u') >> R() @ k", [], [],
      "its rows make more forms, or ways through them, than a binding follows"),
     # What a rule gives back, however it is written.

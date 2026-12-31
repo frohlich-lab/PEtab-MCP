@@ -54,11 +54,13 @@ def _kept(net: np.ndarray, most: int = _MOST_PAIRS) -> np.ndarray | None:
     and none counts all the columns that another does. Of the changes of a network's reactions they
     are the amounts all of them keep; of these on their side, the elementary flux modes. Line by
     line of ``net``: of the ways so far, those that add up to nothing there too, and of each two of
-    unlike sign there the sum that does, but where a third is part of it. ``None`` past ``most``
-    such pairs at once."""
-    ways = np.eye(net.shape[1], dtype=np.int64)
-    for line in _in_wholes(net):
-        made, on = ways @ line, (ways > 0).astype(np.float32)
+    unlike sign there the sum that does, but where a third is part of it; the line of the fewest
+    such pairs next, whatever order they are in. ``None`` past ``most`` pairs at once."""
+    ways, lines = np.eye(net.shape[1], dtype=np.int64), _in_wholes(net)
+    while len(lines):
+        each = ways @ lines.T
+        line = ((each > 0).sum(0) * (each < 0).sum(0)).argmin()
+        made, on, lines = each[:, line], (ways > 0).astype(np.float32), np.delete(lines, line, 0)
         up, down = np.nonzero(made > 0)[0], np.nonzero(made < 0)[0]
         if len(up) * len(down) > most or ways.max(initial=0) > _MOST_TURNS:
             return None

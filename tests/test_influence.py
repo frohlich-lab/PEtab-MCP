@@ -83,6 +83,9 @@ def test_too_many_ways_are_not_followed():
     assert len(I._kept(_exchanges(5))) == 2 ** 6
     assert I._kept(_exchanges(5), 50) is None
     assert I._kept(_exchanges(40)) is None
+    # What flows in and out at its ends keeps none of the 2 ** 40 between, whatever comes first.
+    inner = _exchanges(40)[:, 2:-2]
+    assert len(I._kept(inner)) == len(I._kept(inner[np.r_[1:39, 0, 39]])) == 0
     closed = np.vstack([net := _exchanges(40), -net.sum(0)])
     assert (I._kept(closed.T) == 1).all()
 
