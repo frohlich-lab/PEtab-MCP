@@ -27,6 +27,7 @@ from pathlib import Path
 from conftest import confirmed
 from fastmcp.exceptions import ToolError
 
+from petab_mcp import influence
 from petab_mcp import operations as O
 from petab_mcp import parameters as P
 from petab_mcp.constants import DEFAULT_AUTO_FIT_STARTS, MAX_FIT_STARTS_FACTOR
@@ -2395,8 +2396,10 @@ def test_a_row_bound_alone_too_is_refused_under_the_binding_that_is_stuck(tmp_pa
     assert "which nothing forms" in out["error"] or "never fire" in out["error"], out["error"]
 
 
-def test_a_chain_too_big_to_sign_says_its_signs_are_its_rates(tmp_path):
+def test_a_chain_too_big_to_sign_says_its_signs_are_its_rates(tmp_path, monkeypatch):
     """Its rows are followed, but the change of its flux has too many terms to add up."""
+    monkeypatch.setattr(influence, "_MOST_TERMS", 100)
+    influence._known.clear()
     at = range(1, 5)
     rows = [*(f"b{i}: K{i} phosphorylates S at S{i}" for i in at),
             f"z: S{{{', '.join(f'pS{i}' for i in at)}}} phosphorylates T at Y1"]
