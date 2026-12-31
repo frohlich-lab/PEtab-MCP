@@ -1776,23 +1776,23 @@ class Network(Reactions):
             for x in xs if not self.turned[self._forms(x)].any()) and its.turned_by(rows, True)
 
     def between(self, k: int, xs: Iterable[Agent]) -> bool:
-        """Whether row ``k``, and those it turns an enzyme with, only turn one amount the rate
-        reads into another: a molecule the reaction takes, or one of ``xs``, each with one form."""
+        """Whether row ``k``, with those it turns an enzyme with, changes only what the rate reads
+        (``xs``, each of one form, none a product), or turns that or what the reaction takes into
+        another such amount."""
         if self.large:
             return False
         net, row = self.flow.net, self.flow.row
         its = net[np.isin(row % self.n, list(self.round[k]))]
-        its = its * ~np.array([bool(self.turned[z]) for z in range(net.shape[1])])
         moved = (net != 0).any(0)
-        made = self.flow.made
         took: dict[tuple, list[int]] = {}
         for z in np.nonzero(self.took)[0]:
             took.setdefault(tuple(m[0] for m in self.species[z]), []).append(z)
         ways = [*took.values(), *map(self._forms, xs)]
         read = np.isin(np.arange(net.shape[1]), [
-            z for way in ways for z in way if sum(moved[way]) == 1]) & ~made
-        return bool(len(its)) and all(
-            (r < 0).any() and (r > 0).any() and read[r != 0].all() for r in its)
+            z for way in ways for z in way if sum(moved[way]) == 1]) & ~self.flow.made
+        on = (its != 0).any(0)
+        return bool(on.any()) and bool(read[on].all()) and bool(
+            (its < 0).any() and (its > 0).any() or not self.took[on].any())
 
     def flows_in(self, x: Agent) -> bool:
         """Whether any form of ``x`` is there but by these rows."""

@@ -250,10 +250,11 @@ Principles to hold onto when extending this package.
   unsigned too, and the edit says so. A row beside the steps is refused where, running steadily,
   turning faster it changes neither that flux nor how much there is of anything the rate reads
   (CKB's `CRE + ATP -> PCR + ADP` with CKM's way back, beside PFKL, unless the rate reads CRE or
-  PCR), and where all it does is turn what the rate reads or the reaction takes into another such
-  amount (`PYR -> ALA by GPT`, `ALA -> PYR by GPT2` beside `PYR + NADH -> LAC + NAD by LDHA`, `ALA
-  inhibits LDHA`, the rate reading ALA). So is a rate reading an amount that counts both what the
-  reaction takes and what it makes (S, beside `S{-pS1}
+  PCR), and where all it changes is what the rate reads (`K decreases G` beside `G increases E`, the
+  rate reading G), or it only turns that or what the reaction takes into another such amount (`PYR
+  -> ALA by GPT`, `ALA -> PYR by GPT2` beside `PYR + NADH -> LAC + NAD by LDHA`, `ALA inhibits
+  LDHA`, the rate reading ALA). So is a rate reading an amount that counts both what the reaction
+  takes and what it makes (S, beside `S{-pS1}
   -> S{pS1}`, or `S + X -> SX` written as a bond), but for an enzyme turning its own kind in any
   state. A partner a row asks for need be bound by none of its binding's rows. A row beside may be
   undone by another, and drives the reaction by an amount the rate reads only where it would change

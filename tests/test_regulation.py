@@ -325,7 +325,7 @@ def test_a_seed_meets_a_chain_however_many_seeds_the_server_adds():
 def test_a_read_amount_may_be_seeded_from_the_conditions():
     """M, read by its role and taken away by a folded row, is no
     constant a seed must not vary."""
-    rows = [_row(r)["statement"] for r in ("d: X decreases M", "p: M phosphorylates E at S1")]
+    rows = [_row(r)["statement"] for r in ("d: M -> W by X", "p: M phosphorylates E at S1")]
     _chain(rows, "k*enz_1/(1+subj_0)", seeds=[("M", Agent("M"), "dose")], targets=["dose"])
 
 
@@ -1499,7 +1499,7 @@ def test_a_seed_or_a_source_of_the_ligand_a_folded_binding_reads_builds():
 
 def test_a_seed_of_what_a_folded_row_takes_away_and_the_rate_reads_is_its_amount():
     """M, its loss folded into the rate reading it, starts at its seed."""
-    rows = [_row(r)["statement"] for r in ("d: X decreases M", "p: M phosphorylates E at S1")]
+    rows = [_row(r)["statement"] for r in ("d: M -> W by X", "p: M phosphorylates E at S1")]
     _chain(rows, "k*enz_1/(1+subj_0)", seeds=[("M", Agent("M"), 1.0), ("X", Agent("X"), 1.0)])
 
 

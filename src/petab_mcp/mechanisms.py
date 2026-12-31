@@ -1008,9 +1008,19 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                 f"{[rows[k] for k in its]} do changes neither how fast `{joint.line.text}` runs "
                 "nor, in a way that would, anything its rate reads: "
                 + (f"read what they do change ({more}), or " if more else "") + _ONE_FORM)
+        beside = [k for k in range(len(chain)) if k not in steps]
+        if between := [k for k in beside if net.between(k, read)]:
+            moved = {name_key(x): x for k in between for t, m in [taken_and_made(chain[k])]
+                     for x in [*t, *(y for y, _ in m)]}
+            raise MechanismError(
+                f"binding {prefix!r}: all that rows {[rows[k] for k in between]} change is what its "
+                f"rate reads or its reaction takes ({', '.join(map(_agent_said, moved.values()))}): "
+                "given how much of that there is, they change nothing. Read what drives them in "
+                "place of that, or bind them apart")
         if apart:
             its = {name_key(x): x for x in [*(x for k in apart for x in acts[k]), *agents.values()]}
-            by = [(x, stand([*read, x])) for x in its.values() if not net.midway(x)]
+            by = [(x, stand([*read, x])) for x in its.values() if not net.midway(x)
+                  and not any(net.between(k, [*read, x]) for k in beside)]
             k, of = next(((k, of) for k in apart if (of := [x for x, on in by if k in on])),
                          (apart[0], []))
             # That which most of them go by first.
@@ -1029,14 +1039,6 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                    if of else "it acts by nothing a rate reads: bind it "
                    + "".join(f"and the rows making or taking {x.name} " for x in acts[k][:1])
                    + "apart"))
-        if between := [k for k in range(len(chain)) if k not in steps and net.between(k, read)]:
-            moved = {name_key(x): x for k in between for t, m in [taken_and_made(chain[k])]
-                     for x in [*t, *(y for y, _ in m)]}
-            raise MechanismError(
-                f"binding {prefix!r}: all that rows {[rows[k] for k in between]} do is turn what "
-                "its reaction takes or its rate reads already "
-                f"({', '.join(map(_agent_said, moved.values()))}) into each other: read what turns "
-                "them in place of what they make, or bind them apart")
         if idle := next((x for x in read if not (
                 net.counts(x) or net.forms(x) & (taken | formed))), None):
             raise MechanismError(
