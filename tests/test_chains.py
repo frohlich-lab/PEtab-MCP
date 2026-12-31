@@ -2369,7 +2369,7 @@ def test_a_network_answers_alike_however_often_it_is_asked(most, monkeypatch):
         return _network(over, ["a", "b", "c", "z"])
 
     net = anew()
-    assert net.narrowed is net
+    assert net.narrowed is net.flow
     first = answers(net, range(4))
     effects = [effect for effect, *_ in first]
     assert _UNSOLVED in effects if most == 20 else effects == [_RAISES, _RAISES, _LOWERS, _RAISES]
@@ -2449,9 +2449,9 @@ def test_a_determinant_is_all_its_products_added_up(seed, monkeypatch):
 
 def _row_signs(over, rows):
     """What each row but the last, turning faster, does to the flux of the last's reaction."""
-    net = _network(over, rows)
-    effects = [net._flux(None, {j}, *net._limiting()) for j in range(len(over) - 1)]
-    assert [net._moves(None, {j}, *net._limiting()) for j in range(len(over) - 1)] == [
+    flow = _network(over, rows).flow
+    effects = [flow.flux(None, {j}, *flow.limiting) for j in range(len(over) - 1)]
+    assert [flow.moves(None, {j}, *flow.limiting) for j in range(len(over) - 1)] == [
         bool(effect) for effect in effects]
     return effects
 
