@@ -241,16 +241,19 @@ def _all_observables(model: pysb.Model, rules) -> set[pysb.Observable]:
     }
 
 
+def _agreed(moves: set[int | None]) -> int | None:
+    """The one way every one of ``moves`` goes that is not ``0``, no change; ``0`` where none does,
+    ``None`` where one is not known or two disagree."""
+    moves = moves - {0}
+    return None if None in moves or len(moves) > 1 else moves.pop() if moves else 0
+
+
 def direction(rate: NetRate, stated: str) -> int | None:
     """How J moves as the regulator at ``stated`` rises, as :func:`mechanisms._direction` shows it
-    for each amount its pattern reads: ``0`` where it reads none J changes with, else the one way
-    every one moves it; ``None`` where one cannot be shown or two disagree."""
+    for each amount its pattern reads (:func:`_agreed`)."""
     from .mechanisms import _direction
 
-    moves = {_direction(rate.value, symbol) for symbol in rate.regulators.get(stated, ())} - {0}
-    if None in moves or len(moves) > 1:
-        return None
-    return moves.pop() if moves else 0
+    return _agreed({_direction(rate.value, x) for x in rate.regulators.get(stated, ())})
 
 
 class Sampled:
@@ -609,29 +612,36 @@ def _well_posed(value: sympy.Expr) -> bool:
     return shown(value) or (_terms(value) <= SIGN_TERMS and shown(sympy.together(value)))
 
 
+def _at_ends(names: Iterable[sympy.Symbol], ends: dict) -> Iterator[dict]:
+    """Each choice of those of ``names`` that have an upper end (``ends``, :func:`_ranged`), each at
+    it: first none. More than :data:`mechanisms.SIGN_TERMS` choices are not looked through."""
+    from .mechanisms import SIGN_TERMS
+
+    names = [s for s in names if s in ends]
+    if 2 ** len(names) > SIGN_TERMS:
+        raise ValueError(f"the ends of {', '.join(sorted(s.name for s in names))} are too many")
+    for at in product((False, True), repeat=len(names)):
+        yield {s: sympy.Float(ends[s][1]) for s, top in zip(names, at) if top}
+
+
 def _closed(value: sympy.Expr, swap: dict, ends: dict) -> Iterator[sympy.Expr]:
     """J (``value``) over the closed ranges of its names, for :func:`_well_posed` to hold of each:
     as ``swap`` writes them, which comes to every value but the upper of the two ``ends`` of each
     (:func:`_ranged`), and there, for each choice of those a pole may be reached by. What is never
     negative short of an end is not at it either, so only a pole asks for that, and only one not
     positive however far its names rise (`1 - e`, not `K + S`). Every number is the decimal it is
-    written as: `1 - a - b` is 0 at 0.7 and 0.3. ``nan`` where the choices are more than
-    :data:`mechanisms.SIGN_TERMS`."""
-    from .mechanisms import SIGN_TERMS
-
+    written as (`1 - a - b` is 0 at 0.7 and 0.3), but one that is none, `exp(-1/2)`."""
     def exact(e) -> sympy.Expr:
-        return e.xreplace({x: sympy.Rational(str(x)) for x in e.atoms(sympy.Float)})
+        return e.xreplace({x: sympy.Rational(str(x)) if x.is_Float else x.evalf() for x in e.atoms(
+            sympy.Float, sympy.Pow, sympy.Function) if x.is_number and x.is_real})
 
     value, swap = exact(value), {s: exact(e) for s, e in swap.items()}
-    ends = {s: [exact(sympy.Float(x)) for x in at] for s, at in ends.items()
-            if np.isfinite(at).all() and at[0] < at[1]}
-    risen = swap | {s: low + sympy.Dummy(nonnegative=True) for s, (low, _) in ends.items()}
+    risen = swap | {s: exact(sympy.Float(low)) + sympy.Dummy(nonnegative=True)
+                    for s, (low, _) in ends.items()}
     names = {s for pole in _poles(value, swap) if not _positive(pole.xreplace(risen))
              for s in pole.free_symbols & {*ends}}
-    if 2 ** len(names) > SIGN_TERMS:
-        yield sympy.nan
-    for at in product((False, True), repeat=len(names)):
-        yield value.xreplace(swap | {s: ends[s][1] for s, top in zip(names, at) if top})
+    for at in _at_ends(names, ends):
+        yield exact(value.xreplace(swap | {s: exact(x) for s, x in at.items()}))
 
 
 def times(problem) -> tuple[float, float] | None:
@@ -671,12 +681,14 @@ def _signed(data: dict, positions: list[str], prefix: str, span, problem=None
             # As built first: a direction shown for every value holds within the bounds, and sympy
             # loses a cascade's proof once each name is written out on them.
             forms = (True, False) if problem is not None else (True,)
-            if not any(all(map(_well_posed, on(keep)[2])) for keep in forms):
+            if not any(all(_well_posed(j) for *_, closed in on(keep) for j in closed)
+                       for keep in forms):
                 data["ill_posed"] = True
             deadline = monotonic() + ROW_SECONDS
             for s in rate.regulators if "ill_posed" not in data else ():
-                ways[s] = next((way for keep in forms if monotonic() < deadline
-                                and (way := shown(*on(keep)[:2], s)) is not None), None)
+                ways[s] = next((way for keep in forms if monotonic() < deadline and (
+                    way := _agreed({shown(r, points, s) for r, points, _ in on(keep)})
+                    ) is not None), None)
         except Exception:  # noqa: BLE001 - a sign that breaks is not shown; never a crash
             logger.exception("row %r: signing its regulators failed", prefix)
             data, ways = data | {"failed": True}, {}
@@ -728,7 +740,7 @@ def restored(data: dict) -> NetRate:
 
 
 def bounded(rate: NetRate, problem, span=None, keep: bool = False
-            ) -> tuple[NetRate, Sampled, Iterator[sympy.Expr]]:
+            ) -> list[tuple[NetRate, Sampled, Iterator[sympy.Expr]]]:
     """``rate`` with each parameter as ``problem`` holds it, J at points of its names' ranges, and J
     at their ends (:func:`_closed`): a fixed parameter at its value; an estimated one within its
     bounds, positive where its lower bound is or its scale is a log, negative where its upper bound
@@ -736,7 +748,8 @@ def bounded(rate: NetRate, problem, span=None, keep: bool = False
     they lie within the values it was signed over; a condition input over the values its conditions
     set and the model's own, which holds wherever no period sets it (a pre-equilibration with no
     condition, a measurement in no experiment); ``time`` over ``span`` (:func:`times`). A name
-    ``problem`` does not hold keeps the sign it was built with."""
+    ``problem`` does not hold keeps the sign it was built with. One for each choice of the names a
+    comparison reads put at their upper end, where it may switch (`piecewise(0, d < 1, 1)`)."""
     import pandas as pd
 
     from .problem import (
@@ -773,13 +786,17 @@ def bounded(rate: NetRate, problem, span=None, keep: bool = False
             if keep and (low > 0 or (low == 0 and not symbol.is_positive)):
                 domain[symbol.name] = (low, high if np.isfinite(high) else low + 1e6)
                 continue
-        swap[symbol], ends[symbol] = _ranged(symbol.name, low, high, domain), (low, high)
+        swap[symbol] = _ranged(symbol, low, high, domain, ends)
     if span is not None and span[0] < 0:
-        swap[TIME], ends[TIME] = _ranged(TIME.name, *span, domain), span
+        swap[TIME] = _ranged(TIME, *span, domain, ends)
     elif span is not None:
         domain[TIME.name] = span
-    value = rate.value.xreplace(swap)
-    return replace(rate, value=value), Sampled(value, domain), _closed(rate.value, swap, ends)
+    out = []
+    for at in _at_ends({s for c in rate.value.atoms(Relational) for s in c.free_symbols}, ends):
+        value = rate.value.xreplace(at)
+        on = value.xreplace(swap)
+        out.append((replace(rate, value=on), Sampled(on, domain), _closed(value, swap, ends)))
+    return out
 
 
 def _model_value(problem, pid: str) -> float:
@@ -791,18 +808,20 @@ def _model_value(problem, pid: str) -> float:
         return float("nan")
 
 
-def _ranged(name: str, low: float, high: float, domain: dict) -> sympy.Expr:
-    """A name ranging from ``low`` to ``high``, as what sympy can sign: their value where they are
-    one; where both are finite, ``low + (high - low)*u/(1 + u)`` with ``u`` never negative (so
-    `1 - e` over `e` in [0, 1] is never negative), which only nears ``high`` (:func:`_closed`);
-    else its lower bound plus a name never negative where that bound is not, its upper bound less
-    one where that is not positive, and a real name of either sign otherwise; ``domain`` gets the
-    range, where it is known, of the name it is written in."""
+def _ranged(symbol: sympy.Symbol, low: float, high: float, domain: dict, ends: dict
+            ) -> sympy.Expr:
+    """``symbol`` ranging from ``low`` to ``high``, as what sympy can sign: their value where they
+    are one; where both are finite, ``low + (high - low)*u/(1 + u)`` with ``u`` never negative (so
+    `1 - e` over `e` in [0, 1] is never negative), which only nears ``high``: ``ends`` gets the two
+    (:func:`_at_ends`); else its lower bound plus a name never negative where that bound is not, its
+    upper bound less one where that is not positive, and a real name of either sign otherwise.
+    ``domain`` gets the range, where it is known, of the name it is written in."""
     if low == high:
         return sympy.Float(low)
+    name = symbol.name
     if np.isfinite(low) and np.isfinite(high) and high > low:
         u = sympy.Symbol(f"{name}__within", nonnegative=True)
-        domain[u.name] = (1e-6, 1e6)
+        domain[u.name], ends[symbol] = (1e-6, 1e6), (low, high)
         return low + (high - low) * u / (1 + u)
     span = min(high - low, 1e6) if np.isfinite(high - low) else 1e6
     if low >= 0:
