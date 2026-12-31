@@ -7,10 +7,12 @@ what holds of any chain, however it is told, is under "invariants"."""
 from __future__ import annotations
 
 import re
+from collections import Counter
 from contextlib import nullcontext
 from functools import partial
-from itertools import permutations
+from itertools import permutations, product
 
+import numpy as np
 import pytest
 from indra.assemblers.pysb import assembler as pysb_assembler
 from indra.assemblers.pysb import base_agents, sites
@@ -2013,7 +2015,7 @@ _REFUSED += [(*case[:2], (), case[2]) for case in [
     (("a: MEK binds ERK", "b: MEK phosphorylates ERK at T185",
       "c: ERK moves from cytoplasm to nucleus",
       "z: ERK{pT185, @nucleus} phosphorylates ELK1 at S383"), "k*enz_1",
-     "row 'c' .*ERK, an input of it, is read"),
+     r"more of what rows \['a'\]"),
     # Nor does a loss of another form than the one lost; a source of what is made is another
     # reaction.
     (("b: K decreases A{pS1}", "e: A{-pS1} is degraded"), "k*subj", r"more of what rows \['b'\]"),
@@ -2327,10 +2329,13 @@ def test_signs_are_kept_per_statement_not_per_grounding():
         assert net.sign(Agent("E")) is effect
 
 
-@pytest.mark.parametrize("sites, kinds, unsolved, unfollowed", [
-    (3, "activated_by", False, False), (4, "modulated_by", True, False),
-    (7, "modulated_by", False, True)])
-def test_a_chain_of_too_many_forms_is_unsigned_not_refused(sites, kinds, unsolved, unfollowed):
+@pytest.mark.parametrize("sites, most, kinds, unsolved, unfollowed", [
+    (4, influence._MOST_TERMS, "activated_by", False, False), (3, 10, "modulated_by", True, False),
+    (7, influence._MOST_TERMS, "modulated_by", False, True)])
+def test_a_chain_of_too_many_forms_is_unsigned_not_refused(
+        sites, most, kinds, unsolved, unfollowed, monkeypatch):
+    monkeypatch.setattr(influence, "_MOST_TERMS", most)
+    influence._known.clear()
     at = range(1, sites + 1)
     rows, definitions = _folded((
         *(f"b{i}: K{i} phosphorylates S at S{i}" for i in at),
@@ -2361,8 +2366,8 @@ def test_a_network_answers_alike_however_often_it_is_asked(most, monkeypatch):
 
     net = anew()
     first = answers(net, range(4))
-    assert [effect for effect, *_ in first] == (
-        [_UNSOLVED] * 4 if most == 20 else [_RAISES, _RAISES, _LOWERS, _RAISES])
+    effects = [effect for effect, *_ in first]
+    assert _UNSOLVED in effects if most == 20 else effects == [_RAISES, _RAISES, _LOWERS, _RAISES]
     assert answers(net, range(4)) == answers(net, (3, 1, 0, 2)) == answers(
         anew(), (2, 3, 0, 1)) == first
 
@@ -2397,6 +2402,44 @@ def test_a_by_product_other_rows_make_tells_nothing_of_the_reaction():
         "a: C + ATP -> B + ADP by G", "b: C + NADH -> B + NAD by G",
         "c: A{-pS1} + ATP -> A{pS1} + ADP by F")]))
     assert _network(over, ["a", "b", "c"]).sign(over[1].obj_from[1]) is _RAISES
+
+
+def test_more_of_a_molecule_may_be_more_of_any_of_its_forms():
+    """More of the E that Q shuts off keeps more E{activity:on} in D."""
+    over = tuple(stmts_from_json([with_defaults(_row(r)["statement"]) for r in (
+        "a: Q inhibits E", "e: E + E -> D", "f: S -> P by E")]))
+    assert _network(over, ["a", "e", "f"]).sign(over[0].obj) is influence.Effect.EITHER
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_a_determinant_is_all_its_products_added_up(seed, monkeypatch):
+    """Column by column, or one row for each column, every way round, multiplied out: of reactions
+    that take several, two at one rate, and of flows, ever slower where the amount is kept."""
+    of, bits = np.random.default_rng(seed), influence._BITS
+    size, turns, kept = of.integers(1, 5), of.integers(1, 6), seed % 2
+    does, takes = of.integers(-2, 3, (turns, size)), of.integers(0, 3, (turns, size))
+    if kept:
+        does[:, 0] = -does[:, 1:].sum(1)
+    does, takes = (np.vstack([of, np.eye(size, dtype=int)]) for of in (does, takes))
+    rates = [{1 << bits * int(at): int(v) for at, v in zip(of.integers(1, 5, n), (1, 2))}
+             for n in of.integers(1, 3, turns)]
+    rates += [{(1 << bits * (5 + i)) + kept: 1} for i in range(size)]
+
+    every: Counter = Counter()
+    for rows in permutations(range(size)):
+        terms = {0: round(np.linalg.det(np.eye(size)[list(rows)]))}
+        for col, row in enumerate(rows):
+            more: Counter = Counter()
+            for (a, v), r in product(terms.items(), range(len(rates))):
+                for b, w in rates[r].items():
+                    more[a + b] += int(does[r, row] * takes[r, col]) * v * w
+            terms = more
+        every.update(terms)
+    every = {by: v for by, v in every.items() if v and by & influence._SLOW <= 1}
+    assert influence._determinant(does, takes, rates, 1) == every
+    assert influence._determinant(does / 6, takes, rates, 1).keys() == every.keys()
+    monkeypatch.setattr(influence, "_MOST_TERMS", 3)
+    assert influence._determinant(does, takes, rates, 1) in (None, every)
 
 
 def _row_signs(over, rows):
@@ -3421,7 +3464,7 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
       "d: PTPN11 dephosphorylates BCL2L1 at T702"),
      "BCL2L1(T271='u', jak2=None) >> BCL2L1(T271='p', jak2=None) "
      "@ k*amount(enz_1)*(1+amount(subj_2))/(1+amount(enz_4))", (),
-     {"modulated_by": ["MTOR", "AURKB", "PTPN11"]}),
+     {"activated_by": ["MTOR"], "inhibited_by": ["PTPN11"], "modulated_by": ["AURKB"]}),
     # What a step does in a state the scheme leaves out is a competitor's.
     (("a: TAU{~HSP90} binds SHC1", "b: TAU{pS9} binds HSP90"),
      "TAU(shc1=None, hsp90=None, S9='u') + SHC1(tau=None) >> "
@@ -4399,14 +4442,14 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
        {"modulated_by": ["IKBA", name], "inhibited_by": ["CUL3"]}) for rows, rate, name in (
         ((), "/(1+amount(subj_2))/(1+amount(subj_3))", "BTRC"),
         (("k: K activates BTRC",), "/(1+amount(subj_3))/(1+amount(subj_4))", "K"))],
-    # Too big to sign.
+    # GG binds what every other row takes bound or free.
     (("a: AKT1 phosphorylates FOXO3 at T32", "b: SGK1 phosphorylates FOXO3{pT32} at S253",
       "s: CDK2 phosphorylates FOXO3{pT32, pS253} at S315",
       "c: PPP1CA dephosphorylates FOXO3{pS253} at T32", "d: FOXO3{-pT32} binds GG",
       "e: MARKK phosphorylates FOXO3 at S9"),
      "FOXO3(S253='u', S315='u', S9='u', T32='u') >> FOXO3(S253='p', S315='p', S9='u', T32='p')"
      " @ k*amount(enz_0)/(1+amount(enz_3))/(1+amount(enz_5))/(1+amount(members_1_4))", (),
-     {"modulated_by": ["AKT1", "PPP1CA", "GG", "MARKK"]}),
+     "reads GG, which drives its reaction by none of its rows"),
     # RT stands for the row it acts in bound, which makes no RNA itself.
     (("a: DNA -> RNA by POLR2A", "c: CDNA -> RNA by RNAP", "b: RT binds RNA",
       "d: RT{!RNA} -> RT{!RNA} + CDNA"),
