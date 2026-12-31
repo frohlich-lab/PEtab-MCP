@@ -2282,8 +2282,8 @@ def test_a_reaction_makes_no_partner_of_a_binding_it_leaves_out():
             "Conversion", scheme.format("obj_to_1_1() + "), "k", policy="fold"))
 
 
-_NONE, _RAISES, _LOWERS, _UNSOLVED = (
-    influence.Effect[name] for name in ("NONE", "RAISES", "LOWERS", "UNSOLVED"))
+_NONE, _RAISES, _LOWERS, _EITHER, _UNSOLVED = (
+    influence.Effect[name] for name in ("NONE", "RAISES", "LOWERS", "EITHER", "UNSOLVED"))
 
 
 def _network(over, rows, step=-1):
@@ -2413,7 +2413,7 @@ def test_more_of_a_molecule_may_be_more_of_any_of_its_forms():
     """More of the E that Q shuts off keeps more E{activity:on} in D."""
     over = tuple(stmts_from_json([with_defaults(_row(r)["statement"]) for r in (
         "a: Q inhibits E", "e: E + E -> D", "f: S -> P by E")]))
-    assert _network(over, ["a", "e", "f"]).sign(over[0].obj) is influence.Effect.EITHER
+    assert _network(over, ["a", "e", "f"]).sign(over[0].obj) is _EITHER
 
 
 @pytest.mark.parametrize("seed", range(60))
@@ -2445,6 +2445,43 @@ def test_a_determinant_is_all_its_products_added_up(seed, monkeypatch):
     assert influence._determinant(does / 6, takes, rates, 1).keys() == every.keys()
     monkeypatch.setattr(influence, "_MOST_TERMS", 3)
     assert influence._determinant(does, takes, rates, 1) in (None, every)
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_a_change_goes_as_it_is_told_wherever_the_steady_state_is_stable(seed):
+    """At whatever amounts and constants what it is over is positive: of networks where the first
+    amount makes more of itself, the first two one amount kept in every other."""
+    of, bits, told = np.random.default_rng(seed), influence._BITS, 0
+    while told < 5:
+        size, turns, kept = of.integers(2, 5), of.integers(2, 6), seed % 2
+        net, takes = np.zeros((turns, size), int), np.zeros((turns, size), int)
+        for r in range(turns):
+            takes[r, of.choice(size, 1 + of.integers(2), replace=False)] = 1
+            net[r] = of.integers(-1, 2, size) * takes[r]
+            net[r, of.integers(size)] += 1
+        takes[0], net[0] = np.eye(size, dtype=int)[[0, 0]]
+        if kept:
+            net[:, 1] = -net[:, 0]
+        flow, goal, its = np.eye(size, dtype=int), of.integers(size), of.integers(turns)
+        does = np.vstack([np.column_stack([-net, 0 * takes[:, 0]]), np.column_stack(
+            [flow, flow[goal]]), [*-net[its], 0]])
+        takes = np.vstack([np.pad(takes, ((0, 0), (0, 1))), np.pad(flow, ((0, 0), (0, 1))),
+                           [0] * size + [1]])
+        rates = [{sum(1 << bits * (1 + int(i)) for i in [*np.nonzero(t)[0], size + r]): 1}
+                 for r, t in enumerate(takes[:turns])]
+        rates += [{(1 << bits * (1 + i)) + (kept and i < 2): 1} for i in range(size)]
+        terms = does, takes, [*rates, rates[its]], kept
+        change = influence._determinant(*terms)
+        if influence.Effect.of(change) is not _EITHER or not (
+                sign := influence._stable(*terms).sign):
+            continue
+        told += 1
+        whole = influence._determinant(does[:, :-1], takes[:, :-1], *terms[2:])
+        for at in of.integers(0, 12, (200, size + turns)).tolist():
+            up, over = (sum(v << sum((by >> bits * (1 + i) & influence._SLOW) * n
+                                     for i, n in enumerate(at)) for by, v in its.items())
+                        for its in (change, whole))
+            assert over <= 0 or up * sign > 0
 
 
 def _row_signs(over, rows):
@@ -2493,8 +2530,8 @@ _E9, _J10 = "e: E phosphorylates K at S9", "j: J phosphorylates K{pS9} at S10"
      [_LOWERS, _RAISES, _RAISES]),
     (("a: E + S{pS1} -> ES", "b: ES -> E + S", "p: S{-pS1}"), [_RAISES, _RAISES]),
     # Of three binding each other, one may be kept from the second by the third.
-    (("a: X -> Z by E", "b: X binds L binds Y", "p: X{~L}"), [_UNSOLVED, _UNSOLVED]),
-    (("a: E decreases Y", "b: X binds L binds Y", "p: Y{~X}"), [_UNSOLVED, _UNSOLVED]),
+    (("a: X -> Z by E", "b: X binds L binds Y", "p: X{~L}"), [_EITHER, _EITHER]),
+    (("a: E decreases Y", "b: X binds L binds Y", "p: Y{~X}"), [_EITHER, _EITHER]),
 ])
 def test_a_path_gives_back_nothing_it_took_and_takes_nothing_it_gave(rows, signs):
     over = tuple(stmts_from_json([with_defaults(_row(r)["statement"]) for r in (
@@ -4368,6 +4405,20 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
     (("d: STAT3{!RAF1} inhibits AKT1", "e: STAT3 -> SY by AKT1"),
      "obj_from() >> obj_to() @ k*amount(subj_1)/(1+amount(subj_0))", ("z: STAT3 binds RAF1",),
      {"activated_by": ["AKT1"], "inhibited_by": ["STAT3"]}),
+    # What may run away is signed as it is wherever it settles: SOS1 lets less EGFR be turned on.
+    (("a: SOS1 dephosphorylates STAT3 at Y7", "b: SHC1{!STAT3} activates EGFR",
+      "c: EGFR phosphorylates STAT3 at Y7", "d: STAT3{pY7} binds SHC1"),
+     "STAT3(Y7='u') >> STAT3(Y7='p') @ k*amount(enz_2)/(1+amount(enz_0))"
+     "*(1+amount(members_1_3))", (),
+     {"activated_by": ["EGFR", "SHC1"], "inhibited_by": ["SOS1"]}),
+    # E2 only uses up the A that makes more of itself, E1 makes B of it.
+    (("d: D + A -> A + A by E0", "e: C + A -> B by E1", "f: A + C -> S by E2"),
+     "C() + D() >> B() @ k*amount(subj_0)*amount(subj_1)/(1+amount(subj_2))", (),
+     {"activated_by": ["E0"], "modulated_by": ["E1"], "inhibited_by": ["E2"]}),
+    (("a: CLP + PRE -> CP", "d: CP -> CLP + PLUS + MINUS", "b: MINUS -> MINUS + PLUS by POLA",
+      "c: MINUS -> MINUS + MINUS by POLB", "x: X increases CLP"),
+     "PRE() >> PLUS() + MINUS() @ k*amount(subj_4)*(1+amount(subj_2))*(1+amount(subj_3))", (),
+     {"activated_by": ["POLA", "POLB", "X"]}),
     *[(("a: S -> M by E1", "b: M + A -> P + B by E2", *rows),
        f"S() + A() >> P() + B() @ k*(1+amount({f}))", (), {"activated_by": ["F"]}) for rows, f in (
         (("c: B -> B + M by F",), "subj_2"),

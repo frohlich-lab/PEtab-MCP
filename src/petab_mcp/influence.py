@@ -26,7 +26,6 @@ from operator import or_
 
 import numpy as np
 import pysb
-import sympy
 from pysb import RuleExpression
 from indra.assemblers.pysb.assembler import _n, get_binding_site_name, get_site_pattern
 from indra.statements import (
@@ -98,6 +97,13 @@ class Effect(Flag):
         """1 where it only raises it, -1 where it only lowers it."""
         return {Effect.RAISES: 1, Effect.LOWERS: -1}.get(self)
 
+    def then(self, other: Effect) -> Effect:
+        """What something does that does this to what does the ``other``."""
+        if not (self and other):
+            return Effect.NONE
+        return Effect.EITHER if None in (self.sign, other.sign) else (
+            Effect.RAISES if self is other else Effect.LOWERS)
+
     @classmethod
     def of(cls, terms: dict[int, int] | None) -> Effect:
         """That of a change of these ``terms`` (:func:`_determinant`)."""
@@ -108,8 +114,6 @@ class Effect(Flag):
 #: The most terms a determinant is followed with at once, some 300 bytes each: past it an effect is
 #: not worked out.
 _MOST_TERMS = 250_000
-#: The most terms looked through for what a change shares with what it is divided by.
-_MOST_SHARED = 400
 #: How many bits of a product say how often it holds each amount, the lowest how many slow flows
 #: (:func:`_determinant`).
 _BITS = 10
@@ -176,23 +180,42 @@ def _worth(by: int) -> int:
     return pow(3, by, _PRIME)
 
 
-def _over(change: dict[int, int], whole: dict[int, int] | None) -> Effect:
-    """The effect of a ``change`` of terms of both signs over the ``whole``, positive at any
-    steady state that lasts, without what both are a multiple of (A growing by itself less what is
-    lost of it, for what only turns it from state to state)."""
-    if whole is None or len(change) + len(whole) > _MOST_SHARED:
-        return Effect.UNSOLVED
-    if not whole:
-        return Effect.EITHER
-    some = reduce(or_, [*change, *whole])
-    amounts = [i for i in range(some.bit_length() // _BITS + 1) if some >> _BITS * i & _SLOW]
-    over = sympy.ring([f"x{i}" for i in amounts], sympy.ZZ)[0]
-    top, low = (over.from_dict({tuple(by >> _BITS * i & _SLOW for i in amounts): v
-                                for by, v in of.items()}) for of in (change, whole))
-    both = top.gcd(low)
-    top, low = top.quo(both), low.quo(both)
-    return {Effect.RAISES: Effect.of(top), Effect.LOWERS: Effect.of(-top)}.get(
-        Effect.of(low), Effect.EITHER)
+def _stable(does: np.ndarray, takes: np.ndarray, rates: list[dict[int, int]], slow: int
+            ) -> Effect:
+    """The effect, wherever the steady state is stable, of a change with terms of both signs, told
+    as :func:`_determinant` takes it: what it is over, the ``whole`` of all but the last row and
+    column, is positive there, though not each of its terms where something may run away. How fast
+    the reactions that do one thing run is made one more amount. Where with that held nothing may
+    run away, all terms of the ``rest`` being positive, what the input does then (``held``) and what
+    it does through it (``to``, then ``on``) tell the change, if both go one way: ``change * rest =
+    held * whole + to * on`` (Jacobi's identity)."""
+    whole = Effect.of(_determinant(does[:, :-1], takes[:, :-1], rates, slow))
+    if whole is not Effect.EITHER:
+        return Effect.EITHER | whole
+    does, n, alike = _integral(does), does.shape[1], {}
+    for r, its in enumerate(does):  # how often each does what it does, but what flows ever slower
+        if (often := math.gcd(*its)) and takes[r, :-1].any() and not any(
+                by & _SLOW for by in rates[r]):
+            alike.setdefault(tuple(its // often), {})[r] = often
+    *amounts, input_, speed = range(n + 1)
+    takes, rates = np.pad(takes, (0, 1)), [*rates, {0: 1}]
+    takes[-1, speed] = 1
+    for one, its in alike.items():
+        made = np.pad(does, (0, 1))
+        made[-1] = [*one, -1]
+        made[[*its]] = 0
+        made[[*its], speed] = [*its.values()]
+
+        def told(of: list[int], by: list[int]) -> Effect:
+            return Effect.of(_determinant(
+                made[:, amounts + of], takes[:, amounts + by], rates, slow))
+
+        if told([], []) is Effect.RAISES:
+            held, to, on = told([input_], [input_]), told([speed], [input_]), told(
+                [input_], [speed])
+            if (effect := held | to.then(on)).sign:
+                return effect
+    return Effect.EITHER
 
 
 #: What rounding leaves of a change: each is whole numbers times fractions of at most
@@ -1224,10 +1247,9 @@ class Flow:
 
     def flux(self, *asked, **given) -> Effect:
         """What more of an input, or rows turning faster, does to a flux (:meth:`_terms`)."""
-        does, takes, *rates = self._terms(*asked, **given)
-        if (effect := Effect.of(change := _determinant(does, takes, *rates))) is Effect.EITHER:
-            return _over(change, _determinant(does[:, :-1], takes[:, :-1], *rates))
-        return effect
+        terms = self._terms(*asked, **given)
+        effect = Effect.of(_determinant(*terms))
+        return _stable(*terms) if effect is Effect.EITHER else effect
 
     @_remembered
     def moves(self, *asked, **given) -> bool:

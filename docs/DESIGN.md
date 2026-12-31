@@ -226,10 +226,15 @@ Principles to hold onto when extending this package.
   more input, more of it seen by the rows it acts in (P of `P inhibits F`, `F decreases P`, an
   activator). More of a complex is more for the rows naming its molecule alone (CSK{!SRC}, no more
   SRC).
-  An input has a sign where that change is one way whatever the constants, by the signs of the terms
-  of its derivative (Cramer's rule, terms of the same rates added up, what all share with what they
-  are divided by left out), nothing sampled and no value read; where it may go either way the input
-  is unsigned: G6PD of `G6P -> PGL by G6PD`, `PGL -> F6P by TALDO1` beside `G6P -> F6P by GPI`, a
+  An input has a sign where that change is one way whatever the constants, wherever the steady state
+  is stable, by the signs of the terms of its derivative (Cramer's rule, terms of the same rates
+  added up), nothing sampled and no value read. Where these differ as something may run away, how
+  fast the reactions that do one thing run is held: if nothing else may run away, and what the input
+  does then and what it does through them go one way, that is its sign (`influence._stable`). So
+  SOS1 of `SOS1 dephosphorylates STAT3 at Y7` beside `EGFR phosphorylates STAT3 at Y7`, `STAT3{pY7}
+  binds SHC1`, `SHC1{!STAT3} activates EGFR` is an inhibitor: it takes the mark off, and lets less
+  EGFR be turned on. Where the change may go either way, or is not shown to go one, the input is
+  unsigned: G6PD of `G6P -> PGL by G6PD`, `PGL -> F6P by TALDO1` beside `G6P -> F6P by GPI`, a
   slower or a faster way; K of `K phosphorylates S at S1` beside `K{-pT5} dephosphorylates S at S1`
   before `S{pS1} phosphorylates T at T1`; A of `A binds B`, `A binds C` before what takes all three,
   too much of it keeping B from C. A row is judged as it is written, so one split over the complex
