@@ -1005,6 +1005,15 @@ def _fixed(pid: str, value: float) -> _Problem:
                      _parameter(pid, value, value, estimate=0, nominal=value)])
 
 
+@pytest.mark.parametrize("n, derived", [(0.0, {"activated_by_0": "modulated_by"}), (2.0, {})])
+def test_an_exponent_fixed_at_0_shows_no_direction(n, derived):
+    """`C^0.0`, as sympy keeps it, rose with C; it is 1."""
+    record = _record([_conv("hill")], _flow("k*(1 + subj^n)", "k", "n", policy="hill"))
+    signed, failed = regulation.resign(record, _fixed("x0_conv_n", n))
+    assert failed == []
+    assert _last(signed)["derived"] == derived
+
+
 def test_a_gate_a_condition_turns_on_is_no_refusal():
     """#138, t_gate: J's parameters were positive, and the copy of the model J is read on was
     built again evaluated, so `ko > 0` was decided. A C that `g="piecewise(0, ko > 0, 1)"` lets

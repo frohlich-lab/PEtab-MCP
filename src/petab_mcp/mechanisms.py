@@ -944,11 +944,11 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
 
         role = partial(_role_of, agents.items())
 
-        def by_role(x: Agent, others=()) -> str:
+        def by_role(x: Agent, others=(), so: str = "") -> str:
             also = "".join(f", or {_agent_said(y)} by its (`{r}`)" for y in others
                            if (r := role(y)) and name_key(y) != name_key(x))
-            return (f"read it by its role (`{r}`){also}, or bind the row apart" if (r := role(x))
-                    else "no role holds it: bind the row apart")
+            return (f"read it by its role (`{r}`){also}{so}, or bind the row apart"
+                    if (r := role(x)) else "no role holds it: bind the row apart")
 
         stated: dict[str, list[Agent]] = {}
         taken, formed = ({i for x in xs for i in net.forms(x)} for xs in (
@@ -1015,14 +1015,29 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
             raise MechanismError(
                 f"binding {prefix!r}: all that rows {[rows[k] for k in between]} change is what its "
                 f"rate reads or its reaction takes ({', '.join(map(_agent_said, moved.values()))}): "
-                "given how much of that there is, they change nothing. Read what drives them in "
-                "place of that, or bind them apart")
+                "given how much of that there is, they change nothing. Read what drives them, if "
+                "anything does, in place of that, or bind them apart")
         if apart:
             its = {name_key(x): x for x in [*(x for k in apart for x in acts[k]), *agents.values()]}
-            by = [(x, stand([*read, x])) for x in its.values() if not net.midway(x)
-                  and not any(net.between(k, [*read, x]) for k in beside)]
-            k, of = next(((k, of) for k in apart if (of := [x for x, on in by if k in on])),
-                         (apart[0], []))
+
+            def asks(k: int, x: Agent) -> str | None:
+                """What reading ``x`` too asks for, None where row ``k`` would change only that."""
+                def vain(xs: Iterable[Agent]) -> list[int]:
+                    return [j for j in beside if net.between(j, xs)]
+
+                if not (idle := vain([*read, x])):
+                    return ""
+                for y in read:
+                    if not vain(less := [x, *(z for z in read if z is not y)]) and k in stand(less):
+                        return f" in place of {_agent_said(y)}"
+                return None if k in idle else (
+                    f", with rows {[rows[j] for j in idle]}, which change only that, bound apart")
+
+            by = [(x, stand([*read, x])) for x in its.values() if not net.midway(x)]
+            able = [(bool(so), k, x) for k in apart for x, on in by
+                    if k in on and (so := asks(k, x)) is not None]
+            more, k = min(((more, k) for more, k, _ in able), default=(False, apart[0]))
+            of = [x for *way, x in able if way == [more, k]]
             # That which most of them go by first.
             most = {name_key(x): len(on & {*apart}) for x, on in by}
             of = sorted([x for x in of if not both(x)] or of, key=lambda x: -most[name_key(x)])
@@ -1035,7 +1050,7 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                 "its effect: "
                 + (f"{_agent_said(of[0])}{own} is read nowhere: "
                    + f"write it as {' or '.join(both(of[0]))} and " * bool(both(of[0]))
-                   + by_role(of[0], of)
+                   + by_role(of[0], of, asks(k, of[0]))
                    if of else "it acts by nothing a rate reads: bind it "
                    + "".join(f"and the rows making or taking {x.name} " for x in acts[k][:1])
                    + "apart"))

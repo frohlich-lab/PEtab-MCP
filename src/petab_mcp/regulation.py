@@ -817,7 +817,7 @@ def _ranged(symbol: sympy.Symbol, low: float, high: float, domain: dict, ends: d
     upper bound less one where that is not positive, and a real name of either sign otherwise.
     ``domain`` gets the range, where it is known, of the name it is written in."""
     if low == high:
-        return sympy.Float(low)
+        return sympy.Float(low) if low else sympy.S.Zero  # ``X^0`` is 1, ``X^0.0`` is kept
     name = symbol.name
     if np.isfinite(low) and np.isfinite(high) and high > low:
         u = sympy.Symbol(f"{name}__within", nonnegative=True)

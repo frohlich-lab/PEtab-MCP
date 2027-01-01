@@ -174,8 +174,9 @@ Principles to hold onto when extending this package.
   nucleus` after `MEK phosphorylates ERK{@cytoplasm} at T185` (ERK is read where MEK marks it before
   and after alike). The change is followed form by form, so one form for another that the next row
   treats alike leads nowhere (`MAP2K1 phosphorylates MAPK1 at Y187` before `DUSP6 dephosphorylates
-  MAPK1 at T185`, which reads DUSP6), and none of what a row goes by is all read, the product alone,
-  changed by a row further back on the way or by another that what is read acts in, or given back by
+  MAPK1 at T185`, which reads DUSP6), and what a row goes by is not all read, holds none of the
+  product, and is neither changed by a row further back on the way (by itself, once: `TAU{pS9} binds
+  HSP90` beside `TAU{~HSP90} binds SHC1`) or by another that what is read acts in, nor given back by
   the row before out of what the next makes of it: two drains of an enzyme are each read, as are a
   kinase and its phosphatase, however many forms apart and however far from the reaction, and GRB2
   of `GRB2 binds EGFR{pY1068}` beside PTPN1 freeing it; but a source or a drain of what both turn,
@@ -187,59 +188,59 @@ Principles to hold onto when extending this package.
   no rate may read), not by the product (MEV of `HMGCOA -> MEV by HMGCR`, `MEV inhibits HMGCR`),
   nor, acting, by what flows in, nor to what something else turns beside the steps (U of `I + G ->
   IG by U` beside `S -> I by E`, `I -> P by G` is read). A row is stood for too where all it goes by
-  is read or changed by rows so stood for (`RNA is degraded` after `MYC increases RNA`, before `RNA
-  increases PROT`), but one changing what is read, using up none of what it acts by, only where all
-  that is made of is read, though reading more never asks for more: `K phosphorylates M at S1`,
-  `M{pS1} inhibits K` before `M{pS1} phosphorylates E at S2` read K, for the row making M{pS1}, and
-  M, for its inhibition. `M moves` then `M{@nucleus}` reads M, the move's only cause. Each input's
-  sign is the one the rate shows, and what more of it does to the reaction must support it
-  (`influence.Network`; of a molecule the reaction uses up, only through a row it catalyses or that
-  binds it). Each row is built alone by mass action, and reads each molecule as it writes it, its
-  enzyme or controller and what it writes them bound to too, and that to, any state it leaves out in
-  any value: `RAF phosphorylates MEK at S218` drives `MEK{pS218} -> X` and `MEK{pS218}
-  phosphorylates ERK at T185`, not either with MEK bare, which is refused naming the forms to write.
-  Activity alone is read unwritten: an enzyme or controller whose activity another row turns acts
-  active (`EGF activates EGFR` before `EGFR phosphorylates SHC at Y317`). A product counts in any
-  state or bond the scheme does not write: beside `S -> P`, neither `P binds N` nor `K
-  phosphorylates P at S1` takes any P from `S() >> P()`, so they drive nothing there, but do from
-  `S() >> P(n=None, S1='u')`; and N keeps P from `P{~N} + M -> W`. BioNetGen expands the rows into
-  one reaction network, no complex holding a molecule more often than a row writes one in it (twice,
-  where any dimerises): what the reaction takes and makes, and all the rows make of these, forward
-  and back; where that leaves a row nothing to take, what it takes too, followed back through the
-  rows making it to forms none makes (ERK{pT185, -pY187} before `MEK phosphorylates ERK at Y187`,
-  `ERK{pT185, pY187} phosphorylates ELK1 at S383`), or to a loop nothing else leads to, all its
-  forms, none of them first; on a form none of this makes, no row turns. Each input's sign is that
-  of the change of the reaction's flux on this network at steady state (`influence.Network.sign`),
-  more of the input flowing in, or, of what the reaction takes or makes, more of it seen by the rows
-  it acts in. The rows run by mass action, each as it is written and never backward; what the
-  reaction takes and what the rows start from flows in, an enzyme free, but none of what they make
-  of these or of its products; everything flows out at one rate, and nothing is held. An amount the
-  rows only turn round (an enzyme with its complexes, CRE with PCR) flows neither in nor out, more
-  of one form being more of them all, unless two such keep each other from turning (ATP with ADP and
-  CRE with PCR, of CKM's and CKB's rows beside `ATP -> ADP by ATP1A1`, each flow); one that another
-  row makes or uses up flows out in every form, a complex of two such with both. What a complex of
-  either holds is lost as when it is free, unless the enzyme works by it, its turn making something
-  that leads to a product: L of `L binds R`, `R{!L} is degraded` before `R phosphorylates S at S1`,
-  and X of `S + X -> SX`, `SX -> S + X` beside `S -> P`, are inhibitors, as TP53 is lost with the
-  MDM2 that UBE2D1 degrades it by; but not the S of `E + S -> ES`, `ES -> E + P`, nor, the RC
-  flowing out beside `X increases NS5B`, the RNA of `NS5B + RNA -> RC`, `RC -> NS5B + RNA + RNA`. A
-  complex is what takes something on and gives nothing off: PYR of `GAP + NAD -> PYR + NADH` is no
-  form of NAD. The flux is the least any product flows out with, for each time the reaction makes
-  it, and all on the right of its arrow is a product: CKM's `PCR + ADP -> CRE + ATP` beside `F6P +
-  ATP -> FBP + ADP` inhibits it, as SOS, a GEF for RAS, does `RAS{gtpbound:on} + D{activity:off} ->
-  RAS{gtpbound:off} + D{activity:on}`; they activate `F6P -> FBP` and `D{activity:off} ->
-  D{activity:on}`. A product the rate reads is one more input, more of it seen by the rows it acts
-  in (P of `P inhibits F`, `F decreases P`, an activator). More of a complex is more for the rows
-  naming its molecule alone (CSK{!SRC}, no more SRC), none of it lost to one using it up. An input
-  has a sign where that change is one way whatever the constants, wherever the steady state is
-  stable, by the signs of the terms of its derivative (Cramer's rule, terms of the same rates added
-  up), nothing sampled and no value read. Where these differ as something may run away, how fast the
-  reactions that do one thing run is held: if nothing else may run away, and what the input does
-  then and what it does through them go one way, that is its sign (`influence._stable`). So SOS1 of
-  `SOS1 dephosphorylates STAT3 at Y7` beside `EGFR phosphorylates STAT3 at Y7`, `STAT3{pY7} binds
-  SHC1`, `SHC1{!STAT3} activates EGFR` is an inhibitor: it takes the mark off, and lets less EGFR be
-  turned on. Where the change may go either way, or is not shown to go one, the input is unsigned:
-  G6PD of `G6P -> PGL by G6PD`, `PGL
+  (acting by nothing, what it takes that others make) is read or changed by rows so stood for (`RNA
+  is degraded` after `MYC increases RNA`, before `RNA increases PROT`), but one changing what is
+  read, using up none of what it acts by, only where all that is made of is read, though reading
+  more never asks for more: `K phosphorylates M at S1`, `M{pS1} inhibits K` before `M{pS1}
+  phosphorylates E at S2` read K, for the row making M{pS1}, and M, for its inhibition. `M moves`
+  then `M{@nucleus}` reads M, the move's only cause. Each input's sign is the one the rate shows,
+  and what more of it does to the reaction must support it (`influence.Network`; of a molecule the
+  reaction uses up, only through a row it catalyses or that binds it). Each row is built alone by
+  mass action, and reads each molecule as it writes it, its enzyme or controller and what it writes
+  them bound to too, and that to, any state it leaves out in any value: `RAF phosphorylates MEK at
+  S218` drives `MEK{pS218} -> X` and `MEK{pS218} phosphorylates ERK at T185`, not either with MEK
+  bare, which is refused naming the forms to write. Activity alone is read unwritten: an enzyme or
+  controller whose activity another row turns acts active (`EGF activates EGFR` before `EGFR
+  phosphorylates SHC at Y317`). A product counts in any state or bond the scheme does not write:
+  beside `S -> P`, neither `P binds N` nor `K phosphorylates P at S1` takes any P from `S() >> P()`,
+  so they drive nothing there, but do from `S() >> P(n=None, S1='u')`; and N keeps P from `P{~N} + M
+  -> W`. BioNetGen expands the rows into one reaction network, no complex holding a molecule more
+  often than a row writes one in it (twice, where any dimerises): what the reaction takes and makes,
+  and all the rows make of these, forward and back; where that leaves a row nothing to take, what it
+  takes too, followed back through the rows making it to forms none makes (ERK{pT185, -pY187} before
+  `MEK phosphorylates ERK at Y187`, `ERK{pT185, pY187} phosphorylates ELK1 at S383`), or to a loop
+  nothing else leads to, all its forms, none of them first; on a form none of this makes, no row
+  turns. Each input's sign is that of the change of the reaction's flux on this network at steady
+  state (`influence.Network.sign`), more of the input flowing in, or, of what the reaction takes or
+  makes, more of it seen by the rows it acts in. The rows run by mass action, each as it is written
+  and never backward; what the reaction takes and what the rows start from flows in, an enzyme free,
+  but none of what they make of these or of its products; everything flows out at one rate, and
+  nothing is held. An amount the rows only turn round (an enzyme with its complexes, whatever else
+  it turns, CRE with PCR) flows neither in nor out, more of one form being more of them all, unless
+  two such keep each other from turning (ATP with ADP and CRE with PCR, of CKM's and CKB's rows
+  beside `ATP -> ADP by ATP1A1`, each flow); one that another row makes or uses up flows out in
+  every form, a complex of two such with both. What a complex of either holds is lost as when it is
+  free, unless the enzyme works by it, its turn making something that leads to a product: L of `L
+  binds R`, `R{!L} is degraded` before `R phosphorylates S at S1`, and X of `S + X -> SX`, `SX -> S
+  + X` beside `S -> P`, are inhibitors, as TP53 is lost with the MDM2 that UBE2D1 degrades it by;
+  but not the S of `E + S -> ES`, `ES -> E + P`, nor, the RC flowing out beside `X increases NS5B`,
+  the RNA of `NS5B + RNA -> RC`, `RC -> NS5B + RNA + RNA`. A complex is what takes something on and
+  gives nothing off: PYR of `GAP + NAD -> PYR + NADH` is no form of NAD. The flux is the least any
+  product flows out with, for each time the reaction makes it, and all on the right of its arrow is
+  a product: CKM's `PCR + ADP -> CRE + ATP` beside `F6P + ATP -> FBP + ADP` inhibits it, as SOS, a
+  GEF for RAS, does `RAS{gtpbound:on} + D{activity:off} -> RAS{gtpbound:off} + D{activity:on}`; they
+  activate `F6P -> FBP` and `D{activity:off} -> D{activity:on}`. A product the rate reads is one
+  more input, more of it seen by the rows it acts in (P of `P inhibits F`, `F decreases P`, an
+  activator). More of a complex is more for the rows naming its molecule alone (CSK{!SRC}, no more
+  SRC), none of it lost to one using it up. An input has a sign where that change is one way
+  whatever the constants, wherever the steady state is stable, by the signs of the terms of its
+  derivative (Cramer's rule, terms of the same rates added up), nothing sampled and no value read.
+  Where these differ as something may run away, how fast the reactions that do one thing run is
+  held: if nothing else may run away, and what the input does then and what it does through them go
+  one way, that is its sign (`influence._stable`). So SOS1 of `SOS1 dephosphorylates STAT3 at Y7`
+  beside `EGFR phosphorylates STAT3 at Y7`, `STAT3{pY7} binds SHC1`, `SHC1{!STAT3} activates EGFR`
+  is an inhibitor: it takes the mark off, and lets less EGFR be turned on. Where the change may go
+  either way, or is not shown to go one, the input is unsigned: G6PD of `G6P -> PGL by G6PD`, `PGL
   -> F6P by TALDO1` beside `G6P -> F6P by GPI`, a slower or a faster way; K of `K phosphorylates S
   at S1` beside `K{-pT5} dephosphorylates S at S1` before `S{pS1} phosphorylates T at T1`; A of `A
   binds B`, `A binds C` before what takes all three, too much of it keeping B from C. A row is
@@ -250,11 +251,12 @@ Principles to hold onto when extending this package.
   unsigned too, and the edit says so. A row beside the steps is refused where, running steadily,
   turning faster it changes neither that flux nor how much there is of anything the rate reads
   (CKB's `CRE + ATP -> PCR + ADP` with CKM's way back, beside PFKL, unless the rate reads CRE or
-  PCR), and where all it changes is what the rate reads (`K decreases G` beside `G increases E`, the
-  rate reading G), or it only turns that or what the reaction takes into another such amount (`PYR
-  -> ALA by GPT`, `ALA -> PYR by GPT2` beside `PYR + NADH -> LAC + NAD by LDHA`, `ALA inhibits
-  LDHA`, the rate reading ALA). So is a rate reading an amount that counts both what the reaction
-  takes and what it makes (S, beside `S{-pS1}
+  PCR), and where all it changes is what the rate reads, in the one form that comes in as (`K
+  decreases G` beside `G increases E`, the rate reading G; not `G decreases E` beside `H
+  phosphorylates E at S1`, the rate reading E, as it takes E{pS1} too), or it only turns that or
+  what the reaction takes into another such amount (`PYR -> ALA by GPT`, `ALA -> PYR by GPT2` beside
+  `PYR + NADH -> LAC + NAD by LDHA`, `ALA inhibits LDHA`, the rate reading ALA). So is a rate
+  reading an amount that counts both what the reaction takes and what it makes (S, beside `S{-pS1}
   -> S{pS1}`, or `S + X -> SX` written as a bond), but for an enzyme turning its own kind in any
   state. A partner a row asks for need be bound by none of its binding's rows. A row beside may be
   undone by another, and drives the reaction by an amount the rate reads only where it would change
