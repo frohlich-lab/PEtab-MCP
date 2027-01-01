@@ -23,6 +23,7 @@ from functools import cache, cached_property, lru_cache, reduce, wraps
 from itertools import chain, combinations, count, islice, product
 from math import prod
 from operator import or_
+from typing import NamedTuple
 
 import numpy as np
 import pysb
@@ -36,7 +37,9 @@ from scipy.optimize import linprog
 
 from .errors import MechanismError
 from .overlap import _split, holds, molecules, partners
-from .statements import JOIN, Composed, PopulationTransition, rows_key, taken_and_made
+from .statements import (
+    JOIN, Composed, PopulationTransition, name_key, rows_key, taken_and_made,
+)
 
 _known: dict[tuple, object] = {}
 
@@ -131,14 +134,15 @@ def _integral(x: np.ndarray) -> np.ndarray:
 
 
 def _determinant(does: np.ndarray, takes: np.ndarray, rates: list[dict[int, int]],
-                 slow: int = 0) -> dict[int, int] | None:
+                 slow: int = 0, over: int = 0) -> dict[int, int] | None:
     """The terms of the determinant of the matrix that is the sum, over all that turns, of what
     each ``does`` (one for each row) by how often it ``takes`` each (one for each column) by its
     rate, up to a positive factor: how often each product of amounts is in it, where not 0;
     ``None`` past :data:`_MOST_TERMS`. A product is a whole number, :data:`_BITS` bits of it for
     each amount, so that one of two is their sum; those of more slow flows than another, or than
-    ``slow``, are let go. Column by column, over the rows used, like terms added up at each: next
-    the one that adds the fewest rows, a row no later one has used by then."""
+    ``slow``, are let go, and those that are a multiple of ``over``. Column by column, over the rows
+    used, like terms added up at each: next the one that adds the fewest rows, a row no later one
+    has used by then."""
     does, takes = _integral(does), _integral(takes)
     cols: list[dict[int, dict[int, int]]] = []
     for its in takes.T:
@@ -168,8 +172,8 @@ def _determinant(does: np.ndarray, takes: np.ndarray, rates: list[dict[int, int]
                 some += len(its)
                 if some > _MOST_TERMS:
                     return None
-        terms = {on: {by: v for by, v in of.items() if v and by & _SLOW <= slow}
-                 for on, of in new.items()}
+        terms = {on: {by: v for by, v in of.items() if (v % over if over else v) and (
+            by & _SLOW <= slow)} for on, of in new.items()}
     out = terms.get(every, {})
     few = min((by & _SLOW for by in out), default=0)
     return {by: v for by, v in out.items() if by & _SLOW == few}
@@ -1220,6 +1224,23 @@ def _least(every: Iterable[int], able: Callable[[frozenset[int]], frozenset[int]
     return found
 
 
+class Given(NamedTuple):
+    """What of a network's species is given (:meth:`Network.given`)."""
+    #: Each amount held, as how much of it each species holds, and the species that comes in, or
+    #: goes, for it to stay.
+    amounts: np.ndarray
+    at: list[int]
+    #: Each other species coming in with one of these, and that, always so many of it for each.
+    also: list[tuple[int, int]]
+    #: The species each stands with, whose share of the two never changes.
+    one: np.ndarray
+
+    @property
+    def comes(self) -> np.ndarray:
+        """The species that come in, or go, for what is given to stay."""
+        return np.isin(self.one, [*self.at, *(i for i, _ in self.also)])
+
+
 def _remembered(answer: Callable) -> Callable:
     """The method ``answer`` of a :class:`Flow`, worked out once for what it is asked."""
     @wraps(answer)
@@ -1256,42 +1277,52 @@ class Flow:
     @_remembered
     def moves(self, *asked, **given) -> bool:
         """Whether that does anything to it, as it is taken to where that is not worked out: only
-        what is shown to do nothing keeps a row or an input from counting. A change not 0 for some
-        amounts is one; else its terms are all added up."""
+        what is shown to do nothing, each amount some power of 3, keeps a row or an input from
+        counting."""
         does, takes, rates, slow = self._terms(*asked, **given)
-        some = _determinant(does, takes, [
-            {by & _SLOW: v * _worth(by) for by, v in of.items()} for of in rates], slow)
-        return any(v % _PRIME for v in (some or {}).values()) or (
-            _determinant(does, takes, rates, slow) != {})
+        return _determinant(does, takes, [
+            {by & _SLOW: v * _worth(by) for by, v in of.items()} for of in rates],
+            slow, _PRIME) != {}
 
     def turned_by(self, rows: set[int], held: bool = False) -> bool:
         """Whether the ``rows`` turning faster changes the flux of the reaction, or would with how
         much there is of each form of what the rows only turn round ``held``."""
         return len(self.net) > 0 and any(self.moves(
-            None, rows, w, held=self.kept & held) for w in self.limiting)
+            None, rows, w, held=self.kept & held) for w in self.limiting())
 
-    def settled(self, x: int, rows: set[int] | None, goal: np.ndarray) -> Effect:
+    def leads(self, row: int, given: Given) -> bool:
+        """Whether how fast the ``row`` turns leads to how much the reaction makes, by any path:
+        each from what a reaction takes to what it changes, but to nothing that is ``given``."""
+        return any(len(does[0]) > 1 or (does * turns)[:, -1].any()
+                   for w in self.products for does, turns, *_ in [
+            self._terms(None, {row}, w, given=given)])
+
+    def settled(self, forms: list[int] | None, rows: set[int] | None, goal: np.ndarray,
+                given: Given | None = None, **more) -> Effect:
         """As :meth:`flux`, of the steady states where ``goal`` flows out the slowest alone, its
         terms those in how fast the reactions run there (:meth:`_running`)."""
-        if (ways := self._running(goal)) is None:
+        if (ways := self._running(goal, given)) is None:
             return Effect.UNSOLVED
         there = np.array([len(of) > 0 for of in ways[1]])
         if not there[goal > 0].any():
             return Effect.NONE
-        return Effect.of(_determinant(*self._terms([x], rows, goal, held=~there, ways=ways)))
+        return Effect.of(_determinant(*self._terms(
+            forms, rows, goal, held=~there, ways=ways, given=given, **more)))
 
     @_remembered
-    def _running(self, goal: np.ndarray) -> tuple[list[dict[int, int]], ...] | None:
+    def _running(self, goal: np.ndarray, given: Given | None = None
+                 ) -> tuple[list[dict[int, int]], ...] | None:
         """How fast each reaction runs, and how much there is of each species, at the steady states
         where ``goal`` flows out the slowest alone, each a sum of the ways they may run at once,
         each of these some positive amount; ``None`` where they are too many."""
         net, shed = self.net, self.sheds
         n, rounds = net.shape[1], np.array(self.rounds).reshape(-1, net.shape[1])
-        moved, ways_out = self.moved, (rounds > 0).any(0) | self.stays
+        free = ~self._at(given)
+        moved, ways_out = self.moved & free, ((rounds > 0).any(0) | self.stays) & free
         fed, goes = self.fed & moved & ~self.kept, np.nonzero(ways_out)[0]
         # What each reaction, inflow and form flowing out as another (what it sheds) makes of each.
         makes = np.vstack([net, np.eye(n)[fed], *(
-            shed[shed[:, i] < 0].sum(0, keepdims=True) for i in goes)]) * moved
+            shed[shed[:, i] < 0].sum(0, keepdims=True) for i in goes)]) * self.moved
         least = np.hstack([makes[:, moved & ~ways_out],
                            makes @ (np.array(self.products) - goal).T]).T
         least = least[(least < -_NONE).any(1)]
@@ -1304,12 +1335,15 @@ class Flow:
         amount[:, goes] = ways[:, len(makes) - len(goes):]
         its = _integral(np.hstack([ways[:, :len(net)], amount]))
         its = [{1 << _BITS * i: v for i, v in enumerate(of, 1) if v} for of in its.T]
+        for i, x in enumerate(np.nonzero(~free)[0], len(ways) + 1):  # as much as is given
+            its[len(net) + x] = {1 << _BITS * i: 1}
         return its[:len(net)], its[len(net):]
 
     def _terms(self, forms: Iterable[int] | None, rows: set[int] | None, goal: np.ndarray,
                seen: Iterable[int] = (), spent: np.ndarray | None = None,
                back: np.ndarray | None = None, held: np.ndarray | None = None,
-               ways: tuple[list[dict[int, int]], ...] | None = None) -> tuple:
+               ways: tuple[list[dict[int, int]], ...] | None = None,
+               given: Given | None = None, more: int | None = None) -> tuple:
         """The matrix (as :func:`_determinant` takes it) whose determinant, over that of all but its
         last row and column, positive at any steady state that lasts, is the change of how much of
         ``goal`` flows out, or of how much there is of the species ``seen`` in all, with more of
@@ -1319,9 +1353,14 @@ class Flow:
         what is asked of; its columns how much there is of each of these, and the input. Each
         reaction runs at a constant times the amounts it takes, or as fast as ``ways`` says
         (:meth:`_running`). What goes round flows in and out ever slower: only the terms with one
-        such flow for each amount kept count."""
+        such flow for each amount kept count. Of what is ``given``, each amount stays as it is, or
+        the one numbered ``more`` is the input: what of it comes in from outside is what it takes
+        for that, each form of it always in the same share, and what of a product does so goes to
+        what flows out."""
         net, takes, way, scale, row = self.net, self.takes, self.way, self.scale, self.row
         (m, n), shed, eye = net.shape, self.sheds, np.eye(net.shape[1])
+        given = given or Given(eye[:0], [], [], np.arange(n))
+        at, to = self._at(given), eye[given.one]
         rounds, leaves = np.array(self.rounds).reshape(-1, n), ~self.stays
         spent = np.ones(m, bool) if spent is None else spent
         # An amount of each species, more of each, and a constant for each way.
@@ -1333,35 +1372,61 @@ class Flow:
         runs, amounts = ways
         slow = (rounds > 0).any(0).astype(int).tolist()
         flows = [{by + ever: v for by, v in of.items()} for of, ever in zip(amounts, slow)]
-        moved = self.moved & (True if held is None else ~held)
+        moved = ((self.moved | at) & (True if held is None else ~held)) @ to > 0
         seen = np.isin(np.arange(n), [*seen])
         its = np.array([rows is None or j % self.n in rows for j in row])
         # What the input adds to: what that changes, and of the goal, how often, and how fast.
-        more = [] if forms is not None else [
+        adds = [] if forms is not None or more is not None else [
             (net[r] if back is None else np.where(back, net[r].clip(0), net[r]), 0, 1, runs[r])
             for r in np.nonzero(its)[0]]
+        uses = []
         for x in forms or []:
-            if rows is None and moved[x] and spent.all():  # an inflow, none of the goal
-                more.append((eye[x], -goal[x], 1, {each[n + x] + slow[x]: 1}))
+            by = each[x] if len(forms) > 1 else 0  # of several forms, as much of each
+            if rows is None and moved[given.one[x]] and spent.all():  # an inflow, none of the goal
+                adds.append((eye[x], -goal[x], 1, {each[n + x] + slow[x]: 1}))
                 continue
-            for r in np.nonzero(its & (takes[:, x] > 0))[0]:  # of several forms, as much of each
-                by = each[x] if len(forms) > 1 else 0
-                more.append((np.where((eye[x] > 0) & ~spent[r], net[r].clip(0), net[r]), 0,
+            if rows is None:  # as much less of the rest of what is given of it
+                fast = {of - by: v for of, v in amounts[x].items()}
+                uses += [(of[x] * eye[z], 0 * goal, fast, 1)
+                         for of, z in zip(given.amounts, given.at) if of[x]]
+            for r in np.nonzero(its & (takes[:, x] > 0))[0]:
+                adds.append((np.where((eye[x] > 0) & ~spent[r], net[r].clip(0), net[r]), 0,
                              takes[r, x], {of - by: v for of, v in runs[r].items()}))
         # The reactions, those of ``back`` turning as they did; what the forms held shed; what
-        # flows out; what is seen; and the input.
-        does = np.vstack([-net, -shed, eye * leaves, 0 * eye, *(-of for of, *_ in more)])
+        # flows out; what is seen; the amounts given; and the input.
+        makes, goes = np.vstack([net, shed]), goal * given.comes
+        does = np.vstack([-makes, eye * leaves, 0 * eye, *(-of for of, *_ in adds)]) @ to
         turns = np.vstack([takes * (True if back is None else ~its[:, None]), shed < 0, eye, eye,
-                           np.zeros((len(more), n))])
+                           np.zeros((len(adds), n))])
         rates = [*runs, *(amounts[int(of.argmin())] for of in shed), *flows, *amounts,
-                 *(of for *_, of in more)]
-        none = np.zeros(m + len(shed))
-        asked = np.concatenate([none, goal * leaves, seen, [of for _, of, *_ in more]])
-        drive = np.concatenate([none, 0 * goal, 0 * goal, [of for *_, of, _ in more]])
+                 *(of for *_, of in adds)]
+        none = np.zeros(len(makes))
+        asked = np.concatenate([makes @ goes, (goal - goes) * leaves, seen, [
+            of + by @ goes for by, of, *_ in adds]])
+        drive = np.concatenate([none, 0 * goal, 0 * goal, [of for *_, of, _ in adds]])
+        # What comes in with what stays as it is, as much as makes up for what that loses.
+        last = max(by.bit_length() for of in rates for by in of) // _BITS + 1
+        for by_, (x, z) in enumerate(given.also, last):
+            on = np.nonzero(does[:len(drive), z])[0]
+            does = np.vstack([does, -does[on][:, [z]] * eye[x]])
+            turns, drive = np.vstack([turns, turns[on]]), np.append(drive, drive[on])
+            asked = np.append(asked, 0 * on)
+            rates += [{by + (1 << _BITS * by_): v for by, v in rates[r].items()} for r in on]
+        does = does * ~at
+        # What is given, used up by all there is of it, and made by the input.
+        uses += [(of[x] * eye[z], eye[x], amounts[x], 0) for of, z in zip(given.amounts, given.at)
+                 for x in np.nonzero(of)[0]]
+        if more is not None:
+            uses.append((-eye[given.at[more]], 0 * goal, {0: 1}, 1))
+        if uses:
+            of, by, fast, one = zip(*uses)
+            does, turns, rates = np.vstack([does, of]), np.vstack([turns, by]), [*rates, *fast]
+            asked, drive = np.append(asked, 0 * np.array(one)), np.append(drive, one)
+        turns = turns @ to
         # The species between: which the input leads to, and lead to what is asked of.
         leads = _closed((turns.T @ (does != 0) > 0) & moved & moved[:, None] | (eye > 0))
         after = leads[(does[drive != 0] != 0).any(0) & moved].any(0)
-        on = after & leads[:, ((goal != 0) | seen) & moved].any(1) & moved
+        on = after & leads[:, (turns[asked != 0] != 0).any(0) & moved].any(1) & moved
         # The fewest of the slow flows a term has: as many as the rest leave the matrix short of.
         speed = np.array([sum(v * _worth(by) / _PRIME for by, v in of.items() if not by & _SLOW)
                           for of in rates])
@@ -1369,13 +1434,17 @@ class Flow:
         return (np.column_stack([does[:, on], asked]), np.column_stack([turns[:, on], drive]),
                 rates, int(few))
 
-    @cached_property
-    def limiting(self) -> list[np.ndarray]:
+    def _at(self, given: Given | None) -> np.ndarray:
+        """The species by which what is ``given`` stays as it is."""
+        return np.isin(np.arange(self.net.shape[1]), given.at if given else [])
+
+    @_remembered
+    def limiting(self, given: Given | None = None) -> list[np.ndarray]:
         """The products that may flow out the slowest: at some steady state slower than each other
         that is not always as fast."""
-        net = np.vstack([self.net, self.sheds])
-        round_ = np.any([self.stays, *self.rounds], 0)
-        fed = self.fed & ~self.kept
+        net, at = np.vstack([self.net, self.sheds]), self._at(given)
+        round_ = np.any([self.stays, *self.rounds], 0) & ~at
+        fed = self.fed & ~self.kept | at
         flows = np.array([w @ net.T for w in self.products])  # each turn's, of each product
 
         @cache
@@ -1568,6 +1637,7 @@ class Network(Reactions):
         #: The rows by which, with each row, an enzyme comes back as it was, and it with what
         #: carries it on the way (:meth:`_turn_over`).
         self.round, self.enzyme = [{j} for j in range(len(over))], [set() for _ in over]
+        self._given: dict[tuple, Given] = {}
         #: Whether its rows make too many forms to follow (:data:`_MOST_SPECIES`).
         self.large = self.large or len(self.species) > _MOST_SPECIES
         #: The rows that drive the reaction, or make it, and those that only use one thing up, by
@@ -1660,28 +1730,6 @@ class Network(Reactions):
         return round_ if self.took is None else self._first(
             round_, self.start, self.on, self.took)
 
-    @cached_property
-    def passed(self) -> np.ndarray:
-        """The forms that the steps make and use up on the way to what the reaction makes, and that
-        it neither takes nor makes: not an enzyme they give back (E and ES of ``E + S -> ES``, ``ES
-        -> E + P``), nor a by-product another uses up."""
-        its = np.isin(self.flow.row, [*self.steps])
-        net, takes = self.flow.net[its], self.flow.takes[its]
-        made = self.flow.made
-        on = self._to_these(made, net, takes)
-        its = np.nonzero((net != 0).any(0) & ~self.took & ~made)[0]
-        on = on & ~np.isin(np.arange(len(on)), its[self._balance(net[:, its]).any(0)])
-        return on & (net < 0).any(0) & ~self.took & ~made
-
-    def midway(self, x: Agent) -> set[int]:
-        """The steps making more of ``x``, in a form they only pass (:attr:`passed`), not only
-        turning it from one form into another."""
-        if self.large:
-            return set()
-        net, row, forms = self.flow.net, self.flow.row, self._forms(x)
-        return {*row[(net[:, forms].sum(1) > 0) & (net[:, [i for i in forms if self.passed[i]]] > 0
-                      ).any(1)].tolist()} & self.steps
-
     def _vacuous(self, over: tuple[Statement, ...]) -> np.ndarray:
         """Which reactions beside the steps', nothing catalysing them, only use up one thing, what
         the reaction makes or no other row does, for nothing a row takes or the steps make (the
@@ -1723,6 +1771,9 @@ class Network(Reactions):
                 else:
                     self.products.append((w, e))
         self.products = [w / float(e) for w, e in self.products] or self.goals
+        #: What the reaction takes, as it writes it, that each row beside the steps only turns from,
+        #: or into, another state (S{~X}, of `X binds S` beside `S{~X} -> P`).
+        self.turning = [[x for x in composed.takes if self.restates(k, x)] for k in range(self.n)]
         #: The rows' reactions as they run, and these but for the steps' on another form of what the
         #: reaction takes, that are none of it (CREBBP's of CTNNB1{pS33}, beside a scheme taking
         #: CTNNB1{-pS33}), and what nothing is there for then.
@@ -1732,17 +1783,115 @@ class Network(Reactions):
         self.narrowed = self.flow if (its == self.on).all() else Flow(self, its)
         self._turn_over()
 
-    def sign(self, x: Agent, rows: set[int] | None = None) -> Effect:
-        """What more of ``x``, in each form it stands for, does to the reaction: the change of its
-        flux at steady state, whatever the rates. What the rows start from flows in and everything
-        flows out at one rate, but the forms of a molecule going round (:attr:`Flow.rounds`): more
-        of one is more of them all. The flux is the least any product flows out with, for each time
-        the reaction makes it. Of what the reaction takes or makes, ``rows`` alone see more of it,
-        and of a complex only those naming its molecule (more CSK{!SRC} is no more SRC for a row
-        naming SRC alone)."""
+    def _amount(self, x: Agent) -> np.ndarray:
+        """How much of ``x`` each species there holds, as a rate reading it counts: bound to more,
+        and in what holds it until the rows give it back (ES of ``E + S -> ES``, ``ES -> E + P``,
+        not the KG of ``K + G -> KG``, ``KG -> K``, for G); where they only turn it round, all there
+        is of it (:attr:`Flow.rounds`), but another state of it."""
+        flow, forms, n = self.flow, self._forms(x), len(self.species)
+        its = np.append(w := self._held_as(x), np.zeros(n - len(w))) * np.isin(
+            np.arange(n), [*self.there])
+        if flow.kept[forms].any():
+            some = [w for w in flow.rounds if w[forms].any()]
+            other = [not w and _n(x.name) in {m[0] for m in y} for w, y in zip(its, self.species)]
+            return np.where(other, 0, np.where(
+                flow.kept, sum(w / w[forms].max() for w in some), its))
+        for some in (w > 0 for w in flow.carried if w[forms].any()):
+            leads = _closed((flow.net < 0).T.astype(np.float32) @ ((flow.net > 0) & some) > 0)
+            for y, of in flow.held_by(some).items():
+                if not its[y] and leads[y, forms].any():
+                    its[y] = of[forms].sum()
+        return its
+
+    def given(self, xs: Iterable[Agent], taken: Iterable[Agent] = ()) -> Given:
+        """What a rate reading ``xs`` takes as given: each amount it counts, but what the reaction
+        takes, unless ``taken`` has it, and all there is of an enzyme the rows only turn round,
+        which stays as it is; by what of it comes in, else by what the rows make of it, and that no
+        other amount read counts, unless it counts all of this."""
+        key = (*map(name_key, xs), None, *map(name_key, taken))
+        if key in self._given:
+            return self._given[key]
+        flow, eye = self.flow, np.eye(len(self.species))
+        every = {w.tobytes(): (w, np.isin(np.arange(len(eye)), self._forms(x)))
+                 for x in [*(x for x in xs if not self._amount(x)[self.took].any()), *taken]
+                 for w in [self._amount(x)] if w.any() and not (
+                     flow.kept[w > 0].all() and (abs(flow.net @ w) <= _NONE).all())}
+        amounts, at, also = [], [], []
+        for w, forms in every.values():
+            other = np.any([v > 0 for v, _ in every.values() if (v[w > 0] <= 0).any()]
+                           + [0 * eye[0]], 0)
+            made = (flow.net[flow.net @ w > _NONE] > 0).any(0)
+            if (by := next((its for of in (flow.fed, made, forms) if (
+                    its := of & forms & ~other).any()), None)) is not None:
+                amounts.append(w)
+                first, *more = np.nonzero(by)[0].tolist()
+                at.append(first)
+                also += [(i, first) for i in more]
+        given = Given(np.array(amounts).reshape(-1, len(eye)), at, also, np.arange(len(eye)))
+        self._given[key] = given
+        return given
+
+    def _input(self, x: Agent, read: Iterable[Agent]) -> tuple[Given, int | None]:
+        """What is :meth:`given`, and which of these amounts ``x`` is."""
+        given, its = self.given(read), self._amount(x)
+        return self._shared(given, its), next(
+            (i for i, w in enumerate(given.amounts) if (w == its).all()), None)
+
+    def _shared(self, given: Given, its: np.ndarray) -> Given:
+        """What is ``given``, forms that differ only in a state no row changes standing with each
+        other: where nothing read, nor ``its`` amount, tells them apart, each row turning them
+        treats them alike, and they come in as no more than one form each, their shares never
+        change (MAPK1{pT185} and MAPK1{-pT185}, of `DUSP6 dephosphorylates MAPK1 at Y187` beside
+        `MAPK1{pT185, pY187} inhibits MAP2K1`)."""
+        flow, n, one = self.flow, len(self.species), given.one.copy()
+        comes = flow.fed | given.comes
+        for name, site in sorted({(m[0], site) for x in self.species for m in x for site in m[2]}):
+            classes: dict[frozenset, dict] = {}
+            for i, x in enumerate(self.species):
+                if states := [m[2][site][0] for m in x if m[0] == name]:
+                    rest = frozenset(Counter((m[0], m[1], frozenset(
+                        (s, v) for s, v in m[2].items() if (m[0], s) != (name, site)))
+                        for m in x).items())
+                    classes.setdefault(rest, {})[tuple(states)] = i
+            states = sorted({of for its_ in classes.values() for of in its_}, key=str)
+            forms = [[of.get(v) for v in states] for of in classes.values()]
+            if len(states) < 2 or any(None in of or len(
+                    {(*given.amounts[:, i], its[i], comes[i]) for i in of}) > 1
+                    for of in forms) or sum(comes[of[0]] for of in forms) > 1:
+                continue
+            turned = (flow.net[:, [i for of in forms for i in of]] != 0).any(1)
+
+            def turning(to: np.ndarray) -> Counter:
+                net, takes = flow.net[turned] + 0., flow.takes[turned]
+                takes = np.where(net != 0, takes, 0)[:, to] + np.where(net != 0, 0, takes)
+                return Counter(zip(flow.way[turned].tolist(), map(bytes, net[:, to]),
+                                   map(bytes, takes), flow.scale[turned].round(9).tolist()))
+
+            def swapped(k: int) -> np.ndarray:
+                to = np.arange(n)
+                for of in forms:
+                    to[of[0]], to[of[k]] = of[k], of[0]
+                return to
+
+            as_is = turning(np.arange(n))
+            if all(turning(swapped(k)) == as_is for k in range(1, len(states))):
+                for of in forms:
+                    one[np.isin(one, one[of])] = min(one[i] for i in of)
+        also = {(int(one[i]), int(one[z])) for i, z in given.also if one[i] != one[z]}
+        return given._replace(at=one[given.at].tolist(), also=sorted(also), one=one)
+
+    def sign(self, x: Agent, rows: set[int] | None = None, read: Iterable[Agent] = ()) -> Effect:
+        """What more of ``x``, in each form it stands for, does to the reaction, all else a rate
+        reads (``read``) as it is (:meth:`given`): the change of its flux at steady state, whatever
+        the rates. What the rows start from flows in and everything flows out at one rate, but the
+        forms of a molecule going round (:attr:`Flow.rounds`): more of one is more of them all. The
+        flux is the least any product flows out with, for each time the reaction makes it. Of what
+        the reaction takes or makes, ``rows`` alone see more of it, and of a complex only those
+        naming its molecule (more CSK{!SRC} is no more SRC for a row naming SRC alone)."""
         if self.large:
             return Effect.EITHER
-        forms, limiting, name = self._forms(x), self.flow.limiting, _n(x.name)
+        forms, name, (given, more) = self._forms(x), _n(x.name), self._input(x, read)
+        limiting = self.flow.limiting(given)
         spent = np.ones(len(self.flow.net), bool)
         if beside := {m[0] for i in forms for m in self.species[i]} - {name}:
             named = {j for j, names in enumerate(self.rows) if name in names}
@@ -1750,6 +1899,8 @@ class Network(Reactions):
                 if rows is None:  # used up, it is not lost; turned from form to form, it is
                     spent = self.flow.net[:, forms].sum(1) >= 0
                 rows = named if rows is None else rows & named
+        # Each form of it, or, where what it counts is given, that.
+        each = [[i] for i in forms] if rows is not None or more is None else [None]
 
         def of_all(ways: Iterable[Effect]) -> Effect:
             on = Effect.NONE
@@ -1758,11 +1909,19 @@ class Network(Reactions):
                     break
             return on
 
-        told = of_all(self.flow.flux(forms, rows, w, spent=spent) for w in limiting)
+        given = {"given": given, "more": None if each[0] else more}
+        told = of_all(self.flow.flux(each[0] and forms, rows, w, spent=spent, **given)
+                      for w in limiting)
         if told and told.sign is None and spent.all():
-            its = of_all(self.flow.settled(i, rows, w) for i in forms for w in limiting)
+            its = of_all(self.flow.settled(x, rows, w, **given) for x in each for w in limiting)
             told = its if not its or its.sign else told | its
         return told
+
+    def restates(self, k: int, x: Agent) -> bool:
+        """Whether row ``k``, beside the steps, only turns ``x`` from, or into, another state."""
+        its, every = (self.net[:, :len(w)] @ w for w in map(self._held_as, (x, Agent(x.name))))
+        on = (self.row % self.n == k) & self.on & ~self.own
+        return bool((on & (its != 0) & (every == 0)).any())
 
     def drives(self, k: int, xs: Iterable[Agent]) -> bool:
         """Whether row ``k``, alone and with those it turns an enzyme with, turning faster changes
@@ -1776,25 +1935,28 @@ class Network(Reactions):
             its.moves(None, rows, 0 * self.products[0], self.counted(x))
             for x in xs if not self.turned[self._forms(x)].any()) and its.turned_by(rows, True)
 
-    def between(self, k: int, xs: Iterable[Agent]) -> bool:
-        """Whether row ``k``, with those it turns an enzyme with, changes only what the rate reads
-        (``xs``, none a product), in the one form that comes in as, or turns that or what the
-        reaction takes into another such amount."""
+    def leads_on(self, k: int, xs: Iterable[Agent]) -> bool:
+        """Whether what row ``k`` changes leads to how much the reaction makes, given ``xs``
+        (:meth:`given`). One beside the steps, with those it turns an enzyme with, changes more
+        than forms these name one of each and what the reaction takes, or this alone, and is given
+        what it only turns of this (:attr:`turning`) too: the reaction goes by how much of it there
+        is as its scheme writes it. What a step makes is passed on by the steps to each product it
+        would be."""
         if self.large:
-            return False
-        net, row = self.flow.net, self.flow.row
-        its = net[np.isin(row % self.n, list(self.round[k]))]
-        took: dict[tuple, list[int]] = {}
-        for z in np.nonzero(self.took)[0]:
-            took.setdefault(tuple(m[0] for m in self.species[z]), []).append(z)
-        read = 0 * self.flow.made
-        for way in [*took.values(), *map(self._forms, xs)]:
-            more = net[net[:, way].sum(1) > 0]
-            comes = [z for z in way if self.flow.fed[z] or (more[:, z] > 0).any()]
-            read[comes] |= len(comes) == 1 and not self.flow.made[comes]
-        on = (its != 0).any(0)
-        return bool(on.any()) and bool(read[on].all()) and bool(
-            (its < 0).any() and (its > 0).any() or not self.took[on].any())
+            return True
+        flow, given = self.flow, self.given(xs, [] if k in self.steps else self.turning[k])
+        row, at = flow.row % self.n, given.comes
+        if k in self.steps:
+            net, takes = (of[np.isin(row, [*self.steps])] for of in (flow.net, flow.takes))
+            makes = (flow.net[row == k] > 0).any(0)
+            return all((self._to_these(w > 0, net * ~cut, takes) & makes & ~cut).any() == (
+                self._to_these(w > 0, net, takes) & makes).any()
+                for w in flow.products for cut in [at & ~(w > 0)])
+        on = (flow.net[np.isin(row, [*self.round[k]])] != 0).any(0)
+        its = np.isin(np.arange(len(on)), [i for of in map(self._forms, xs) if len(of) == 1
+                                           for i in of]) & ~flow.made & ~self.took
+        only = (on & its).any() and not on[~(its | self.took)].any()
+        return not only and (self.narrowed if self.turning[k] else flow).leads(k, given)
 
     def flows_in(self, x: Agent) -> bool:
         """Whether any form of ``x`` is there but by these rows."""
@@ -1820,13 +1982,19 @@ class Network(Reactions):
         of = np.isin(np.arange(len(self.species)), self._forms(x))
         held = [None, *([of & self.took] if (of & self.took).any() else [])]
         return self.large or all(any(self.flow.moves(None, self.round[k], w, back=of, held=on)
-                                     for w in self.flow.limiting) for on in held)
+                                     for w in self.flow.limiting()) for on in held)
 
-    def counts(self, x: Agent) -> bool:
-        """Whether more of ``x`` changes the flux of the reaction, as it is or with how much there
-        is of each form of what the rows only turn round held."""
-        return self.large or any(self.flow.moves(self._forms(x), None, w, held=held)
-                                 for held in (None, self.flow.kept) for w in self.flow.limiting)
+    def counts(self, x: Agent, read: Iterable[Agent]) -> bool:
+        """Whether more of ``x`` changes the flux of the reaction, all else ``read`` as it is, or
+        with how much there is of each form of what the rows only turn round held."""
+        if self.large:
+            return True
+        given, more = self._input(x, read)
+        return any(self.flow.moves(
+            self._forms(x) if its is None else None, None, w, held=held, given=given, more=its)
+            for held in (None, self.flow.kept)
+            for its in [None if more is None or held is not None and held[given.at[more]] else more]
+            for w in self.flow.limiting(given))
 
     def standing(self, acts: list[list[Agent]], takes: list[list[Agent]]
                  ) -> Callable[[Iterable[Agent]], set[int]]:

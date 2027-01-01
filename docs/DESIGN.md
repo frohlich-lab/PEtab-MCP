@@ -214,8 +214,21 @@ Principles to hold onto when extending this package.
   state (`influence.Network.sign`), more of the input flowing in, or, of what the reaction takes or
   makes, more of it seen by the rows it acts in. The rows run by mass action, each as it is written
   and never backward; what the reaction takes and what the rows start from flows in, an enzyme free,
-  but none of what they make of these or of its products; everything flows out at one rate, and
-  nothing is held. An amount the rows only turn round (an enzyme with its complexes, whatever else
+  but none of what they make of these or of its products; everything flows out at one rate. What the
+  rate reads is given: each amount stays as it is, whatever the rows do to it, what comes in to keep
+  it so in the same shares of its forms as ever, and an input is signed with the others as they are
+  (RHOA of `RHOA activates DGKA`, `DAG -> PA by DGKA`, `PA inhibits ITPKA`, the rate reading PA, is
+  an activator); what the reaction takes may be used up, read or not. A molecule read in a state is
+  given in that state, and read in any, as all there is of it, which the rows still turn from one
+  state to another: SORAFENIB of `SORAFENIB binds RAF`, `RAF{~SORAFENIB} phosphorylates MEK at S218`
+  is an inhibitor beside RAF, and refused beside RAF{~SORAFENIB}. So is what the reaction takes:
+  beside `X binds S`, `S{~X} -> P`, the scheme `S() >> P()` goes by all there is of S, bound or not,
+  and X is an inhibitor, and `S(x=None) >> P()` by the S{~X} there is, which leaves X's row nothing
+  to do, so that it is refused. An amount read counts what is bound too, and what holds it until the
+  rows give it back (ES for E, but not the KG of `K + G -> KG`, `KG -> K` for G). Forms differing
+  only in a state no row turns, which the rate and the rows treat alike, keep their shares (the
+  DUSP6 of `DUSP6 dephosphorylates MAPK1 at Y187` is an inhibitor beside `MAPK1{pT185, pY187}
+  inhibits MAP2K1`). An amount the rows only turn round (an enzyme with its complexes, whatever else
   it turns, CRE with PCR) flows neither in nor out, more of one form being more of them all, unless
   two such keep each other from turning (ATP with ADP and CRE with PCR, of CKM's and CKB's rows
   beside `ATP -> ADP by ATP1A1`, each flow); one that another row makes or uses up flows out in
@@ -251,11 +264,16 @@ Principles to hold onto when extending this package.
   unsigned too, and the edit says so. A row beside the steps is refused where, running steadily,
   turning faster it changes neither that flux nor how much there is of anything the rate reads
   (CKB's `CRE + ATP -> PCR + ADP` with CKM's way back, beside PFKL, unless the rate reads CRE or
-  PCR), and where all it changes is what the rate reads, in the one form that comes in as (`K
-  decreases G` beside `G increases E`, the rate reading G; not `G decreases E` beside `H
-  phosphorylates E at S1`, the rate reading E, as it takes E{pS1} too), or it only turns that or
-  what the reaction takes into another such amount (`PYR -> ALA by GPT`, `ALA -> PYR by GPT2` beside
-  `PYR + NADH -> LAC + NAD by LDHA`, `ALA inhibits LDHA`, the rate reading ALA). So is a rate
+  PCR), and any row that, given what the rate reads, leads to nothing the reaction makes: one beside
+  the steps that acts only through that (`K decreases G` beside `G increases E`, or `K + G -> KG`,
+  `KG -> K`, the rate reading G; `E + M -> X` beside `S -> P by E`, the rate reading E; not `G
+  decreases E` beside `H phosphorylates E at S1`, the rate reading E, as it changes how much of E is
+  marked), or that only turns that or what the reaction takes into another such amount (`PYR -> ALA
+  by GPT`, `ALA -> PYR by GPT2` beside `PYR + NADH -> LAC + NAD by LDHA`, `ALA inhibits LDHA`, the
+  rate reading ALA), and a step whose
+  product the next take only through that (HK1's, the rate reading G6P). So is reading an input that
+  changes nothing given the others read (J of `J + DHAP -> JP`, `JP -> J + DHAP + DHAP` beside `FBP
+  -> DHAP + G3P by ALDOA`, `DHAP inhibits ALDOA`, the rate reading DHAP). So is a rate
   reading an amount that counts both what the reaction takes and what it makes (S, beside `S{-pS1}
   -> S{pS1}`, or `S + X -> SX` written as a bond), but for an enzyme turning its own kind in any
   state. A partner a row asks for need be bound by none of its binding's rows. A row beside may be

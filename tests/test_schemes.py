@@ -850,11 +850,11 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
         # Rows that share no agent are two networks, not one chain.
         ((_RAF_MEK, Phosphorylation(Agent("X"), Agent("Y"), "S", "1")), "kcat*enz_0",
          r"more of what rows \['r1'\] do changes neither"),
-        # A binding holding back what the last row takes, read nowhere...
+        # A binding holding back what the scheme takes...
         ((Complex([_A, _B]),
                 Conversion(None, [Agent("A", bound_conditions=[BoundCondition(_B, False)])],
                            [_C])), "kcat",
-         r"row 'r1' folds into its rate with nothing carrying .*`members_1_0`"),
+         r"rows \['r1'\] do is turn it from or into another state"),
         # A binding the last row's molecule need not be free of, or a step making what a row takes
         # only bound to a partner nothing binds, drives nothing.
         ((Complex([_A, _B]), Conversion(None, [_A], [_C])), "kcat*members_1_0",

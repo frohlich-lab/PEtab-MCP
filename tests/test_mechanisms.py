@@ -843,7 +843,7 @@ def _library_with(definition):
 _DIVISIVE = {
     "statement_type": "Inhibition+PopulationTransition",
     "policy": "inhibited",
-    "scheme": "source() >> target() @ k * Ki / (Ki + amount(subj))",
+    "scheme": "naive() >> target() @ k * Ki / (Ki + amount(subj))",
     "parameters": ["k", "Ki"],
 }
 _DRUG = Inhibition(Agent("drug"), Agent("naive"))
@@ -873,7 +873,7 @@ def test_a_rate_reads_no_regulator_by_its_kind():
 def test_several_inputs_are_read_by_position():
     library = _library_with(_DIVISIVE | {
         "statement_type": "Inhibition+Inhibition+PopulationTransition",
-        "scheme": "source() >> target() @ k/(1 + amount(subj_0)/Ki + amount(subj_1)/Ki)"})
+        "scheme": "naive() >> target() @ k/(1 + amount(subj_0)/Ki + amount(subj_1)/Ki)"})
     model, _ = assemble(
         [(_DRUG, "inhibited", "d", None, "d+o+r1"),
          (Inhibition(Agent("other"), Agent("naive")), "inhibited", "o", None, "d+o+r1"),

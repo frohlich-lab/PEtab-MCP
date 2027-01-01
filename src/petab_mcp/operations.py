@@ -1619,13 +1619,17 @@ def refuse_reversed_chains(record: dict) -> None:
                              name_key(a) for a in taken_and_made(stmt)[0]})
                          for a in taken_and_made(stmt)[0] if name_key(a) in made]
                 r = _role_of(_agents(binding.over).items(), agent) or _agent_said(agent)
+                more = next((of["instead"] for of in emission["drivers"] if of["instead"] and (
+                    name_key(Agent._from_json(of["agent"])) == name_key(agent))), None)
                 agent = _agent_said(agent)
                 raise MechanismError(
                     f"binding {key!r}: its rows support only "
-                    f"`{REGULATORS[kind]} {agent}`: by all of them, {agent} "
+                    f"`{REGULATORS[kind]} {agent}`: by all of them, "
+                    + "given what else its rate reads, " * bool(more) + f"{agent} "
                     f"{'lowers' if kind == 'inhibited_by' else 'raises'} the reaction, but its "
                     f"rate never {'falls' if kind == 'inhibited_by' else 'rises'} as {agent} "
-                    "rises. Rewrite the rate "
+                    "rises. " + (f"{more[0].upper()}{more[1:]}, or rewrite it "
+                                  if more else "Rewrite the rate ")
                     + (f"so it falls as the input rises (`k/(1 + amount({r})/K)`)"
                        if kind == "inhibited_by" else
                        f"so it rises as the input rises (`k*amount({r})/(K + amount({r}))`)")

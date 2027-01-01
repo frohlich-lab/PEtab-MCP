@@ -323,10 +323,11 @@ def test_a_seed_meets_a_chain_however_many_seeds_the_server_adds():
 
 
 def test_a_read_amount_may_be_seeded_from_the_conditions():
-    """M, read by its role and taken away by a folded row, is no
+    """M, read by its role and turned by a folded row, is no
     constant a seed must not vary."""
-    rows = [_row(r)["statement"] for r in ("d: M -> W by X", "p: M phosphorylates E at S1")]
-    _chain(rows, "k*enz_1/(1+subj_0)", seeds=[("M", Agent("M"), "dose")], targets=["dose"])
+    rows = [_row(r)["statement"] for r in ("d: X phosphorylates M at T1",
+                                           "p: M{-pT1} phosphorylates E at S1")]
+    _chain(rows, "k*sub_0/(1+enz_0)", seeds=[("M", Agent("M"), "dose")], targets=["dose"])
 
 
 def _fold(stmt_type: str, rate: str = "k", **more) -> dict:
@@ -498,7 +499,7 @@ def test_a_binding_reads_no_name_the_model_builds():
 
 def test_a_rate_reading_what_its_steps_make_on_the_way_is_refused():
     """Given how much there is of B of A -> B -> C, A -> B changes nothing."""
-    with pytest.raises(MechanismError, match="reads B, made by row 'r1' on the way to what"):
+    with pytest.raises(MechanismError, match=r"much B there is, .*rows \['r1'\] change"):
         _chain([_A_B, _B_C], "k*obj_to_0_0")
 
 
@@ -754,17 +755,16 @@ def test_one_agent_is_one_amount_however_it_is_named(regulators, rate, implied, 
     assert emission.derived == derived
 
 
-def test_overlapping_patterns_of_one_agent_claim_no_direction():
-    """review of #128, b_overlap: D phosphorylated and D in all its forms share a species, which
-    activates A and inhibits it."""
+def test_overlapping_patterns_of_one_agent_are_signed_each_given_the_other():
+    """review of #128, b_overlap: D phosphorylated, which activates A, is one of the D in all its
+    forms that inhibit it."""
     *_, emission = _build(
         [("k: K phosphorylates D at S10", "indra_default"),
          _regulated("r: A becomes B", "two", "A", ("activated", "D{pS10}"), ("inhibited", "D"))],
         _flow("k*(1 + subj_0)/(1 + 2*subj_1)", "k", policy="two"),
     )
     assert {k: [x["name"] for x in v] for k, v in emission.implied.items()} == {
-        "modulated_by": ["D", "D"]}
-    assert emission.derived == {}
+        "activated_by": ["D"], "inhibited_by": ["D"]}
 
 
 def test_a_large_rate_signs_each_input_in_bounded_time():
@@ -1278,11 +1278,19 @@ _D_FORMS = ("x: D{-pS5} activates K", "y: D{pS5} inhibits K", "p: K phosphorylat
                           r"rises as the input rises \(`k\*amount\(subj_0\)/"),
     (_D_FORMS, "k*subj_0*(1+subj_1/K)", r"inhibited by D\{pS5\}`.*never falls as D\{pS5\} rises.*so it falls "
                               r"as the input rises \(`k/\(1 \+ amount\(subj_1\)/K\)`\)"),
-    (("u: U is a GAP for E", "p: E{gtpbound:on} phosphorylates S at S1"), "k*enz*(1+gap_0/K)",
+    (("u: U is a GAP for E", "p: E{gtpbound:on} phosphorylates S at S1"), "k*ras*(1+gap_0/K)",
      r"inhibited by U`.*`k/\(1 \+ amount\(gap\)/K\)`\)"),
     # An enzyme going round the reaction drives it.
     (("a: N + S -> NS", "p: NS -> N + B"), "k/(1+obj_from_0_0/K)",
      r"activated by N`.*never rises as N rises"),
+    # What else the rate could read for it to do that is named first, where there is such a thing.
+    (("a: AKT phosphorylates FOXO at T24", "m: FOXO{-pT24} moves from cytoplasm to nucleus",
+      "t: FOXO{@nucleus} increases G"), "k*agent_1/(1+enz_0/K)",
+     r"given what else its rate reads, AKT raises .*never rises as AKT rises\. Read FOXO "
+     r"\(`sub`\) in place of FOXO\{-pT24\}, or rewrite it so it rises"),
+    (("b: KEAP1 binds NFE2L2", "c: CUL3 decreases NFE2L2{!KEAP1}",
+      "z: NFE2L2{~KEAP1} increases HMOX1"), "k*members_1_0/(1+members_0_0*subj_1/K)",
+     r"CUL3 raises .*\. Leave NFE2L2 out of the rate, or rewrite it so it rises"),
 ])
 def test_a_reversed_chain_is_told_which_way_its_rate_must_move(rows, law, how):
     """Of two inputs of one molecule, the one reversed is named, by its form and its role."""
@@ -1480,7 +1488,7 @@ def test_a_composite_keeps_what_its_steps_take_and_make(case):
      "S(S1='u', loc='cytoplasm') >> S(S1='p', loc='cytoplasm')", {}),
     # The last row keeps the state it asks for, which P only gives back.
     (["a: K phosphorylates S at S1", "b: P dephosphorylates S at S1", "c: S{-pS1} is degraded"],
-     "k*enz_1/(1+enz_0/K)", "S(S1='u') >> None",
+     "k*enz_1/(1+enz_0/K)", "S() >> None",
      {"inhibited_by": ["K"], "activated_by": ["P"]}),
 ])
 def test_a_row_feeding_the_reaction_nothing_it_takes_is_no_step_of_it(rows, law, rule, kinds):
@@ -1506,10 +1514,11 @@ def test_a_seed_or_a_source_of_the_ligand_a_folded_binding_reads_builds():
     _chain(_EGF_EGFR, "k*members_0_0", lone=({"type": "IncreaseAmount", "obj": {"name": "EGF"}},))
 
 
-def test_a_seed_of_what_a_folded_row_takes_away_and_the_rate_reads_is_its_amount():
-    """M, its loss folded into the rate reading it, starts at its seed."""
-    rows = [_row(r)["statement"] for r in ("d: M -> W by X", "p: M phosphorylates E at S1")]
-    _chain(rows, "k*enz_1/(1+subj_0)", seeds=[("M", Agent("M"), 1.0), ("X", Agent("X"), 1.0)])
+def test_a_seed_of_what_a_folded_row_turns_and_the_rate_reads_is_its_amount():
+    """M, its mark folded into the rate reading it, starts at its seed."""
+    rows = [_row(r)["statement"] for r in ("d: X phosphorylates M at T1",
+                                           "p: M{-pT1} phosphorylates E at S1")]
+    _chain(rows, "k*sub_0/(1+enz_0)", seeds=[("M", Agent("M"), 1.0), ("X", Agent("X"), 1.0)])
 
 
 def test_a_seed_of_a_catalyst_its_own_rate_reads_is_its_amount():
@@ -1518,7 +1527,7 @@ def test_a_seed_of_a_catalyst_its_own_rate_reads_is_its_amount():
              "residue": "S", "position": "1"},
             {"type": "Phosphorylation", "enz": Agent("A", mods=[ModCondition(
                 "phosphorylation", "S", "1", False)]).to_json(), "sub": {"name": "S"},
-             "residue": "S", "position": "1"}], "k*enz_0*enz_1",
+             "residue": "S", "position": "1"}], "k*enz_0*sub_0",
            seeds=[("A", Agent("A"), 1.0),
                   ("A_pS1", Agent("A", mods=[ModCondition("phosphorylation", "S", "1")]), 1.0)])
 

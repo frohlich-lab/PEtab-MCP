@@ -172,8 +172,9 @@ class Emission:
     #: Of a joint binding, the drivers of its reaction its rate reads (:func:`_coarse_grained`), by
     #: kind, each agent's JSON: signed and traced.
     implied: dict[str, list[dict]] = field(default_factory=dict)
-    #: Every agent driving its reaction, read or not, each ``{"agent", "rows", "sign"}``: the rows
-    #: it drives it by and their sign, None where their paths support both.
+    #: Every agent driving its reaction, read or not, each ``{"agent", "rows", "sign", "instead"}``:
+    #: the rows it drives it by, their sign, None where their paths support both, and what else the
+    #: rate could read for it to do the other way, if anything.
     drivers: tuple[dict, ...] = ()
     #: Whether its chain makes too many forms to follow (:attr:`influence.Network.large`): its
     #: drivers unsigned, no row refused for want of a path.
@@ -986,15 +987,28 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                 f"its reaction takes and the {to} it makes: write one of the two in the row it is "
                 "read from")
 
-        for x in read:
-            if made := net.midway(x):
-                raise MechanismError(
-                    f"binding {prefix!r}: its rate reads {_agent_said(x)}, made by row "
-                    f"{' and '.join(repr(rows[j]) for j in sorted(made))} on the way to what its "
-                    f"reaction makes: given how much {_agent_said(x)} there is, what makes it "
-                    "changes nothing. Read what acts on that instead, or bind the rows apart")
-        apart = [k for k, of in enumerate(acts)
-                 if k not in steps | led and (of or k not in constant)]
+        def vain(xs: Iterable[Agent]) -> list[int]:
+            """The rows changing nothing that drives the reaction but what of ``xs`` there is."""
+            return [j for j in range(len(chain)) if not net.leads_on(j, xs)]
+
+        def unled(led: set[int]) -> list[int]:
+            """The rows an amount read would have to stand for that none of those ``led`` does."""
+            return [k for k, of in enumerate(acts)
+                    if k not in steps | led and (of or k not in constant)]
+
+        def otherwise(names: Iterable[str], ok=lambda xs: True) -> str:
+            """What else the rate could read that builds, and so that ``ok``: all there is of one
+            of the molecules ``names`` in place of a state of it, or one amount of it less."""
+            whole = {x.name: x for x in agents.values() if name_key(x) == name_key(Agent(x.name))}
+            return next((said for y in read if y.name in names for said, xs in (
+                *((f"read {_agent_said(x)} (`{role(x)}`) in place of {_agent_said(y)}",
+                   [x if z is y else z for z in read])
+                  for x in [whole.get(y.name)] if x and name_key(x) not in read_by),
+                (f"leave {_agent_said(y)} out of the rate", [z for z in read if z is not y]))
+                if not (vain(xs) or unled(stand(xs))) and all(net.counts(x, xs) for x in xs)
+                and ok(xs)), "")
+
+        apart = unled(led)
         # What a row would count by, were it read.
         undone = {k: [x for t, m in [taken_and_made(chain[k])] for x in [*t, *(y for y, _ in m)]
                       if role(x) and net.drives(k, [x])]
@@ -1008,32 +1022,47 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                 f"{[rows[k] for k in its]} do changes neither how fast `{joint.line.text}` runs "
                 "nor, in a way that would, anything its rate reads: "
                 + (f"read what they do change ({more}), or " if more else "") + _ONE_FORM)
-        beside = [k for k in range(len(chain)) if k not in steps]
-        if between := [k for k in beside if net.between(k, read)]:
-            moved = {name_key(x): x for k in between for t, m in [taken_and_made(chain[k])]
-                     for x in [*t, *(y for y, _ in m)]}
+        idle = vain(read)
+        if turned := [k for k in idle if k not in steps and net.turning[k]]:
+            of = [*{name_key(x): x for k in turned for x in net.turning[k]}.values()]
+            less = [_written_in(x, {key for key in _states(x) if not any(
+                net.restates(k, _written_in(x, {key})) for k in turned)}) for x in of]
+            # Its scheme may leave out a state the reaction does not turn itself.
+            free = all(_states(y).get(key, v) == v for x, z in zip(of, less)
+                       for y, _ in composed.makes if y.name == x.name
+                       for key, v in _states(x).items() if key not in _states(z))
+            form = " + ".join(
+                str(pysb.ComplexPattern(agent_pattern(model, x), None)) for x in less)
             raise MechanismError(
-                f"binding {prefix!r}: all that rows {[rows[k] for k in between]} change is what its "
-                f"rate reads or its reaction takes ({', '.join(map(_agent_said, moved.values()))}): "
-                "given how much of that there is, they change nothing. Read what drives them, if "
-                "anything does, in place of that, or bind them apart")
+                f"binding {prefix!r}: its reaction goes by how much "
+                f"{' and '.join(map(_agent_said, of))} there is, as its scheme writes that, and "
+                f"all rows {[rows[k] for k in turned]} do is turn it from or into another state: "
+                + f"write `{form}` for it in its scheme, or " * free + "bind them apart")
+        if idle:
+            on = {x.name for k in idle for t, m in [taken_and_made(chain[k])]
+                  for x in [*t, *(y for y, _ in m)]}
+            more = otherwise(on) or "read what acts on that, if anything does, in place of it"
+            raise MechanismError(
+                f"binding {prefix!r}: given how much "
+                + " and ".join(_agent_said(x) for x in (
+                    [x for x in read if x.name in on] or read))
+                + f" there is, which its rate reads, rows {[rows[k] for k in idle]} change nothing "
+                f"else that drives its reaction: {more}, or bind them apart")
         if apart:
             its = {name_key(x): x for x in [*(x for k in apart for x in acts[k]), *agents.values()]}
 
             def asks(k: int, x: Agent) -> str | None:
                 """What reading ``x`` too asks for, None where row ``k`` would change only that."""
-                def vain(xs: Iterable[Agent]) -> list[int]:
-                    return [j for j in beside if net.between(j, xs)]
-
-                if not (idle := vain([*read, x])):
+                if not (idle := vain([*read, x])) and net.counts(x, [*read, x]):
                     return ""
                 for y in read:
-                    if not vain(less := [x, *(z for z in read if z is not y)]) and k in stand(less):
+                    less = [x, *(z for z in read if z is not y)]
+                    if not vain(less) and net.counts(x, less) and k in stand(less):
                         return f" in place of {_agent_said(y)}"
-                return None if k in idle else (
+                return None if not idle or k in idle or not steps.isdisjoint(idle) else (
                     f", with rows {[rows[j] for j in idle]}, which change only that, bound apart")
 
-            by = [(x, stand([*read, x])) for x in its.values() if not net.midway(x)]
+            by = [(x, stand([*read, x])) for x in its.values()]
             able = [(bool(so), k, x) for k in apart for x, on in by
                     if k in on and (so := asks(k, x)) is not None]
             more, k = min(((more, k) for more, k, _ in able), default=(False, apart[0]))
@@ -1055,10 +1084,22 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                    + "".join(f"and the rows making or taking {x.name} " for x in acts[k][:1])
                    + "apart"))
         if idle := next((x for x in read if not (
-                net.counts(x) or net.forms(x) & (taken | formed))), None):
+                net.counts(x, read) or net.forms(x) & (taken | formed))), None):
+            other = next((y for y in read if y is not idle and net.counts(
+                idle, [x for x in read if x is not y])), None)
             raise MechanismError(
                 f"binding {prefix!r}: its rate reads {_agent_said(idle)}, which drives its "
-                "reaction by none of its rows: leave it out")
+                "reaction by none of its rows" + (
+                    f" given how much {_agent_said(other)} there is: read one of the two"
+                    if other else ": leave it out"))
+        # How the rate would read something for it to do the other way.
+        instead = {name_key(x): otherwise(
+            {y.name for y in read if y is not x} & {
+                a.name for row in by for a in named_agents(chain[rows.index(row)])} - {x.name},
+            lambda xs, x=x, by=by, sign=effect.sign: net.sign(
+                x, {rows.index(row) for row in by} if net.forms(x) & (taken | formed) else None, xs
+            ).sign == -sign)
+            for x, by, effect in drivers if effect.sign and name_key(x) in read_by}
         position = {
             name_key(a): f"{kind}_{i}" for kind, xs in stated.items() for i, a in enumerate(xs)
         }
@@ -1092,8 +1133,8 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
             rules=(rule.name,),
             parameters=tuple(p.name for p in params.values()),
             implied={kind: [a.to_json() for a in given] for kind, given in stated.items()},
-            drivers=tuple({"agent": a.to_json(), "rows": by, "sign": effect.sign}
-                          for a, by, effect in drivers),
+            drivers=tuple({"agent": a.to_json(), "rows": by, "sign": effect.sign,
+                           "instead": instead.get(name_key(a), "")} for a, by, effect in drivers),
             unfollowed=net.large,
             unsolved=tuple(dict.fromkeys(_agent_said(a) for a, _, effect in drivers if (
                 Effect.UNSOLVED in effect) and name_key(a) in read_by)),
@@ -1396,6 +1437,7 @@ def _coarse_grained(
     (:func:`_refuse_placed_apart`), a site written on one side only (:func:`_refuse_unpaired`), a
     row no path leads from, and a scheme that is no sum of their reactions."""
     from .constraints import _subjects
+    from .schemes import _agents
 
     rows = prefix.split(JOIN)
     _refuse_half_written(over, rows)
@@ -1462,6 +1504,9 @@ def _coarse_grained(
         ([*composed.takes, *(x for x, _ in composed.makes)], set()), (composed.takes, kept)))
     used = {i for x in composed.takes for i in net.forms(x)} - kept
     (acts, constant), drivers = _acts(over, net, back, steps, through, composed.takes), []
+    agents = _agents(over)
+    read = [agents[name] for name in sorted(
+        s.name for s in parse_rate(joint.runs).free_symbols if s.name in agents)]
     for form, x in {name_key(a): a for s in over for a in named_agents(s)}.items():
         of = net.forms(x)
         inside = not has.isdisjoint(mine := {(x.name, i) for i in of})
@@ -1476,7 +1521,7 @@ def _coarse_grained(
         if ways := by | alike - {*back} or (
                 on if not inside else set() if of & used else alike):
             drivers.append((x, [rows[j] for j in sorted(ways)], net.sign(
-                x, None if has.isdisjoint(mine) else ways)))
+                x, None if has.isdisjoint(mine) else ways, read)))
     return drivers, composed, folded, steps, back, (acts, constant), net, sides
 
 
@@ -1674,10 +1719,14 @@ def _in_common(a: Agent, b: Agent) -> Agent:
     """``a`` in the states and bonds ``b`` writes too."""
     if name_key(a) == name_key(b):
         return a
-    same = {k for k, v in _states(a).items() if _states(b).get(k) == v}
-    out = _with_facets(_bare(a), a, {k for k in same if k[0] != "bond"})
+    return _written_in(a, {k for k, v in _states(a).items() if _states(b).get(k) == v})
+
+
+def _written_in(a: Agent, keys: set[tuple]) -> Agent:
+    """``a`` in its states and bonds of ``keys`` alone."""
+    out = _with_facets(_bare(a), a, {k for k in keys if k[0] != "bond"})
     out.bound_conditions = [
-        bc for bc in a.bound_conditions if ("bond", _n(bc.agent.name)) in same]
+        bc for bc in a.bound_conditions if ("bond", _n(bc.agent.name)) in keys]
     return out
 
 
