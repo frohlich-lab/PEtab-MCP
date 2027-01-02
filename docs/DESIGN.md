@@ -160,28 +160,28 @@ Principles to hold onto when extending this package.
   `ES -> E + P`; one the reaction makes too, E of `Y -> B + E`, `B -> D by E`). What a row acts by
   is its subject, and what a conversion gives back as it took it (K of `S + K -> SP + K`); else, of
   what it takes, what no other row but a way back makes (S of `S{-pS1} -> W` beside a phosphatase
-  and before `K phosphorylates S at S1`; both of `S binds S`, signed as holding S back; E of `ES is
-  degraded` beside `E + S -> ES`, `ES -> E + P`), where any is left, neither what the reaction takes
-  nor what acts in another row (`sorafenib binds RAF` then `RAF{~sorafenib} phosphorylates MEK at
-  S218` reads sorafenib; `X binds K` then `K{!X} phosphorylates M` X or K; `K binds S` then `K{!S}
-  phosphorylates S` reads K). What is read stands for the rows it acts in (a complex that only goes
-  round, for those of what it holds too: ES for E's), but not one using it up beside something else
-  that acts (`E + S2 -> ES2` beside `E + S -> ES`, `ES -> E + P` reads S2), and from there, or from
-  a row acting by nothing that takes it, a step any, for those on each way to a row changing the
-  product, each row changing what the next goes by, what that acts by or, acting by nothing, takes:
-  `ANG1 -> ANG2` after `AGT -> ANG1 by REN`; SYNJ1's of `PIP2 -> PI5P by PIP4P1`, `PI5P -> PI by
-  SYNJ1`; `P + N -> PN by E` after `K increases N`, beside `S -> P`; `ERK moves from cytoplasm to
-  nucleus` after `MEK phosphorylates ERK{@cytoplasm} at T185` (ERK is read where MEK marks it before
-  and after alike). The change is followed form by form, so one form for another that the next row
-  treats alike leads nowhere (`MAP2K1 phosphorylates MAPK1 at Y187` before `DUSP6 dephosphorylates
-  MAPK1 at T185`, which reads DUSP6), and what a row goes by is not all read, holds none of the
-  product, and is neither changed by a row further back on the way (by itself, once: `TAU{pS9} binds
-  HSP90` beside `TAU{~HSP90} binds SHC1`) or by another that what is read acts in, nor given back by
-  the row before out of what the next makes of it: two drains of an enzyme are each read, as are a
-  kinase and its phosphatase, however many forms apart and however far from the reaction, and GRB2
-  of `GRB2 binds EGFR{pY1068}` beside PTPN1 freeing it; but a source or a drain of what both turn,
-  which acts through the kinase alone, stands for the kinase (GA of `GDP + GA -> GAGDP` for `GAGDP +
-  GTP -> GAGTP + GDP by ADRB2`, beside RGS4; MDM2 of `MDM2 decreases TP53{-pS15}` for `ATM
+  and before `K phosphorylates S at S1`; both of `S binds S`, signed as holding S back), where any
+  is left, neither what the reaction takes nor what acts in another row (`sorafenib binds RAF` then
+  `RAF{~sorafenib} phosphorylates MEK at S218` reads sorafenib; `X binds K` then `K{!X}
+  phosphorylates M` X or K; `K binds S` then `K{!S} phosphorylates S` reads K). What is read stands
+  for the rows it acts in (a complex that only goes round, for those of what it holds too: ES for
+  E's), but not one using it up beside something else that acts (`E + S2 -> ES2` beside `E + S ->
+  ES`, `ES -> E + P` reads S2), and from there, or from a row acting by nothing that takes it, a
+  step any, for those on each way to a row changing the product, each row changing what the next
+  goes by, what that acts by or, acting by nothing, takes: `ANG1 -> ANG2` after `AGT -> ANG1 by
+  REN`; SYNJ1's of `PIP2 -> PI5P by PIP4P1`, `PI5P -> PI by SYNJ1`; `P + N -> PN by E` after `K
+  increases N`, beside `S -> P`; `ERK moves from cytoplasm to nucleus` after `MEK phosphorylates
+  ERK{@cytoplasm} at T185` (ERK is read where MEK marks it before and after alike). The change is
+  followed form by form, so one form for another that the next row treats alike leads nowhere
+  (`MAP2K1 phosphorylates MAPK1 at Y187` before `DUSP6 dephosphorylates MAPK1 at T185`, which reads
+  DUSP6), and what a row goes by is not all read, holds none of the product, and is neither changed
+  by a row further back on the way (by itself, once: `TAU{pS9} binds HSP90` beside `TAU{~HSP90}
+  binds SHC1`) or by another that what is read acts in, nor given back by the row before out of what
+  the next makes of it: two drains of an enzyme are each read, as are a kinase and its phosphatase,
+  however many forms apart and however far from the reaction, and GRB2 of `GRB2 binds EGFR{pY1068}`
+  beside PTPN1 freeing it; but a source or a drain of what both turn, which acts through the kinase
+  alone, stands for the kinase (GA of `GDP + GA -> GAGDP` for `GAGDP + GTP -> GAGTP + GDP by ADRB2`,
+  beside RGS4; MDM2 of `MDM2 decreases TP53{-pS15}`, `TP53{-pS15} is produced` for `ATM
   phosphorylates TP53 at S15`, beside PPM1D), and `AKT phosphorylates GSK3B at S9`, `X -> Y by
   GSK3B{pS9}`, `Y -> GSK3B{-pS9}` is one way, making GSK3B anew. A step leads on only to what goes
   by something the steps make on the way (H of `G -> H by E`, `H -> L by F`, `H inhibits E`, which
@@ -201,9 +201,10 @@ Principles to hold onto when extending this package.
   S218` drives `MEK{pS218} -> X` and `MEK{pS218} phosphorylates ERK at T185`, not either with MEK
   bare, which is refused naming the forms to write. Activity alone is read unwritten: an enzyme or
   controller whose activity another row turns acts active (`EGF activates EGFR` before `EGFR
-  phosphorylates SHC at Y317`). A product counts in any state or bond the scheme does not write:
-  beside `S -> P`, neither `P binds N` nor `K phosphorylates P at S1` takes any P from `S() >> P()`,
-  so they drive nothing there, but do from `S() >> P(n=None, S1='u')`; and N keeps P from `P{~N} + M
+  phosphorylates SHC at Y317`). A product counts in any state or bond the scheme
+  does not write: beside `S -> P`, neither `P binds N` nor `K phosphorylates P at S1` takes any P
+  from `S() >> P()`, so they drive nothing there, but do from `S() >> P(n=None, S1='u')`; and N
+  keeps P from `P{~N} + M
   -> W`. BioNetGen expands the rows into one reaction network, no complex holding a molecule more
   often than a row writes one in it (twice, where any dimerises): what the reaction takes and makes,
   and all the rows make of these, forward and back; where that leaves a row nothing to take, what it
@@ -214,46 +215,59 @@ Principles to hold onto when extending this package.
   state (`influence.Network.sign`), more of the input flowing in, or, of what the reaction takes or
   makes, more of it seen by the rows it acts in. The rows run by mass action, each as it is written
   and never backward; what the reaction takes and what the rows start from flows in, an enzyme free,
-  but none of what they make of these or of its products; everything flows out at one rate. What the
-  rate reads is given: each amount stays as it is, whatever the rows do to it, what comes in to keep
-  it so in the same shares of its forms as ever, and an input is signed with the others as they are
-  (RHOA of `RHOA activates DGKA`, `DAG -> PA by DGKA`, `PA inhibits ITPKA`, the rate reading PA, is
-  an activator); what the reaction takes may be used up, read or not. A molecule read in a state is
-  given in that state, and read in any, as all there is of it, which the rows still turn from one
-  state to another: SORAFENIB of `SORAFENIB binds RAF`, `RAF{~SORAFENIB} phosphorylates MEK at S218`
-  is an inhibitor beside RAF, and refused beside RAF{~SORAFENIB}. So is what the reaction takes:
-  beside `X binds S`, `S{~X} -> P`, the scheme `S() >> P()` goes by all there is of S, bound or not,
-  and X is an inhibitor, and `S(x=None) >> P()` by the S{~X} there is, which leaves X's row nothing
-  to do, so that it is refused. An amount read counts what is bound too, and what holds it until the
-  rows give it back (ES for E, but not the KG of `K + G -> KG`, `KG -> K` for G). Forms differing
-  only in a state no row turns, which the rate and the rows treat alike, keep their shares (the
-  DUSP6 of `DUSP6 dephosphorylates MAPK1 at Y187` is an inhibitor beside `MAPK1{pT185, pY187}
-  inhibits MAP2K1`). An amount the rows only turn round (an enzyme with its complexes, whatever else
-  it turns, CRE with PCR) flows neither in nor out, more of one form being more of them all, unless
-  two such keep each other from turning (ATP with ADP and CRE with PCR, of CKM's and CKB's rows
-  beside `ATP -> ADP by ATP1A1`, each flow); one that another row makes or uses up flows out in
-  every form, a complex of two such with both. What a complex of either holds is lost as when it is
-  free, unless the enzyme works by it, its turn making something that leads to a product: L of `L
-  binds R`, `R{!L} is degraded` before `R phosphorylates S at S1`, and X of `S + X -> SX`, `SX -> S
-  + X` beside `S -> P`, are inhibitors, as TP53 is lost with the MDM2 that UBE2D1 degrades it by;
-  but not the S of `E + S -> ES`, `ES -> E + P`, nor, the RC flowing out beside `X increases NS5B`,
-  the RNA of `NS5B + RNA -> RC`, `RC -> NS5B + RNA + RNA`. A complex is what takes something on and
-  gives nothing off: PYR of `GAP + NAD -> PYR + NADH` is no form of NAD. The flux is the least any
-  product flows out with, for each time the reaction makes it, and all on the right of its arrow is
-  a product: CKM's `PCR + ADP -> CRE + ATP` beside `F6P + ATP -> FBP + ADP` inhibits it, as SOS, a
-  GEF for RAS, does `RAS{gtpbound:on} + D{activity:off} -> RAS{gtpbound:off} + D{activity:on}`; they
-  activate `F6P -> FBP` and `D{activity:off} -> D{activity:on}`. A product the rate reads is one
-  more input, more of it seen by the rows it acts in (P of `P inhibits F`, `F decreases P`, an
-  activator). More of a complex is more for the rows naming its molecule alone (CSK{!SRC}, no more
-  SRC), none of it lost to one using it up. An input has a sign where that change is one way
-  whatever the constants, wherever the steady state is stable, by the signs of the terms of its
-  derivative (Cramer's rule, terms of the same rates added up), nothing sampled and no value read.
-  Where these differ as something may run away, how fast the reactions that do one thing run is
-  held: if nothing else may run away, and what the input does then and what it does through them go
-  one way, that is its sign (`influence._stable`). So SOS1 of `SOS1 dephosphorylates STAT3 at Y7`
-  beside `EGFR phosphorylates STAT3 at Y7`, `STAT3{pY7} binds SHC1`, `SHC1{!STAT3} activates EGFR`
-  is an inhibitor: it takes the mark off, and lets less EGFR be turned on. Where the change may go
-  either way, or is not shown to go one, the input is unsigned: G6PD of `G6P -> PGL by G6PD`, `PGL
+  but none of what they make of these or of its products; everything flows out at one rate. A
+  molecule the reaction neither takes nor makes that a row makes of nothing, or removes, needs a row
+  the other way too, as does one of several forms that a conversion uses up, or the binding is
+  refused. It comes in only as its row makes it, and that row writes each mark, activity and
+  location another row writes, what the rest do hanging on it: beside `RAF1 phosphorylates MAP2K1 at
+  S218`, `AKT1 inhibits RAF1` and `STUB1 decreases RAF1`, `RAF1{activity:on} is produced` makes AKT1
+  and STUB1 inhibitors, `RAF1{activity:off} is produced` leaves AKT1's row nothing to do, and `RAF1
+  is produced` is refused. How much there is of it, in any form, follows from those rows, so the
+  rate reads none (the amount of RAF1 here); one made by no enzyme is the constant's, as is what it
+  leads to. What the rate reads is given: each amount stays as it is, whatever the rows do to it,
+  what comes in to keep it so in the same shares of its forms as ever, and an input is signed with
+  the others as they are (RHOA of `RHOA activates DGKA`, `DAG -> PA by DGKA`, `PA inhibits ITPKA`,
+  the rate reading PA, is an activator); what the reaction takes may be used up, read or not. A
+  molecule read in a state is given in that state, and read in any, as all there is of it, which the
+  rows still turn from one state to another: SORAFENIB of `SORAFENIB binds RAF`, `RAF{~SORAFENIB}
+  phosphorylates MEK at S218` is an inhibitor beside RAF, and refused beside RAF{~SORAFENIB}. What
+  counts only a part of an input, read too, is not held as that is signed, more of it all being more
+  of each part: EGFR, read beside EGFR{~EGF}, of `EGF binds EGFR`, `EGFR{!EGF} phosphorylates SHC1
+  at Y317`, `PRKCA inhibits EGFR{~EGF}`, is unsigned, as it also leaves less EGF for each. So is
+  what the reaction takes: beside `X binds S`, `S{~X} -> P`, the scheme `S() >> P()` goes by all
+  there is of S, bound or not, and X is an inhibitor, and `S(x=None) >> P()` by the S{~X} there is,
+  which leaves X's row nothing to do, so that it is refused. An amount read counts what is bound
+  too, and what holds it until the rows give it back (ES for E, but not the KG of `K + G -> KG`, `KG
+  -> K` for G). Forms differing only in a state no row turns, which the rate and the rows treat
+  alike, keep their shares (DUSP6 of `MAP2K1 phosphorylates MAPK1 at Y187`, `DUSP6 dephosphorylates
+  MAPK1 at Y187`, `MAPK1{pT185, pY187} inhibits MAP2K1`, the reaction MAP2K1's, is an inhibitor). An
+  amount the rows only turn round (an enzyme with its complexes, whatever else it turns, CRE with
+  PCR) flows neither in nor out, more of one form being more of them all, unless two such keep each
+  other from turning (ATP with ADP and CRE with PCR, of CKM's and CKB's rows beside `ATP -> ADP by
+  ATP1A1`, each flow); one that another row makes or uses up flows out in every form, a complex of
+  two such with both. What a complex of either holds is lost as when it is free, unless the enzyme
+  works by it, its turn making something that leads to a product: L of `L binds R`, `R{!L} is
+  degraded`, `R is produced` before `R phosphorylates S at S1`, and X of `S + X -> SX`, `SX -> S +
+  X` beside `S -> P`, are inhibitors, as TP53 is lost with the MDM2 that UBE2D1 degrades it by; but
+  not the S of `E + S -> ES`, `ES -> E + P`, nor, the RC flowing out beside `X increases NS5B`,
+  `NS5B is degraded`, the RNA of `NS5B + RNA -> RC`, `RC -> NS5B + RNA + RNA`. A complex is what
+  takes something on and gives nothing off: PYR of `GAP + NAD -> PYR + NADH` is no form of NAD. The
+  flux is the least any product flows out with, for each time the reaction makes it, and all on the
+  right of its arrow is a product: CKM's `PCR + ADP -> CRE + ATP` beside `F6P + ATP -> FBP + ADP`
+  inhibits it, as SOS, a GEF for RAS, does `RAS{gtpbound:on} + D{activity:off} -> RAS{gtpbound:off}
+  + D{activity:on}`; they activate `F6P -> FBP` and `D{activity:off} -> D{activity:on}`. A product
+  the rate reads is one more input, more of it seen by the rows it acts in (P of `P inhibits F`, `F
+  decreases P`, an activator). More of a complex is more for the rows naming its molecule alone
+  (CSK{!SRC}, no more SRC), none of it lost to one using it up. An input has a sign where that
+  change is one way whatever the constants, wherever the steady state is stable, by the signs of the
+  terms of its derivative (Cramer's rule, terms of the same rates added up), nothing sampled and no
+  value read. Where these differ as something may run away, how fast the reactions that do one thing
+  run is held: if nothing else may run away, and what the input does then and what it does through
+  them go one way, that is its sign (`influence._stable`). So SOS1 of `SOS1 dephosphorylates STAT3
+  at Y7` beside `EGFR phosphorylates STAT3 at Y7`, `STAT3{pY7} binds SHC1`, `SHC1{!STAT3} activates
+  EGFR` is an inhibitor: it takes the mark off, and lets less EGFR be turned on. Where the change
+  may go either way, or is not shown to go one, the input is unsigned: G6PD of `G6P -> PGL by G6PD`,
+  `PGL
   -> F6P by TALDO1` beside `G6P -> F6P by GPI`, a slower or a faster way; K of `K phosphorylates S
   at S1` beside `K{-pT5} dephosphorylates S at S1` before `S{pS1} phosphorylates T at T1`; A of `A
   binds B`, `A binds C` before what takes all three, too much of it keeping B from C. A row is
@@ -264,69 +278,69 @@ Principles to hold onto when extending this package.
   unsigned too, and the edit says so. A row beside the steps is refused where, running steadily,
   turning faster it changes neither that flux nor how much there is of anything the rate reads
   (CKB's `CRE + ATP -> PCR + ADP` with CKM's way back, beside PFKL, unless the rate reads CRE or
-  PCR), and any row that, given what the rate reads, leads to nothing the reaction makes: one beside
-  the steps that acts only through that (`K decreases G` beside `G increases E`, or `K + G -> KG`,
-  `KG -> K`, the rate reading G; `E + M -> X` beside `S -> P by E`, the rate reading E; not `G
-  decreases E` beside `H phosphorylates E at S1`, the rate reading E, as it changes how much of E is
-  marked), or that only turns that or what the reaction takes into another such amount (`PYR -> ALA
-  by GPT`, `ALA -> PYR by GPT2` beside `PYR + NADH -> LAC + NAD by LDHA`, `ALA inhibits LDHA`, the
-  rate reading ALA), and a step whose
-  product the next take only through that (HK1's, the rate reading G6P). So is reading an input that
-  changes nothing given the others read (J of `J + DHAP -> JP`, `JP -> J + DHAP + DHAP` beside `FBP
-  -> DHAP + G3P by ALDOA`, `DHAP inhibits ALDOA`, the rate reading DHAP). So is a rate
-  reading an amount that counts both what the reaction takes and what it makes (S, beside `S{-pS1}
-  -> S{pS1}`, or `S + X -> SX` written as a bond), but for an enzyme turning its own kind in any
-  state. A partner a row asks for need be bound by none of its binding's rows. A row beside may be
-  undone by another, and drives the reaction by an amount the rate reads only where it would change
-  that flux were there no more nor less of any amount the rows only turn round (CKB and CKM, of CRE
-  with PCR). Rows beside that turn an enzyme between its forms and give it back as it was are each
-  read as the whole turnover there, as one row would be (E of `K increases X`, `E + X -> EX`, `EX ->
-  E + P`, as of `X -> P by E`), a row only undoing another as changing nothing; where anything else
-  acts by two of these forms, or the reaction holds or acts by one, or fewer of these rows do the
-  same alone (DEC's, holding the XIAP that HTRA2 turns to XC, held or not), they are read as
-  written. A molecule degraded, converted or become another lets go what it is bound to, but what a
-  conversion writes there it takes along (`BAD{!BTRC} -> nothing`, not `TNF decreases BAD{!BTRC}`),
-  so IKK, degrading NFKB's IKB, is an activator; but the copy of itself a `nondepleting` ligand left
-  on it goes with it. A row that never turns on what the others leave, or changes nothing (a drug
-  binding a target the next row takes bound or free alike), is refused, and so is a loss with no
-  enzyme, where all it changes is the one thing it uses up, the product, whatever else uses that up,
-  or what no other row makes, and what it turns that into is only used up: `E -> X`, `S -> Q`, `P ->
-  X`, or `P is methylated at R2` before `L decreases P`, beside `S -> P by E`, but not `M + E -> X`,
-  which M drives, nor `R is degraded` between `TF increases R` and `R increases PROT`. A chain of
-  more forms than are followed (`influence._MOST_SPECIES`) has its inputs unsigned and no row
-  refused, and the edit says so; one of more than the check can list is refused. A claim the maths
-  would drop is refused: a conversion leaving unwritten a state its taken form writes, a molecule a
-  row makes new with its location unwritten that the model starts elsewhere than the chain's rows
-  place it (a row outside the chain naming the cytoplasm; a seed or a readout places nothing, a move
-  with no `from` leaves the cytoplasm, as INDRA moves it, and one with a `from` starts it there), an
-  input the reaction takes whose read does not move its net rate or moves it against its sign (S of
-  `S inhibits K`, `K phosphorylates S`, read in any step as an amount apart from the S taken; so is
-  one the reaction takes in no such form but a rate counts, S{pS5} of `S{pS5} inhibits K` in
-  `amount(S)`; an input of several rows by the signs of all; what only steps feed, S of `S -> I by
-  E`, `I -> B by K`, claims none); a row putting back what another makes (a phosphatase beside its
-  kinase, an inhibitor beside an activator) acts on the substrate, and only the states it does not
-  put back count. Where that rate cannot be read, nothing is claimed: each input is unsigned, and
-  the warning says why. Every sign is read on the expanded reactions, mass action BioNetGen's; each
-  such reading is kept and signed again on every version's bounds, a reversal refused and a sign
-  that cannot be shown said. Each input is recorded as the kind the reaction's rate shows for every
-  value of its names within their bounds: inhibited where it never rises with it, activated where it
-  never falls, modulated where neither can be shown; a rate shown to move against what the rows do
-  is refused. What the rows do and what the rate shows are found apart, and one function makes the
-  kind and the refusal of the two (`regulation.decided`): where a binding's rows make too many forms
-  to follow, the rate alone is told, and the answer says so. That rate is the binding's one rule's,
-  times what a turn of it makes of the product, expanded alone from one molecule of each pattern it
-  takes, no form another row makes, its products absent but where the rate reads them. A direction
-  counts where sympy proves it and the rate, read at points across its names' ranges, moves no other
-  way; it is signed again whenever a row, a binding or a bound changes. An input that rate does not
-  change with is refused, and so is a molecule it reads that drives the reaction by no row (CUL1 of
-  `CUL1 binds SKP1 binds SKP2` before an enzyme SKP2{!SKP1}): an input is a claim about its
-  binding's reaction, so each claim keeps one meaning
-  ([`statements`](../src/petab_mcp/statements.py), [`mechanisms`](../src/petab_mcp/mechanisms.py),
-  [`regulation`](../src/petab_mcp/regulation.py)). A condition input the entity map does not map to
-  an agent is no agent, so a row's binding may read it (`kf="k*dose"`) and the condition table says
-  what it is, unless a seed of an agent at its id alone makes it that agent. Which inputs are agents
-  is the problem author's call, made in the entity map, or the modeller's, made by such a seed; one
-  mapped either way is read only as the agent it is.
+  PCR), and any row, but one of such a round, that, given what the rate reads, leads to nothing the
+  reaction makes: one beside the steps that acts only through that (`K + G -> KG`, `KG -> K` beside
+  `G increases E`, the rate reading G; `E + M -> X` beside `S -> P by E`, the rate reading E), or
+  that only turns that or what the reaction takes into another such amount (`PYR -> ALA by GPT`,
+  `ALA -> PYR by GPT2` beside `PYR + NADH -> LAC + NAD by LDHA`, `ALA inhibits LDHA`, the rate
+  reading ALA), and a step whose product the next take only through that (HK1's, the rate reading
+  G6P). So is reading an input, none of such a round, that changes nothing given the others read (J
+  of `J + DHAP -> JP`, `JP -> J + DHAP + DHAP` beside `FBP -> DHAP + G3P by ALDOA`, `DHAP inhibits
+  ALDOA`, the rate reading DHAP). So is a rate reading an amount that counts both what the reaction
+  takes and what it makes (S, beside `S{-pS1} -> S{pS1}`, or `S + X -> SX` written as a bond), but
+  for an enzyme turning its own kind in any state. A partner a row asks for need be bound by none of
+  its binding's rows. A row beside
+  may be undone by another, and drives the reaction by an amount the rate reads only where it would
+  change that flux were there no more nor less of any amount the rows only turn round (CKB and CKM,
+  of CRE with PCR). Rows beside that turn an enzyme between its forms and give it back as it was are
+  each read as the whole turnover there, as one row would be (E of `K increases X`, `E + X -> EX`,
+  `EX -> E + P`, as of `X -> P by E`), a row only undoing another as changing nothing; where
+  anything else acts by two of these forms, or the reaction holds or acts by one, or fewer of these
+  rows do the same alone (DEC's, holding the XIAP that HTRA2 turns to XC, held or not), they are
+  read as written. A molecule degraded, converted or become another lets go what it is bound to, but
+  what a conversion writes there it takes along (`BAD{!BTRC} -> nothing`, not `TNF decreases
+  BAD{!BTRC}`), so IKK, degrading NFKB's IKB, is an activator; but the copy of itself a
+  `nondepleting` ligand left on it goes with it. A row that never turns on what the others leave, or
+  changes nothing (a drug binding a target the next row takes bound or free alike), is refused, and
+  so is a loss with no enzyme, where all it changes is the one thing it uses up, the product,
+  whatever else uses that up, or what no other row makes, and what it turns that into is only used
+  up: `E -> X`, `S -> Q`, `P -> X`, or `P is methylated at R2` before `L decreases P`, beside `S ->
+  P by E`, but not `M + E -> X`, which M drives, nor `R is degraded` between `TF increases R` and `R
+  increases PROT`. A chain of more forms than are followed (`influence._MOST_SPECIES`) has its
+  inputs unsigned and no row refused, and the edit says so; one of more than the check can list is
+  refused. A claim the maths would drop is refused: a conversion leaving unwritten a state its taken
+  form writes, a molecule a row makes new with its location unwritten that the model starts
+  elsewhere than the chain's rows place it (a row outside the chain naming the cytoplasm; a seed or
+  a readout places nothing, a move with no `from` leaves the cytoplasm, as INDRA moves it, and one
+  with a `from` starts it there), an input the reaction takes whose read does not move its net rate
+  or moves it against its sign (S of `S inhibits K`, `K phosphorylates S`, read in any step as an
+  amount apart from the S taken; so is one the reaction takes in no such form but a rate counts,
+  S{pS5} of `S{pS5} inhibits K` in `amount(S)`; an input of several rows by the signs of all; what
+  only steps feed, S of `S -> I by E`, `I -> B by K`, claims none); a row putting back what another
+  makes (a phosphatase beside its kinase, an inhibitor beside an activator) acts on the substrate,
+  and only the states it does not put back count. Where that rate cannot be read, nothing is
+  claimed: each input is unsigned, and the warning says why. Every sign is read on the expanded
+  reactions, mass action BioNetGen's; each such reading is kept and signed again on every version's
+  bounds, a reversal refused and a sign that cannot be shown said. Each input is recorded as the
+  kind the reaction's rate shows for every value of its names within their bounds: inhibited where
+  it never rises with it, activated where it never falls, modulated where neither can be shown; a
+  rate shown to move against what the rows do is refused. What the rows do and what the rate shows
+  are found apart, and one function makes the kind and the refusal of the two
+  (`regulation.decided`): where a binding's rows make too many forms to follow, the rate alone is
+  told, and the answer says so. That rate is the binding's one rule's, times what a turn of it makes
+  of the product, expanded alone from one molecule of each pattern it takes, no form another row
+  makes, its products absent but where the rate reads them. A direction counts where sympy proves it
+  and the rate, read at points across its names' ranges, moves no other way; it is signed again
+  whenever a row, a binding or a bound changes. An input that rate does not change with is refused,
+  and so is a molecule it reads that drives the reaction by no row (CUL1 of `CUL1 binds SKP1 binds
+  SKP2` before an enzyme SKP2{!SKP1}): an input is a claim about its binding's reaction, so each
+  claim keeps one meaning ([`statements`](../src/petab_mcp/statements.py),
+  [`mechanisms`](../src/petab_mcp/mechanisms.py), [`regulation`](../src/petab_mcp/regulation.py)). A
+  condition input the entity map does not map to an agent is no agent, so a row's binding may read
+  it (`kf="k*dose"`) and the condition table says what it is, unless a seed of an agent at its id
+  alone makes it that agent. Which inputs are agents is the problem author's call, made in the
+  entity map, or the modeller's, made by such a seed; one mapped either way is read only as the
+  agent it is.
 - **A binding is the unit, of one row or several.** It is built once, as one emission holding its
   rows in its order, its reaction, rules, parameters, inputs and rate; a version records its rows
   and its bindings apart, each binding with what it built, and a constraint is credited to bindings,

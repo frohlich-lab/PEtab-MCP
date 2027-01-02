@@ -138,11 +138,21 @@ def net_rate(model: pysb.Model, rules, stmt,
         """What ``o`` counts: of the input it reads, that one amount, beside each other form
         (S{uS5} of all S, the input S{pS5})."""
         symbol, found = input_read(o)
+        if o in apart:
+            return apart[o]
         return (symbol or 0) + sympy.Add(*(
             c * (held(i) if o in stated and not symbol else said.get(i, amounts.get(i, 0)))
             for i, c in zip(o.species, o.coefficients) if not symbol or i not in found))
 
     stated = {o for observables in read.values() for o in observables}
+    # What a rate reads beside what the reaction takes: each amount rises alone, the others as they
+    # are, whatever complex both count.
+    same = {}
+    for o in sorted(counted, key=lambda o: o.name):
+        same.setdefault(tuple(zip(o.species, o.coefficients)), []).append(o)
+    apart = {o: sympy.Symbol(f"[{of[0].name}]", nonnegative=True) for of in same.values()
+             for o in of if not input_read(o)[0] and {*o.species} - products
+             and not {*o.species} & used}
     written = [_inlined(rx["rate"]) for rx in reactions]
     names = _named(model.parameters, written)
     change = dict.fromkeys(made | used, sympy.Integer(0))
@@ -158,9 +168,9 @@ def net_rate(model: pysb.Model, rules, stmt,
 
     def reads(observables, among=None) -> tuple[sympy.Symbol, ...]:
         """The amounts ``observables`` count, of the species ``among`` alone if given."""
-        return tuple(sorted({symbol if symbol and i in found else held(i) for o in observables
-                             for symbol, found in [input_read(o)] for i in o.species
-                             if among is None or i in among}, key=str))
+        return tuple(sorted({symbol if symbol and i in found else apart.get(o, held(i))
+                             for o in observables for symbol, found in [input_read(o)]
+                             for i in o.species if among is None or i in among}, key=str))
 
     regulated = {s: reads(observables) for s, observables in read.items()} | {
         key: reads(counted, beside[key]) if key in beside else (

@@ -423,7 +423,7 @@ def test_two_chains_folding_one_intermediate_both_build():
 
 @pytest.mark.parametrize("other, rate", [
     (("y: Y binds MEK", "q: MEK{!Y} phosphorylates Q at S1"), "k*members_0_0"),
-    (("t: T increases MEK", "q: MEK phosphorylates Q at S1"), "k*subj_0")])
+    (("t: T increases MEK", "z: MEK is degraded", "q: MEK phosphorylates Q at S1"), "k*subj_0")])
 def test_a_binding_beside_one_folding_its_catalyst_out_builds(other, rate):
     """RAF -> MEK -> ERK folds MEK out of its rule, read nowhere; a binding whose folded row
     changes MEK's amount is judged on its own rows."""
@@ -755,16 +755,16 @@ def test_one_agent_is_one_amount_however_it_is_named(regulators, rate, implied, 
     assert emission.derived == derived
 
 
-def test_overlapping_patterns_of_one_agent_are_signed_each_given_the_other():
+def test_all_of_an_agent_is_unsigned_beside_a_form_of_it_that_does_the_opposite():
     """review of #128, b_overlap: D phosphorylated, which activates A, is one of the D in all its
-    forms that inhibit it."""
+    forms that inhibit it, so more D is more of both."""
     *_, emission = _build(
         [("k: K phosphorylates D at S10", "indra_default"),
          _regulated("r: A becomes B", "two", "A", ("activated", "D{pS10}"), ("inhibited", "D"))],
         _flow("k*(1 + subj_0)/(1 + 2*subj_1)", "k", policy="two"),
     )
     assert {k: [x["name"] for x in v] for k, v in emission.implied.items()} == {
-        "activated_by": ["D"], "inhibited_by": ["D"]}
+        "activated_by": ["D"], "modulated_by": ["D"]}
 
 
 def test_a_large_rate_signs_each_input_in_bounded_time():
@@ -1288,9 +1288,9 @@ _D_FORMS = ("x: D{-pS5} activates K", "y: D{pS5} inhibits K", "p: K phosphorylat
       "t: FOXO{@nucleus} increases G"), "k*agent_1/(1+enz_0/K)",
      r"given what else its rate reads, AKT raises .*never rises as AKT rises\. Read FOXO "
      r"\(`sub`\) in place of FOXO\{-pT24\}, or rewrite it so it rises"),
-    (("b: KEAP1 binds NFE2L2", "c: CUL3 decreases NFE2L2{!KEAP1}",
-      "z: NFE2L2{~KEAP1} increases HMOX1"), "k*members_1_0/(1+members_0_0*subj_1/K)",
-     r"CUL3 raises .*\. Leave NFE2L2 out of the rate, or rewrite it so it rises"),
+    (("a: IKK phosphorylates IKB{@cytoplasm} at S32", "b: IKB{-pS32} binds NFKB",
+      "c: NFKB{~IKB} moves from cytoplasm to nucleus"), "k*enz/(1+members_0_1/K)",
+     r"IKK lowers .*\. Leave IKB\{-pS32\} out of the rate, or rewrite it so it falls"),
 ])
 def test_a_reversed_chain_is_told_which_way_its_rate_must_move(rows, law, how):
     """Of two inputs of one molecule, the one reversed is named, by its form and its role."""
@@ -1433,7 +1433,7 @@ _PHOS = _rate_of("Phosphorylation", "k", "k")
         (["r1: T increases S{activity:on}", "r2: K increases S{activity:on}"],
          "None >> S(activity='active')", "k*subj_0"),
         # A source whose product a control row turns on before the last takes it.
-        (["r1: Q becomes S", "r2: P activates S", "r3: S{activity:on} becomes L"],
+        (["r1: Q becomes S{activity:off}", "r2: P activates S", "r3: S{activity:on} becomes L"],
          "Q() >> L()", "k*subj"),
         # A molecule made again in the state a step took it in goes round, out of the composite;
         # so does an enzyme taken and given back by two steps.

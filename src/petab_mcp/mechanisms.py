@@ -987,6 +987,15 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                 f"its reaction takes and the {to} it makes: write one of the two in the row it is "
                 "read from")
 
+        ends = {_n(x.name) for x in _molecules([*takes, *(m for m, _ in composed.makes)])}
+        for name, held, up, down in [] if net.large else net.supply(ends):
+            if x := next((x for x in read if net.forms(x) & held), None):
+                raise MechanismError(
+                    f"binding {prefix!r}: its rate reads {_agent_said(x)}, and how much {name} "
+                    f"there is follows from its rows {[rows[i] for i in up]}, which make it, and "
+                    f"{[rows[i] for i in down]}, which remove it: leave it out of the rate, or "
+                    "bind those apart")
+
         def vain(xs: Iterable[Agent]) -> list[int]:
             """The rows changing nothing that drives the reaction but what of ``xs`` there is."""
             return [j for j in range(len(chain)) if not net.leads_on(j, xs)]
@@ -1052,15 +1061,14 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
             its = {name_key(x): x for x in [*(x for k in apart for x in acts[k]), *agents.values()]}
 
             def asks(k: int, x: Agent) -> str | None:
-                """What reading ``x`` too asks for, None where row ``k`` would change only that."""
-                if not (idle := vain([*read, x])) and net.counts(x, [*read, x]):
+                """What reading ``x`` too asks for, None where some row would change only that."""
+                if not vain([*read, x]) and net.counts(x, [*read, x]):
                     return ""
                 for y in read:
                     less = [x, *(z for z in read if z is not y)]
                     if not vain(less) and net.counts(x, less) and k in stand(less):
                         return f" in place of {_agent_said(y)}"
-                return None if not idle or k in idle or not steps.isdisjoint(idle) else (
-                    f", with rows {[rows[j] for j in idle]}, which change only that, bound apart")
+                return None
 
             by = [(x, stand([*read, x])) for x in its.values()]
             able = [(bool(so), k, x) for k in apart for x, on in by
@@ -1085,13 +1093,9 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                    + "apart"))
         if idle := next((x for x in read if not (
                 net.counts(x, read) or net.forms(x) & (taken | formed))), None):
-            other = next((y for y in read if y is not idle and net.counts(
-                idle, [x for x in read if x is not y])), None)
             raise MechanismError(
                 f"binding {prefix!r}: its rate reads {_agent_said(idle)}, which drives its "
-                "reaction by none of its rows" + (
-                    f" given how much {_agent_said(other)} there is: read one of the two"
-                    if other else ": leave it out"))
+                "reaction by none of its rows: leave it out")
         # How the rate would read something for it to do the other way.
         instead = {name_key(x): otherwise(
             {y.name for y in read if y is not x} & {
@@ -1485,6 +1489,17 @@ def _coarse_grained(
     # A step turns with the reaction, whatever paths of the rows built alone say (b of `K binds S`,
     # `K{!S} -> K{~S} + S{pS1, ~K}`, its bond turned back); a way back with no subject is the
     # constant's (`FS -> F + S{-pS1}` of `F + S{pS1} -> FS` beside `K phosphorylates S at S1`).
+    ends = {_n(x.name) for x in _molecules([*composed.takes, *(x for x, _ in composed.makes)])}
+    for name, _, up, down in [] if net.large else net.supply(ends):
+        if up and down:
+            _refuse_half_made(over, rows, up, name)
+            continue
+        raise MechanismError(
+            f"binding {prefix!r}: rows {[rows[i] for i in up or down]} "
+            + (f"make {name}, and none removes it: add the row that does (`{name} is degraded`)"
+               if up else f"remove {name}, and none makes it: add the row that does, in the "
+               f"state it is made in (`{name}{{...}} is produced`)")
+            + f", leaving {name} out of the rate, or bind them apart")
     if lost := [rows[i] for i in sorted(net.loses)]:
         raise MechanismError(
             f"binding {prefix!r}: rows {lost} only use one thing up, by nothing that a rate could "
@@ -1543,7 +1558,8 @@ def _acts(over: tuple[Statement, ...], net: Network, back: dict[int, set[int]], 
         {k for k, s in enumerate(over) if isinstance(s, Complex) and all(
             net.forms(t) & gone for t in taken_and_made(s)[0])})
     for k in [k for k, of in enumerate(out) if not of]:
-        s, idle = over[k], {j for j, of in back.items() if k not in back and k in of}
+        s, idle = over[k], net.sources | {
+            j for j, of in back.items() if k not in back and k in of}
         every = [(a, t) for a, t in zip(s.obj_from if isinstance(s, Conversion) else
                                         s.real_agent_list(), taken_and_made(s)[0])]
         own = [(a, t) for a, t in every if not net.fed(t, k, idle)]
@@ -1685,6 +1701,36 @@ def _refuse_half_written(over: tuple[Statement, ...], rows: list[str]) -> None:
             )
 
 
+def _refuse_half_made(over: tuple[Statement, ...], rows: list[str], up: list[int], name: str
+                      ) -> None:
+    """Refuse a row, of those (``up``) making the molecule ``name`` new, that leaves unwritten a
+    mark, an activity or the location another row writes: what drives the reaction hangs on it
+    (`RAF1 is produced` beside `AKT1 inhibits RAF1`)."""
+    from .statements import taken_and_made
+
+    told: dict[tuple, set] = {}
+    for s in over:
+        taken, made = taken_and_made(s)
+        for a in _molecules([*named_agents(s), *taken, *(m for m, _ in made)]):
+            for key, value in _facets(a).items() if _n(a.name) == name else ():
+                told.setdefault(key, set()).add(value)
+    turned = {to for s in over for of, its in _turns(s).items() if _n(of) == name
+              for to in its.items()}
+    for i in up:
+        taken, made = taken_and_made(over[i])
+        for a in (a for a, _ in made if _n(a.name) == name and name not in {
+                _n(t.name) for t in taken}):
+            if left := {k for k in told.keys() - _facets(a).keys() if k[0] != "mut"}:
+                # Say, as what the rows turn it from.
+                said = _agent_said(_started(a, left, {k: min(
+                    {v for v in told[k] if (k, v) not in turned} or told[k], key=str)
+                    for k in left}))
+                raise MechanismError(
+                    f"binding {JOIN.join(rows)!r}: row {rows[i]!r} makes {_agent_said(a)}, leaving "
+                    f"unwritten {len(left)} state(s) other rows write, on which what they do to "
+                    f"its reaction hangs: write the state it is made in (`{said}`, or another)")
+
+
 def _forming(stmt: Statement) -> set[tuple]:
     """What ``stmt`` forms, each as ``(name, state, value)``: the states it turns a molecule to or
     makes it new in, the bonds it makes (not one it carries, as a move of ``M{!X}``)."""
@@ -1702,10 +1748,9 @@ def _driving(stmt: Statement) -> list[Agent]:
 
 
 def _started(agent: Agent, keys: set[tuple], new: dict[tuple, object]) -> Agent:
-    """``agent`` with each state of ``keys`` as a molecule made new (``new``, :func:`_made_new`)
-    starts in it."""
+    """``agent`` with each state of ``keys`` as ``new`` has it, off or unmarked where not."""
     out = _with_facets(agent, Agent(agent.name), keys)
-    for key in keys:
+    for key in sorted(keys, key=repr):
         if key[0] == "mod":
             out.mods.append(ModCondition(*key[1:], new.get(key, False)))
         elif key[0] == "activity":

@@ -862,7 +862,7 @@ def test_a_step_given_back_by_the_last_goes_round_out_of_the_composite():
         ((Conversion(None, [_A], [_B]),
                 DecreaseAmount(None, Agent("B", bound_conditions=[BoundCondition(_C)]))),
          "kcat", r"rows \['r1'\] only use one thing up"),
-        ((DecreaseAmount(None, Agent("E")), Phosphorylation(Agent("E"), _A, "S", "2")),
+        ((Conversion(None, [Agent("E")], [Agent("X")]), Phosphorylation(Agent("E"), _A, "S", "2")),
          "kcat", r"rows \['r1'\] only use one thing up"),
         # The input the last row changes, its reactant, carries nothing of the row it drives:
         # RAF -> MEK -> RAF{pS338} at `kcat` is MEK held constant.

@@ -1649,9 +1649,8 @@ def test_the_statements_view_names_an_input_of_a_chain_by_its_form(tmp_path):
                         "policy": "fold", "parameters": ["k"],
                         "scheme": "sub(mod_2='off') >> sub(mod_2='on') @ "
                                   "k*amount(subj_1)/(1 + amount(subj_0))"}]})["applied"] is True
-    # A D{pS5} is a D too, which the rate reads: each is signed given the other.
-    assert ("binding x+y+p: fold; inhibited by D{pS5} (modulated, from its rate), "
-            "activated by D (modulated, from its rate)\n"
+    # A D{pS5} is a D too, so that more D is more of what inhibits K as well.
+    assert ("binding x+y+p: fold; inhibited by D{pS5}, modulated by D (activated, from its rate)\n"
             in _text(mcp, "get_model", {"format": "statements"}))
 
 
