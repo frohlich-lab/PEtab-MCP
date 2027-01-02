@@ -33,10 +33,9 @@ def yaml_path() -> str:
     return str(YAML_PATH)
 
 
-def rows_with_bindings(pairs, library) -> list[dict]:
+def rows_with_bindings(pairs, library) -> tuple[dict, dict]:
     """``pairs`` of a `statements` row (its line in the notation, or its JSON) and its binding,
-    given apart as `make_changes` takes them and joined as it joins them
-    (:func:`petab_mcp.operations.bound_rows`): the rows a build reads."""
+    given apart and read as `make_changes` reads them (:func:`petab_mcp.operations.bound_rows`)."""
     from petab_mcp.operations import bound_rows
 
     def prefix(row) -> str:

@@ -74,8 +74,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="PATH",
         help="With --entity-map: causal claims every model must make (petab_mcp.constraints), "
-        "one per line, each ending `, directly` or `, indirectly`; make_changes refuses a model "
-        "that breaks one.",
+        "one per line, each traced through the network the rows expand to; make_changes refuses "
+        "a model that breaks one.",
     )
     parser.add_argument(
         "--constraint-updates",

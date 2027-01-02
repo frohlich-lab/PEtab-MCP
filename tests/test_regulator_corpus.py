@@ -1,21 +1,24 @@
-"""The regulator corpus (``tests/data/regulator_corpus``): every repro from the reviews of
-PEtab-MCP#127 and #128, and every mechanism agents wrote in a sweep, through the check of
-a row's regulators (:mod:`petab_mcp.regulation`).
+"""The regulator corpus (``tests/data/regulator_corpus``): the repros from the reviews of
+PEtab-MCP#127 and #128 and the mechanisms agents wrote in a sweep that, between them, reach every
+line and branch of the package the whole set reached, and every kind of verdict, through the check
+of the regulators a chain implies (:mod:`petab_mcp.regulation`).
 
 - ``rows.json``: rows as a model states them, with their bindings and the mechanisms they use,
-  built as `make_changes` builds them (:func:`problem_sbml.to_antimony`), ``time`` over an entry's
-  ``times`` where it gives them, and signed again on its ``problem`` where it gives one (a
-  parameter table, conditions, measurement times and the model's values: :func:`regulation.resign`
-  as a commit does).
-- ``mechanisms.json``: mechanisms alone (sweep_indra_55max's), each a reader of
-  amounts other than its roles re-expressed as a regulator it states, built on a statement of
-  agents named by role with every complex its rules start from present, as other rows would make
-  them. An entry's ``companions`` (rows and their bindings, as ``rows.json`` gives them) are built
-  with it: rows giving the sites its rules name that the original model's other rows gave.
+  each regulator a control row (``x0: D inhibits A``) joined to the row it drives by one binding
+  (``x0+conv``), built as `make_changes` builds them (:func:`problem_sbml.to_antimony`), ``time``
+  over an entry's ``times`` where it gives them, and signed again on its ``problem`` where it gives
+  one (a parameter table, conditions, measurement times and the model's values:
+  :func:`regulation.resign` as a commit does).
+- ``mechanisms.json``: mechanisms alone (sweep_indra_55max's), each a reader of amounts other
+  than its roles re-expressed as the subjects of control rows joined to it (``inputs``, rows on
+  agents named by role), built on a statement of agents named by role with every complex its
+  rules start from present, as other rows would make them. An entry's ``companions`` (rows and
+  their bindings, as ``rows.json`` gives them) are built with it: rows giving the sites its rules
+  name that the original model's other rows gave.
 
 For each entry: no crash, done within :data:`BOUND` seconds, a refusal only of a kind
 :data:`PROVEN` lists, and each direction a built row records borne out by J at points of its own,
-apart from the check's. ``verdicts.json`` holds each entry's verdict and the kinds its rows record,
+apart from the check's; a row with no J records none. ``verdicts.json`` holds each entry's verdict and the kinds its rows record,
 so a change to any shows in review: ``python tests/test_regulator_corpus.py`` writes it again.
 """
 
@@ -35,25 +38,24 @@ import sympy
 from indra.statements import Agent, stmts_from_json
 
 from petab_mcp import mechanisms as M
-from petab_mcp import problem_sbml, regulation
+from petab_mcp import notation, problem_sbml, regulation
 from petab_mcp import operations as O
 from petab_mcp.errors import PetabMcpError
 from petab_mcp.schemes import placeholder
-from petab_mcp.statements import indra_part, regulators, with_defaults
+from petab_mcp.statements import JOIN, Composed, with_defaults
 
 CORPUS = Path(__file__).parent / "data" / "regulator_corpus"
 #: Seconds one entry may take.
 BOUND = 60.0
-#: What a refusal may be, each by what its message says: the stated <=> read contract, and a
-#: regulator no rate the row has can change with (one that needs the product present apart). Any
-#: other claim is recorded, never refused.
+#: What a refusal may be, each by what its message says: an input a joint scheme reads nowhere, an
+#: agent no joined statement names, and an input no rate the row has can change with (one that
+#: needs the product present apart). Any other claim is recorded, never refused.
 KINDS = {
-    "unstated": r"which its statement does not state",
-    "unread": r"does not read: the maths would not carry the claim",
-    "unnamed": r"which its statement does not name|as an agent of its own",
+    "unread": r"the scheme reads \S+ nowhere",
+    "unnamed": r"which its statement does not name",
     "unformed": r"nothing in the model forms",
-    "unseen": r"does not change with it: a statement's regulator is about its own reaction",
-    "needs_product": r"needs the product present, and its statement's own reaction rate holds",
+    "unseen": r"its products absent, does not change with it",
+    "needs_product": r"needs the product present, and the net rate of its reaction holds",
 }
 PROVEN = set(KINDS)
 
@@ -67,76 +69,46 @@ def _entries() -> list[dict]:
 def _library(definitions) -> dict:
     library = dict(M.REGISTRY)
     for definition in definitions:
-        library[(definition["statement_type"], definition["policy"])] = M.written(definition, library)
+        library[(definition["statement_type"], definition["policy"])] = M.written(definition)
     return library
 
 
-def _parsed(rows, bindings, library) -> list[tuple]:
-    """``rows`` with their ``bindings``, as `make_changes` reads them."""
-    parsed = O.bound_rows(rows, bindings, library)
-    for row in parsed:
-        row["statement"] = with_defaults(row["statement"])
-    stmts = stmts_from_json([indra_part(row["statement"]) for row in parsed])
-    return [(s, row["policy"], row["prefix"], row.get("parameters"), regulators(row["statement"]))
-            for s, row in zip(stmts, parsed)]
-
-
-def _rows(entry) -> tuple[pysb.Model, list[tuple], list]:
+def _rows(entry) -> tuple[pysb.Model, list]:
     """``entry``'s rows built as `make_changes` builds them, and the model they built."""
     library = _library(entry.get("mechanisms", []))
-    rows = _parsed(entry["rows"], entry["bindings"], library)
+    built = M.bindings(*O.bound_rows(entry["rows"], entry["bindings"], library))
     seen = {}
     record = regulation.record
 
-    def kept(model, rows_, emissions, times=None):
-        seen.update(model=model, emissions=record(model, rows_, emissions, times))
+    def kept(model, built, emissions, times=None):
+        seen.update(model=model, emissions=record(model, built, emissions, times))
         return seen["emissions"]
 
     regulation.record = kept
     try:
         times = entry.get("times") and tuple(entry["times"])
-        problem_sbml.to_antimony(rows, {}, library, times=times)
+        problem_sbml.to_antimony(built, {}, library, times=times)
     finally:
         regulation.record = record
-    return seen["model"], rows, seen["emissions"]
+    return seen["model"], seen["emissions"]
 
 
-def _alone(entry) -> tuple[pysb.Model, list[tuple], list]:
-    """``entry``'s mechanism on a statement of agents named by role, stating each regulator it
-    reads, built with its ``companions``, with every complex its rules start from present."""
+def _alone(entry) -> tuple[pysb.Model, list]:
+    """``entry``'s mechanism on a statement of agents named by role (row ``r``), joined to its
+    ``inputs`` before it, built with its ``companions`` and expanded as the model is."""
     definition = entry["mechanism"]
     library = _library([definition])
-    stated: dict[str, list[Agent]] = {}
-    for name in entry["stated"]:
-        kind = re.match(r"(inhibited|activated|modulated)_by", name).group(0)
-        i = int(name.rsplit("_", 1)[1]) if name[-1].isdigit() else 0
-        given = stated.setdefault(kind, [])
-        given += [Agent(f"{kind[:3].upper()}{len(given) + k}") for k in range(i + 1 - len(given))]
-    stmt = placeholder(definition["statement_type"])
-    rows = [(stmt, definition["policy"], "r", None, stated)]
+    inputs = [notation.parse(row) for row in entry.get("inputs", [])]
+    stmts = [*stmts_from_json([with_defaults(row["statement"]) for row in inputs]),
+             placeholder(definition["statement_type"].split(JOIN)[-1])]
+    built = [M.Binding(JOIN.join([*(row["prefix"] for row in inputs), "r"]), tuple(stmts),
+                       definition["policy"])]
     if companions := entry.get("companions"):
-        rows += _parsed(companions["rows"], companions["bindings"], library)
-    model, emissions = M.assemble(rows, {}, library)
+        built += M.bindings(*O.bound_rows(companions["rows"], companions["bindings"], library))
+    model, emissions = M.assemble(built, {}, library)
     problem_sbml._seed(model, list(model.monomers))
-    present = {str(i.pattern) for i in model.initials}
-    for rule in model.rules:
-        for cp in rule.reactant_pattern.complex_patterns:
-            if cp is None:
-                continue
-            full = pysb.ComplexPattern([
-                mp.monomer(**{
-                    site: mp.monomer.site_states[site][0] if site in mp.monomer.site_states else None
-                    for site in mp.monomer.sites
-                } | mp.site_conditions)
-                for mp in cp.monomer_patterns
-            ], None)
-            if full.is_concrete() and str(full) not in present:
-                present.add(str(full))
-                amount = pysb.Parameter(f"__given{len(present)}", 1.0, _export=False)
-                model.add_component(amount)
-                model.add_initial(pysb.Initial(full, amount, _export=False))
     problem_sbml._expand(model)
-    return model, rows, regulation.record(model, rows, emissions)
+    return model, regulation.record(model, built, emissions)
 
 
 class _Problem:
@@ -154,20 +126,14 @@ class _Problem:
         return self.values[pid]
 
 
-def _resigned(entry, rows, emissions) -> list:
+def _resigned(entry, emissions) -> list:
     """``emissions`` with the kinds ``entry``'s ``problem`` records."""
     from dataclasses import asdict, replace
 
-    def statement(stmt, stated) -> dict:
-        return stmt.to_json() | {k: [a.to_json() for a in v] for k, v in (stated or {}).items()}
-
-    record = {"rows": [
-        {"prefix": e.prefix, "emission": asdict(e), "statement": statement(stmt, stated)}
-        for (stmt, *_, stated), e in zip(rows, emissions)
-    ]}
-    signed, _, _ = regulation.resign(record, _Problem(entry["problem"]))
-    return [replace(e, derived=row["emission"]["derived"])
-            for e, row in zip(emissions, signed["rows"])]
+    record = {"bindings": {e.prefix: {"emission": asdict(e)} for e in emissions}}
+    signed, _ = regulation.resign(record, _Problem(entry["problem"]))
+    return [replace(e, derived=signed["bindings"][e.prefix]["emission"]["derived"])
+            for e in emissions]
 
 
 def _verdict(entry) -> tuple[dict, tuple | None]:
@@ -175,17 +141,17 @@ def _verdict(entry) -> tuple[dict, tuple | None]:
     try:
         built = (_rows if entry["form"] == "rows" else _alone)(entry)
         if entry.get("problem"):
-            built = (*built[:2], _resigned(entry, *built[1:]))
+            built = (built[0], _resigned(entry, built[1]))
     except PetabMcpError as exc:
         text = str(exc)
         kinds = [k for k, pattern in KINDS.items() if re.search(pattern, text)]
         return {"verdict": "refused", "kind": kinds[0] if kinds else "build"}, None
-    derived = {e.prefix: e.derived for e in built[2] if e.derived}
+    derived = {e.rows[-1]: e.derived for e in built[1] if e.derived}
     return {"verdict": "accepted", **({"derived": derived} if derived else {})}, built
 
 
 def _against(rate: regulation.NetRate, stated: str, claim: int) -> int:
-    """How many of 2048 points of its own, apart from :func:`regulation.sampled`'s, show J moving
+    """How many of 2048 points of its own, apart from :class:`regulation.Sampled`'s, show J moving
     against ``claim`` as the regulator at ``stated`` rises."""
     generator = np.random.default_rng(1)
     symbols = sorted(rate.value.free_symbols, key=str)
@@ -232,21 +198,26 @@ def test_the_corpus_entry_keeps_its_verdict(entry):
     assert verdict == _VERDICTS.get(entry["id"]), "a changed verdict: rewrite verdicts.json"
     if built is None:
         return
-    model, rows, emissions = built
-    for (stmt, *_, stated), emission in zip(rows, emissions):
+    model, emissions = built
+    for emission in emissions:
+        implied = {k: [Agent._from_json(a) for a in v] for k, v in emission.implied.items()}
         recorded = {
             f"{kind}_{i}": emission.derived.get(f"{kind}_{i}", kind)
-            for kind, agents in (stated or {}).items() for i in range(len(agents))
+            for kind, agents in implied.items() for i in range(len(agents))
         }
         claims = {s: {"inhibited_by": -1, "activated_by": 1}[k] for s, k in recorded.items()
                   if k != "modulated_by"}
         if not claims:
             continue
-        rate = regulation.net_rate(model, emission.rules, stmt, regulation.bound(emission, stated))
-        if entry.get("problem"):
-            rate = regulation.bounded(rate, _Problem(entry["problem"]))[0]
+        assert "none" not in emission.rate, "a row with no net rate records a sign"
+        reaction = Composed.from_json(emission.reaction)
+        rate = regulation.net_rate(regulation.binding_model(model, emission.rules), emission.rules,
+                                   reaction)
+        rates = [rate] if not entry.get("problem") else [
+            r for r, *_ in regulation.bounded(rate, _Problem(entry["problem"]))]
         for s, claim in claims.items():
-            assert _against(rate, s, claim) == 0, f"{s}: J moves against what it records"
+            assert not any(_against(r, s, claim) for r in rates), (
+                f"{s}: J moves against what it records")
 
 
 if __name__ == "__main__":

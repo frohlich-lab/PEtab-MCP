@@ -1019,6 +1019,7 @@ def test_a_stored_seed_keeps_its_name_whatever_its_form():
     }
     record = {
         "rows": [{"prefix": "conv", "statement": {"type": "PopulationTransition"}}],
+        "bindings": {"conv": {"policy": "mass_action"}},
         "seeds": [seed],
     }
     assert O.apply_statement_edits(record, [])[2] == [seed]
@@ -1027,7 +1028,7 @@ def test_a_stored_seed_keeps_its_name_whatever_its_form():
 _RECORD = {
     "rows": [{"prefix": "r_act", "statement": {"type": "PopulationTransition"}},
              {"prefix": "c2S", "statement": {"type": "PopulationTransition"}}],
-    "bindings": {"r_act": "mass_action", "c2S": "mass_action"},
+    "bindings": {"r_act": {"policy": "mass_action"}, "c2S": {"policy": "mass_action"}},
 }
 
 
@@ -1043,11 +1044,11 @@ def test_set_seed_takes_its_seed_flat():
                                            "amount": 1}])
 
 
-def test_a_batch_editing_one_row_twice_is_refused_naming_it():
+def test_a_batch_editing_one_binding_twice_is_refused_naming_it():
     """alkan r3 sent three `rebind`s to row `c2S`: the last won, and the bounds for the others
     named ids that never existed (#251)."""
     rebind = {"op": "rebind", "prefix": "c2S", "binding": "mass_action kf=k1"}
-    with pytest.raises(OperationError, match=r"`statement_edits\[0\]` edits row 'c2S' already"):
+    with pytest.raises(OperationError, match=r"`statement_edits\[0\]` edits binding 'c2S'"):
         O.apply_statement_edits(_RECORD, [rebind, {**rebind, "binding": "mass_action kf=k2"}])
     with pytest.raises(OperationError, match="edits seed 'A' already"):
         O.apply_statement_edits(_RECORD, [{"op": "set_seed", "agent": "A", "amount": 1},

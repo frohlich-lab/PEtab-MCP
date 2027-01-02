@@ -11,27 +11,20 @@ from __future__ import annotations
 
 import pytest
 from conftest import rows_with_bindings
-from indra.statements import Agent, Gap, Gef, stmts_from_json
+from indra.statements import Agent, Gap, Gef
 from test_reduction import _assert_same
 
 from petab_mcp import mechanisms as M
 from petab_mcp import notation
 from petab_mcp.mechanisms import INDRA_DEFAULT
 from petab_mcp.protocols import Input
-from petab_mcp.statements import indra_part, regulators, with_defaults
 
 
 def _rows(pairs: list[tuple[str, str]]) -> list[tuple]:
     """Each ``(row, binding)`` given apart, as `make_changes` takes them, and built as it builds
     them."""
-    parsed = rows_with_bindings(pairs, dict(M.REGISTRY))
-    for row in parsed:
-        row["statement"] = with_defaults(row["statement"])
-    stmts = stmts_from_json([indra_part(row["statement"]) for row in parsed])
-    return [
-        (stmt, row["policy"], row["prefix"], row.get("parameters"), regulators(row["statement"]))
-        for stmt, row in zip(stmts, parsed)
-    ]
+    return [(b.claim, b.policy, b.key, b.parameters)
+            for b in M.bindings(*rows_with_bindings(pairs, dict(M.REGISTRY)))]
 
 
 def _entities(agents: dict[str, str]) -> dict[str, Agent]:

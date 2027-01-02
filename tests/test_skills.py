@@ -258,7 +258,7 @@ def test_the_skills_stay_short():
     for skill_dir in sorted(SKILLS_DIR.iterdir()):
         md = skill_dir / "SKILL.md"
         if md.is_file():
-            n = len(md.read_text())
+            n = len(md.read_text(encoding="utf-8"))
             assert n < 6500, f"{skill_dir.name}/SKILL.md is {n} chars — too long to re-send"
 
 
@@ -271,7 +271,7 @@ def test_skills_version_moves_when_a_skill_changes(tmp_path):
 
     fake = tmp_path / "_skills" / "petab-model-building"
     fake.mkdir(parents=True)
-    (fake / "SKILL.md").write_text(
-        (src / "petab-model-building" / "SKILL.md").read_text() + "\nAn extra rule.\n"
+    (fake / "SKILL.md").write_bytes(
+        (src / "petab-model-building" / "SKILL.md").read_bytes() + b"\nAn extra rule.\n"
     )
     assert skills_version(tmp_path / "_skills") != before

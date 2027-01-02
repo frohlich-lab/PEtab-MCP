@@ -25,14 +25,15 @@ from indra.statements import (
     Dephosphorylation,
     Gef,
     IncreaseAmount,
+    Inhibition,
     ModCondition,
     Phosphorylation,
 )
+from laws import assemble, to_antimony
 from petab.v1.models.sbml_model import SbmlModel
 from scipy.integrate import solve_ivp
 
 from petab_mcp import mechanisms as M
-from petab_mcp import problem_sbml as PS
 from petab_mcp import reduction
 from petab_mcp.errors import ModelUpdateError
 from petab_mcp.mechanisms import INDRA_DEFAULT
@@ -55,7 +56,7 @@ def _p(name: str, *sites: str, **kwargs) -> Agent:
 
 def _build(rows, entities, **kwargs) -> tuple[str, dict]:
     network: dict = {}
-    antimony, _ = PS.to_antimony(rows, entities, network=network, **kwargs)
+    antimony, _ = to_antimony(rows, entities, network=network, **kwargs)
     return antimony, network
 
 
@@ -213,7 +214,7 @@ def test_a_kinase_context_becomes_a_rate_factor():
                 (IncreaseAmount(_p("E", "Y1"), Agent("X")), INDRA_DEFAULT, "syn"),
                 (IncreaseAmount(_p("E", "S2"), Agent("Y")), "mass_action", "syn2"),
                 (DecreaseAmount(_p("E", "Y1"), Agent("X")), INDRA_DEFAULT, "deg"),
-                (DecreaseAmount(_p("E", "S2"), Agent("Y")), "release", "deg2"),
+                (DecreaseAmount(_p("E", "S2"), Agent("Y")), INDRA_DEFAULT, "deg2"),
                 (Phosphorylation(Agent("K"), Agent("E"), "Y", "1"), INDRA_DEFAULT, "y1"),
                 (Phosphorylation(Agent("K"), Agent("E"), "S", "2"), INDRA_DEFAULT, "s2"),
             ],
@@ -306,26 +307,22 @@ def test_every_one_step_shape_reduces_exactly(rows, entities):
 
 
 def test_a_written_rate_keeps_its_regulator_and_its_catalyst():
-    """A rate the agent wrote, reading a regulator the statement states, is multiplied by the
-    catalyst's amount."""
+    """A rate the agent wrote reads its row's catalyst and an input joined to it (I inhibiting the
+    substrate), each at its amount."""
     library = dict(M.REGISTRY)
-    library[("Phosphorylation", "inhibited")] = M.written(
+    library[("Inhibition+Phosphorylation", "inhibited")] = M.written(
         {
-            "statement_type": "Phosphorylation",
+            "statement_type": "Inhibition+Phosphorylation",
             "policy": "inhibited",
-            "rate": "kc / (1 + inhibited_by / Ki)",
+            "scheme": "enz() + obj(mod_1='off') >> enz() + obj(mod_1='on') @ "
+                      "kc / (1 + amount(subj) / Ki)",
             "parameters": ["kc", "Ki"],
         },
-        library,
     )
     rows = [
-        (
-            Phosphorylation(_p("E", "Y1"), Agent("S"), "S", "2"),
-            "inhibited",
-            "s2",
-            None,
-            {"inhibited_by": [Agent("I")]},
-        ),
+        (Inhibition(Agent("I"), Agent("S")), "inhibited", "i", None, "i+s2"),
+        (Phosphorylation(_p("E", "Y1"), Agent("S", activity=ActivityCondition("activity", True)),
+                         "S", "2"), "inhibited", "s2", None, "i+s2"),
         (Phosphorylation(Agent("K"), Agent("E"), "Y", "1"), INDRA_DEFAULT, "y1"),
         (Phosphorylation(Agent("K"), Agent("E"), "S", "3"), INDRA_DEFAULT, "s3"),
         (Phosphorylation(Agent("K"), Agent("I"), "S", "4"), INDRA_DEFAULT, "i4"),
@@ -340,7 +337,7 @@ def test_a_two_step_mechanism_is_left_as_written():
         (Dephosphorylation(Agent("P"), Agent("S"), "S", "2"), INDRA_DEFAULT, "ds2"),
     ]
     network = _assert_same(rows, {"pS": _p("S", "S2")})
-    model, (two_step, one_step) = M.assemble(rows)
+    model, (two_step, one_step) = assemble(rows)
     assert set(reduction.reduce(model).catalysts) == set(one_step.rules)
     assert network["before_reduction"] == network["after_reduction"]
 
@@ -354,7 +351,7 @@ def test_a_kinase_only_its_own_rule_forms_still_never_fires():
         (Phosphorylation(Agent("K"), Agent("S"), "S", "2"), INDRA_DEFAULT, "s2"),
     ]
     with pytest.raises(ModelUpdateError, match=r"rows \['y1'\] build rules that never fire.*Y1="):
-        PS.to_antimony(rows, {"pS": _p("S", "S2")})
+        to_antimony(rows, {"pS": _p("S", "S2")})
 
 
 # -- independent sites tracked apart ----------------------------------------------------------
@@ -530,7 +527,7 @@ def test_a_refusal_reads_the_same_unreduced():
     messages = []
     for reduce in (True, False):
         with pytest.raises(ModelUpdateError) as refused:
-            PS.to_antimony(rows, {"pS": _p("S", "S2")}, reduce=reduce)
+            to_antimony(rows, {"pS": _p("S", "S2")}, reduce=reduce)
         messages.append(str(refused.value))
     assert messages[0] == messages[1]
 
