@@ -218,8 +218,10 @@ Principles to hold onto when extending this package.
   but none of what they make of these or of its products; everything flows out at one rate. A
   molecule the reaction neither takes nor makes that a row makes of nothing, or removes, needs a row
   the other way too, as does one of several forms that a conversion uses up, or the binding is
-  refused. It comes in only as its row makes it, and that row writes each mark, activity and
-  location another row writes, what the rest do hanging on it: beside `RAF1 phosphorylates MAP2K1 at
+  refused; one a conversion only turns from state to state, with O2 or to PI, is neither made nor
+  lost. It comes in only as its row makes it, of nothing or of another (NICD of `NOTCH1 ->
+  NICD{-pS2514} by PSEN1`), and that row writes each mark, activity and location another row writes,
+  what the rest do hanging on it: beside `RAF1 phosphorylates MAP2K1 at
   S218`, `AKT1 inhibits RAF1` and `STUB1 decreases RAF1`, `RAF1{activity:on} is produced` makes AKT1
   and STUB1 inhibitors, `RAF1{activity:off} is produced` leaves AKT1's row nothing to do, and `RAF1
   is produced` is refused. How much there is of it, in any form, follows from those rows, so the
@@ -230,11 +232,16 @@ Principles to hold onto when extending this package.
   the rate reading PA, is an activator); what the reaction takes may be used up, read or not. A
   molecule read in a state is given in that state, and read in any, as all there is of it, which the
   rows still turn from one state to another: SORAFENIB of `SORAFENIB binds RAF`, `RAF{~SORAFENIB}
-  phosphorylates MEK at S218` is an inhibitor beside RAF, and refused beside RAF{~SORAFENIB}. So is
-  a row that turns each form of what is given into another, where the other rows turn the two alike
-  and no row makes or removes the molecule: as it goes back in time, written or not, the shares of
-  these forms stay as they were. Beside `AKT1 inhibits RAF1`, as much of the RAF1 bound to PEBP1 is
-  active as of the free, and `PEBP1 binds RAF1` changes nothing given RAF1{~PEBP1}. What
+  phosphorylates MEK at S218` is an inhibitor beside RAF, and refused beside RAF{~SORAFENIB}. Each
+  amount read is given: ERK and ERKP both, where the rows turn one into the other, and T3, THRA and
+  THRA{~T3}, which `T3 binds THRA` ties to each other, so that it changes nothing more; beside such,
+  an input is signed where it goes one way whichever of them is let go. Of a molecule no row makes
+  or removes, the shares a given amount has of its forms are given too, however fast a row turns,
+  where what turns these forms into each other does so alike whatever that row does, and on nothing
+  it leads to: beside `AKT1 inhibits RAF1`, as much of the RAF1 bound to PEBP1 is active as of the
+  free, so that `PEBP1 binds RAF1`, and what acts on PEBP1, changes nothing given RAF1{~PEBP1}, and
+  is refused; where only RAF1{~YWHAZ} acts, beside `YWHAZ binds RAF1`, it does, taking up YWHAZ.
+  What
   counts only a part of an input, read too, is not held as that is signed, more of it all being more
   of each part: EGFR, read beside EGFR{~EGF}, of `EGF binds EGFR`, `EGFR{!EGF} phosphorylates SHC1
   at Y317`, `PRKCA inhibits EGFR{~EGF}`, is unsigned, as it also leaves less EGF for each. So is

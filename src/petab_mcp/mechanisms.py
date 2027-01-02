@@ -1042,11 +1042,13 @@ def written(definition: dict, problem_ids: dict[str, str] | None = None) -> Poli
                        for key, v in _states(x).items() if key not in _states(z))
             form = " + ".join(
                 str(pysb.ComplexPattern(agent_pattern(model, x), None)) for x in less)
+            sides = "on both its sides, " * any(
+                y.name == x.name for x in of for y, _ in composed.makes)
             raise MechanismError(
                 f"binding {prefix!r}: its reaction goes by how much "
                 f"{' and '.join(map(_agent_said, of))} there is, as its scheme writes that, and "
                 f"all rows {[rows[k] for k in turned]} do is turn it from or into another state: "
-                + f"write `{form}` for it in its scheme, or " * free + "bind them apart")
+                + f"write `{form}` for it in its scheme, {sides}or " * free + "bind them apart")
         if idle:
             on = {x.name for k in idle for t, m in [taken_and_made(chain[k])]
                   for x in [*t, *(y for y, _ in m)]}
@@ -1491,13 +1493,15 @@ def _coarse_grained(
     # constant's (`FS -> F + S{-pS1}` of `F + S{pS1} -> FS` beside `K phosphorylates S at S1`).
     ends = {_n(x.name) for x in _molecules([*composed.takes, *(x for x, _ in composed.makes)])}
     for name, _, up, down in [] if net.large else net.supply(ends):
-        if up and down:
-            _refuse_half_made(over, rows, up, name)
+        _refuse_half_made(over, rows, up, name)
+        # A row that never runs (`VHL decreases HIF1A{pP564}`, which none forms) removes nothing.
+        if up and down or {*range(len(rows))} - net.leads - steps - {*(
+                net.flow.row % net.n).tolist()}:
             continue
         raise MechanismError(
             f"binding {prefix!r}: rows {[rows[i] for i in up or down]} "
-            + (f"make {name}, and none removes it: add the row that does (`{name} is degraded`)"
-               if up else f"remove {name}, and none makes it: add the row that does, in the "
+            + (f"make {name}, and none removes it: join the row that does (`{name} is degraded`)"
+               if up else f"remove {name}, and none makes it: join the row that does, in the "
                f"state it is made in (`{name}{{...}} is produced`)")
             + f", leaving {name} out of the rate, or bind them apart")
     if lost := [rows[i] for i in sorted(net.loses)]:
@@ -1718,9 +1722,10 @@ def _refuse_half_made(over: tuple[Statement, ...], rows: list[str], up: list[int
               for to in its.items()}
     for i in up:
         taken, made = taken_and_made(over[i])
-        for a in (a for a, _ in made if _n(a.name) == name and name not in {
-                _n(t.name) for t in taken}):
-            if left := {k for k in told.keys() - _facets(a).keys() if k[0] != "mut"}:
+        for a in (a for a in _molecules([m for m, _ in made]) if _n(a.name) == name
+                  and name not in {_n(t.name) for t in _molecules(taken)}):
+            if left := {k for k in told.keys() - _facets(a).keys() if k[0] != "mut" and not (
+                    k[0] == "activity" and a.activity)}:
                 # Say, as what the rows turn it from.
                 said = _agent_said(_started(a, left, {k: min(
                     {v for v in told[k] if (k, v) not in turned} or told[k], key=str)
