@@ -230,7 +230,11 @@ Principles to hold onto when extending this package.
   the rate reading PA, is an activator); what the reaction takes may be used up, read or not. A
   molecule read in a state is given in that state, and read in any, as all there is of it, which the
   rows still turn from one state to another: SORAFENIB of `SORAFENIB binds RAF`, `RAF{~SORAFENIB}
-  phosphorylates MEK at S218` is an inhibitor beside RAF, and refused beside RAF{~SORAFENIB}. What
+  phosphorylates MEK at S218` is an inhibitor beside RAF, and refused beside RAF{~SORAFENIB}. So is
+  a row that turns each form of what is given into another, where the other rows turn the two alike
+  and no row makes or removes the molecule: as it goes back in time, written or not, the shares of
+  these forms stay as they were. Beside `AKT1 inhibits RAF1`, as much of the RAF1 bound to PEBP1 is
+  active as of the free, and `PEBP1 binds RAF1` changes nothing given RAF1{~PEBP1}. What
   counts only a part of an input, read too, is not held as that is signed, more of it all being more
   of each part: EGFR, read beside EGFR{~EGF}, of `EGF binds EGFR`, `EGFR{!EGF} phosphorylates SHC1
   at Y317`, `PRKCA inhibits EGFR{~EGF}`, is unsigned, as it also leaves less EGF for each. So is

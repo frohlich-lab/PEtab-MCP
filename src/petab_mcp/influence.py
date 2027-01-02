@@ -1299,6 +1299,19 @@ class Flow:
                    for w in self.products for does, turns, *_ in [
             self._terms(None, {row}, w, given=given)])
 
+    def alike(self, on: np.ndarray, to: np.ndarray) -> bool:
+        """Whether the reactions ``on`` turn the species each as they do those they swap ``to``,
+        whatever else they take."""
+        net, takes = self.net[on] + 0., self.takes[on] + 0.
+        turned, rest = (np.where(of, takes, 0) for of in (net != 0, net == 0))
+        return Counter(self._told(on, net, turned + rest)) == Counter(
+            self._told(on, net[:, to], turned[:, to] + rest))
+
+    def _told(self, on: np.ndarray, *of: np.ndarray) -> Iterator[tuple]:
+        """The way and speed of each reaction ``on``, with its row in each matrix ``of``."""
+        return zip(self.way[on].tolist(), self.scale[on].round(9).tolist(),
+                   *(map(bytes, x) for x in of))
+
     def settled(self, forms: list[int] | None, rows: set[int] | None, goal: np.ndarray,
                 given: Given | None = None, **more) -> Effect:
         """As :meth:`flux`, of the steady states where ``goal`` flows out the slowest alone, its
@@ -1794,10 +1807,11 @@ class Network(Reactions):
         flow, forms, n = self.flow, self._forms(x), len(self.species)
         its = np.append(w := self._held_as(x), np.zeros(n - len(w))) * np.isin(
             np.arange(n), [*self.there])
+        named = [_n(x.name) in {m[0] for m in y} for y in self.species]
         if flow.kept[forms].any():
             some = [w for w in flow.rounds if w[forms].any()]
             every, held = self._held_as(Agent(x.name))[:n], flow.held_by(flow.kept)
-            other = [not its[y] and (_n(x.name) in {m[0] for m in self.species[y]} or y in held
+            other = [not its[y] and (named[y] or y in held
                                      and held[y][:len(every)] @ every > 0 == held[y] @ its)
                      for y in range(n)]
             return np.where(other, 0, np.where(flow.kept, np.all([w > 0 for w in some], 0) * sum(
@@ -1805,7 +1819,7 @@ class Network(Reactions):
         for some in (w > 0 for w in flow.carried if w[forms].any()):
             leads = _closed((flow.net < 0).T.astype(np.float32) @ ((flow.net > 0) & some) > 0)
             for y, of in flow.held_by(some, forms).items():
-                if not its[y] and leads[y, forms].any():
+                if not (its[y] or named[y]) and leads[y, forms].any():
                     its[y] = of[forms].sum()
         return its
 
@@ -1889,20 +1903,13 @@ class Network(Reactions):
                 continue
             turned = (flow.net[:, [i for of in forms for i in of]] != 0).any(1)
 
-            def turning(to: np.ndarray) -> Counter:
-                net, takes = flow.net[turned] + 0., flow.takes[turned]
-                takes = np.where(net != 0, takes, 0)[:, to] + np.where(net != 0, 0, takes)
-                return Counter(zip(flow.way[turned].tolist(), map(bytes, net[:, to]),
-                                   map(bytes, takes), flow.scale[turned].round(9).tolist()))
-
             def swapped(k: int) -> np.ndarray:
                 to = np.arange(n)
                 for of in forms:
                     to[of[0]], to[of[k]] = of[k], of[0]
                 return to
 
-            as_is = turning(np.arange(n))
-            if all(turning(swapped(k)) == as_is for k in range(1, len(states))):
+            if all(flow.alike(turned, swapped(k)) for k in range(1, len(states))):
                 for of in forms:
                     one[np.isin(one, one[of])] = min(one[i] for i in of)
         also = {(int(one[i]), int(one[z])) for i, z in given.also if one[i] != one[z]}
@@ -1985,9 +1992,46 @@ class Network(Reactions):
                                            for i in of]) & ~flow.made & ~self.took
         only = (on & its).any() and not on[~(its | self.took)].any()
         its = self.narrowed if self.turning[k] else flow
-        return not only and its.leads(k, given) and any(
+        return not only and its.leads(k, given) and not self._balanced(k, given) and any(
             its.moves(None, {k}, w, given=given, held=its.kept & held)
             for w in its.limiting(given) for held in (False, True))
+
+    def _balanced(self, k: int, given: Given) -> bool:
+        """Whether row ``k``, beside the steps, leaves the shares an amount ``given`` has of its
+        forms as they are: it turns each of these, and of what else it turns, into another form of a
+        molecule no row makes or removes, one as fast as the next and, in time, back, and what else
+        turns these turns those alike (PEBP1's, of `PEBP1 binds RAF1` beside `AKT1 inhibits RAF1`,
+        where RAF1{~PEBP1} is given)."""
+        flow, n, holds = self.flow, len(self.species), self._parts()
+        net, takes, mine = flow.net + 0., flow.takes > 0, flow.row % self.n == k
+        ends = self.took | np.any([w > 0 for w in self.products], 0)
+        for w in given.amounts > 0:
+            if not len(its := net[mine & (net[:, w] != 0).any(1)]):
+                continue
+            # Which side of each the forms given are on, and what these meet, or are left by, there.
+            side = np.sign(its[0][w].sum())
+            aside = (its[0] * side > 0) & ~w
+            to, links = np.arange(n), set()
+            for of in net[mine]:
+                on = sorted(np.nonzero(of * ~aside)[0], key=lambda x: -side * of[x])
+                if (of[aside] != its[0][aside]).any() or len(on) != 2 or of[on].sum() or any(
+                        to[x] != x for x in on) or w[on[1]]:
+                    break
+                to[on] = on[::-1]
+                links |= {bytes(of), bytes(0. - of)}
+            else:
+                turned, link = to != np.arange(n), np.array([bytes(of) in links for of in net])
+                held = (holds[turned | aside] > 0).any(0)
+                far, rest = np.isin(np.arange(n), to[w]) & ~w, ~link
+                if (turned[w].all() and not (net @ holds)[:, held].any()
+                        and not (holds[ends][:, held] > 0).any()
+                        and not (takes | (net != 0))[rest][:, aside].any()
+                        and not (takes & (net == 0))[rest][:, far].any()
+                        and flow.alike(rest & (net[:, turned] != 0).any(1), to)
+                        and {*Counter(flow._told(link, np.where(net != 0, 0, flow.takes)[link])
+                                      ).values()} == {turned.sum() // 2}):
+                    return True
+        return False
 
     def flows_in(self, x: Agent) -> bool:
         """Whether any form of ``x`` is there but by these rows."""

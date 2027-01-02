@@ -5496,6 +5496,8 @@ _ERK = ("r: RAF phosphorylates MEK at S218", "p: PP dephosphorylates MEK at S218
         "m: MEK{pS218} phosphorylates ERK at T185")
 _MAPK1 = ("a: MAP2K1 phosphorylates MAPK1 at Y187", "b: DUSP6 dephosphorylates MAPK1{} at Y187",
           "c: MAPK1{pT185, pY187} inhibits MAP2K1")
+_PEBP1 = ("p: PEBP1 binds RAF1", "a: AKT1 inhibits RAF1",
+          "u: RAF1{!PEBP1} -> RAF1{~PEBP1} + PEBP1{~RAF1}", "q: PPP2CA activates RAF1")
 _CORPUS += [(*case[:3], (), case[3], False) for case in [
     # What the rate reads is given: a row acting through that alone drives nothing, a partner it
     # does not give back being used up with it.
@@ -5519,6 +5521,35 @@ _CORPUS += [(*case[:3], (), case[3], False) for case in [
       for read, verdict in (
         ("enz", r"rows \['s'\] .* read RAF \(`members_1_0`\) in place of RAF\{~SORAFENIB\}"),
         ("members_1_0", {"activated_by": ["RAF"], "inhibited_by": ["SORAFENIB"]}))],
+    # A partner that binds what the others turn alike, bound or not, leaves what is free of it as it
+    # is, whichever of these have a row back: it counts by how much is free, or by what it keeps.
+    *[((*rows, "r: RAF1{~PEBP1} phosphorylates MAP2K1 at S218"),
+       f"MAP2K1(S218='u') >> MAP2K1(S218='p') @ k*amount({read})/(1+amount(members_0_0)){by}", (),
+       verdict if isinstance(verdict, str) else verdict | {
+           "activated_by": ["RAF1", "PPP2CA"][:by.count("amount")]})
+      for rows, by in ((_PEBP1[:2], "/(1+amount(subj))"), (_PEBP1[:3], "/(1+amount(subj))"),
+                       (_PEBP1[:2] + _PEBP1[3:], "/(1+amount(subj_1))*(1+amount(subj_2))"),
+                       (_PEBP1, "/(1+amount(subj_1))*(1+amount(subj_3))"))
+      for read, verdict in (
+        ("enz", r"rows \['p'(, 'u')?\] .* read RAF1 \(`\w+`\) in place of RAF1\{~PEBP1\}"),
+        ("members_1_0", {"inhibited_by": ["PEBP1", "AKT1"]}))],
+    ((_PEBP1[0], "a: AKT1 inhibits RAF1{~PEBP1}",
+      "r: RAF1{~PEBP1} phosphorylates MAP2K1 at S218"),
+     "MAP2K1(S218='u') >> MAP2K1(S218='p') @ k*amount(enz)/(1+amount(subj))"
+     "*(1+amount(members_0_0))", (),
+     {"activated_by": ["PEBP1", "RAF1"], "inhibited_by": ["AKT1"]}),
+    *[(("m: PRKCA phosphorylates SRC at S12", "k: CSK inhibits SRC",
+        "r: SRC{-pS12} phosphorylates CTTN at Y421"),
+       f"CTTN(Y421='u') >> CTTN(Y421='p') @ k*amount({read})/(1+amount(subj))/(1+amount(enz_0))",
+       (), verdict) for read, verdict in (
+        ("enz_2", r"rows \['m'\] .* read SRC \(`\w+`\) in place of SRC\{-pS12\}"),
+        ("sub_0", {"activated_by": ["SRC"], "inhibited_by": ["PRKCA", "CSK"]}))],
+    *[(("z: ARRB1 binds SRC", "y: GRB7 binds SRC", "k: CSK inhibits SRC",
+        "r: SRC{~ARRB1, ~GRB7} phosphorylates CTTN at Y421"),
+       f"CTTN(Y421='u') >> CTTN(Y421='p') @ k*amount({read})/(1+amount(subj))"
+       "/(1+amount(members_0_0))/(1+amount(members_0_1))", (), verdict) for read, verdict in (
+        ("enz", r"rows \['z', 'y'\] .* read SRC \(`\w+`\) in place of SRC"),
+        ("members_1_0", {"activated_by": ["SRC"], "inhibited_by": ["ARRB1", "GRB7", "CSK"]}))],
     # All there is of a molecule is signed with a part of it, read too, free to change with it.
     (("a: EGF binds EGFR", "b: EGFR{!EGF} phosphorylates SHC1 at Y317",
       "c: PRKCA inhibits EGFR{~EGF}"),
